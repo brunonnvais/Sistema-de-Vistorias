@@ -41,7 +41,10 @@
       "Bash(git config *)",
       "Bash(git init *)",
       "Bash(git add *)",
-      "Bash(git -c 'user.name=Bruno Novais' -c user.email=tilicencas.serbom@gmail.com commit -m ' *)"
+      "Bash(git -c 'user.name=Bruno Novais' -c user.email=tilicencas.serbom@gmail.com commit -m ' *)",
+      "Read(//c/Program Files/Git/mingw64/bin//**)",
+      "Bash(git remote *)",
+      "Bash(git push *)"
     ],
     "additionalDirectories": [
       "\\tmp"
