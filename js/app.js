@@ -1,0 +1,1029 @@
+/* =========================================================================
+ * app.js — Controlador da aplicação: roteamento (hash), telas e fluxo de
+ * registro de itens otimizado para uso em campo (luva/frio).
+ * ========================================================================= */
+
+const App = (() => {
+  const APP_VERSION = 'v7'; // marcador de versão (aparece no rodapé da home)
+  const root = () => document.getElementById('app');
+  let atual = null; // vistoria carregada em memória
+
+  /* ----------------------------- utilidades ----------------------------- */
+  const esc = (s) =>
+    String(s == null ? '' : s)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+
+  const uid = () =>
+    'x' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+
+  function toast(msg) {
+    let t = document.getElementById('toast');
+    if (!t) {
+      t = document.createElement('div');
+      t.id = 'toast';
+      document.body.appendChild(t);
+    }
+    t.textContent = msg;
+    t.classList.add('show');
+    clearTimeout(t._timer);
+    t._timer = setTimeout(() => t.classList.remove('show'), 2200);
+  }
+
+  function fmtData(iso) {
+    if (!iso) return '—';
+    const d = iso.length <= 10 ? new Date(iso + 'T00:00:00') : new Date(iso);
+    if (isNaN(d)) return iso;
+    return d.toLocaleDateString('pt-BR');
+  }
+
+  // Mês/ano de referência (MM/AAAA) derivado automaticamente de uma data ISO.
+  function mesAnoDe(iso) {
+    if (!iso) return '';
+    const d = new Date(iso + 'T00:00:00');
+    if (isNaN(d)) return '';
+    return String(d.getMonth() + 1).padStart(2, '0') + '/' + d.getFullYear();
+  }
+
+  function subareasDe(vistoria, sistema) {
+    const base = (SISTEMAS[sistema] && SISTEMAS[sistema].subareas) || [];
+    const custom = (vistoria.subareasCustom && vistoria.subareasCustom[sistema]) || [];
+    return [...base, ...custom];
+  }
+
+  // Numeração 1.1, 1.2... agrupada por sistema (ordem fixa) e sequência interna.
+  function numerarItens(vistoria) {
+    const mapa = {};
+    ORDEM_SISTEMAS.forEach((sis, i) => (mapa[sis] = { idx: i + 1, seq: 0 }));
+    // sistemas fora da ordem padrão recebem índices subsequentes
+    let extra = ORDEM_SISTEMAS.length;
+    const numeros = {};
+    // garante agrupamento por sistema preservando ordem de criação dentro do grupo
+    ORDEM_SISTEMAS.concat(
+      Object.keys(SISTEMAS).filter((s) => !ORDEM_SISTEMAS.includes(s))
+    ).forEach((sis) => {
+      if (!mapa[sis]) mapa[sis] = { idx: ++extra, seq: 0 };
+      vistoria.itens
+        .filter((it) => it.sistema === sis)
+        .forEach((it) => {
+          mapa[sis].seq += 1;
+          numeros[it.id] = `${mapa[sis].idx}.${mapa[sis].seq}`;
+        });
+    });
+    return numeros;
+  }
+
+  function estatisticas(vistoria) {
+    const st = {
+      total: vistoria.itens.length,
+      conforme: 0,
+      naoConforme: 0,
+      risco: { Minimo: 0, Medio: 0, Critico: 0 },
+      porSistema: {},
+      criticos: [],
+    };
+    const nums = numerarItens(vistoria);
+    vistoria.itens.forEach((it) => {
+      if (it.situacao === 'Conforme') st.conforme++;
+      else st.naoConforme++;
+      if (st.risco[it.grauRisco] != null) st.risco[it.grauRisco]++;
+      st.porSistema[it.sistema] = (st.porSistema[it.sistema] || 0) + 1;
+      if (it.grauRisco === 'Critico')
+        st.criticos.push({ ...it, numero: nums[it.id] });
+    });
+    return st;
+  }
+
+  async function persistir() {
+    if (atual) await DB.salvar(atual);
+  }
+
+  function nav(hash) {
+    if (location.hash === hash) router();
+    else location.hash = hash;
+  }
+
+  /* ------------------------------ ROTEADOR ------------------------------ */
+  async function router() {
+    const h = location.hash.replace(/^#/, '') || '/';
+    const partes = h.split('/').filter(Boolean);
+    window.scrollTo(0, 0);
+
+    if (partes.length === 0) return telaHome();
+    if (partes[0] === 'nova') return telaFormVistoria();
+
+    if (partes[0] === 'v') {
+      const id = partes[1];
+      atual = await DB.obter(id);
+      if (!atual) {
+        toast('Vistoria não encontrada');
+        return nav('/');
+      }
+      atual.subareasCustom = atual.subareasCustom || {};
+      const sub = partes[2];
+      if (!sub) return telaHub();
+      if (sub === 'cabecalho') return telaFormVistoria(atual);
+      if (sub === 'item' && partes[3]) return telaItem(partes[3]);
+      if (sub === 'item') return telaItem(null);
+      if (sub === 'itens') return telaListaItens();
+      if (sub === 'dashboard') return telaDashboard();
+      if (sub === 'consideracoes') return telaConsideracoes();
+      if (sub === 'assinaturas') return telaAssinaturas();
+    }
+    return telaHome();
+  }
+
+  /* ------------------------------- HOME --------------------------------- */
+  async function telaHome() {
+    const lista = await DB.listar();
+    const cards = lista
+      .map((v) => {
+        const st = estatisticas(v);
+        const badge =
+          v.status === 'finalizada'
+            ? '<span class="badge badge-ok">Finalizada</span>'
+            : '<span class="badge badge-prog">Em andamento</span>';
+        return `
+        <button class="card vist-card" data-go="/v/${v.id}">
+          <div class="vist-card-top">
+            <strong>${esc(v.empreendimento || 'Sem nome')}</strong>${badge}
+          </div>
+          <div class="muted">${esc(v.cliente || '')} · Ref. ${esc(v.mesAnoRef || '')}</div>
+          <div class="vist-card-stats">
+            <span>${st.total} itens</span>
+            <span class="dot dot-crit">${st.risco.Critico} críticos</span>
+            <span>${st.naoConforme} não conf.</span>
+          </div>
+        </button>`;
+      })
+      .join('');
+
+    root().innerHTML = `
+      <header class="topbar">
+        <div class="brand">VS · Vistoria Predial</div>
+      </header>
+      <main class="container">
+        <button class="btn btn-primary btn-block btn-lg" data-go="/nova">+ Nova vistoria</button>
+        <h2 class="section-title">Vistorias</h2>
+        ${lista.length ? cards : '<p class="muted center">Nenhuma vistoria ainda. Crie a primeira.</p>'}
+        <div class="home-actions">
+          <button class="btn btn-ghost" id="btn-importar">Importar JSON</button>
+          <button class="btn btn-ghost" id="btn-demo">Carregar exemplo (Swift G3)</button>
+        </div>
+        <input type="file" id="file-importar" accept="application/json" hidden>
+      </main>
+      <footer class="rodape muted center">Funciona offline · Dados salvos neste dispositivo · ${esc(APP_VERSION)}</footer>`;
+
+    bindGo();
+    document.getElementById('btn-demo').onclick = async () => {
+      const ex = criarVistoriaExemplo();
+      await DB.salvar(ex);
+      toast('Vistoria de exemplo carregada');
+      nav('/v/' + ex.id);
+    };
+    document.getElementById('btn-importar').onclick = () =>
+      document.getElementById('file-importar').click();
+    document.getElementById('file-importar').onchange = importarJSON;
+  }
+
+  /* --------------------- FORM VISTORIA (cabeçalho) ---------------------- */
+  function campo(id, label, valor, tipo = 'text', placeholder = '') {
+    return `
+      <label class="field">
+        <span>${label}</span>
+        <input id="${id}" type="${tipo}" value="${esc(valor)}" placeholder="${esc(placeholder)}">
+      </label>`;
+  }
+
+  function telaFormVistoria(v) {
+    const editando = !!v;
+    v = v || {};
+    // Novas vistorias já vêm com o padrão VS (Serbom) pré-preenchido.
+    const empVal = editando ? v.empreendimento : (v.empreendimento || PADRAO_VS.empreendimento);
+    const locVal = editando ? v.localizacao : (v.localizacao || PADRAO_VS.localizacao);
+    const tipoImovelVal = editando ? v.tipoImovel : (v.tipoImovel || PADRAO_VS.tipoImovel);
+    const tipoAtual = v.tipoVistoria || TIPOS_VISTORIA[0].v;
+    root().innerHTML = `
+      ${barra(editando ? 'Editar cabeçalho' : 'Nova vistoria', editando ? `/v/${v.id}` : '/')}
+      <main class="container">
+        <label class="field">
+          <span>Tipo de vistoria</span>
+          <select id="f-tipovist">
+            ${TIPOS_VISTORIA.map(
+              (t) => `<option value="${t.v}" ${t.v === tipoAtual ? 'selected' : ''}>${esc(t.label)}</option>`
+            ).join('')}
+          </select>
+        </label>
+        ${campo('f-emp', 'Empreendimento', empVal, 'text', 'Ex.: Swift | G3')}
+        ${campo('f-loc', 'Localização / endereço', locVal)}
+        ${campo('f-tipo', 'Tipo do imóvel', tipoImovelVal, 'text', 'Ex.: Logístico')}
+        <div class="row">
+          ${campo('f-ini', 'Período - início', v.periodoInicio, 'date')}
+          ${campo('f-fim', 'Período - fim', v.periodoFim, 'date')}
+        </div>
+        <p class="muted" style="margin:-4px 0 12px">O mês/ano de referência é preenchido automaticamente pela data de início.</p>
+        ${campo('f-vist', 'Vistoriador', v.vistoriador)}
+        ${campo('f-cli', 'Cliente / locatário', v.cliente, 'text', 'Ex.: Swift (JBS)')}
+        <button class="btn btn-primary btn-block btn-lg" id="f-salvar">
+          ${editando ? 'Salvar alterações' : 'Criar e iniciar vistoria'}
+        </button>
+      </main>`;
+    bindBack();
+    document.getElementById('f-salvar').onclick = async () => {
+      const get = (id) => document.getElementById(id).value.trim();
+      const emp = get('f-emp');
+      if (!emp) return toast('Informe o empreendimento');
+      const ini = get('f-ini');
+      const fim = get('f-fim');
+      const ref = mesAnoDe(ini) || mesAnoDe(fim);
+      const tipoVistoria = document.getElementById('f-tipovist').value;
+      if (editando) {
+        Object.assign(atual, {
+          tipoVistoria,
+          empreendimento: emp,
+          localizacao: get('f-loc'),
+          tipoImovel: get('f-tipo'),
+          periodoInicio: ini,
+          periodoFim: fim,
+          vistoriador: get('f-vist'),
+          cliente: get('f-cli'),
+          mesAnoRef: ref,
+        });
+        await persistir();
+        toast('Cabeçalho atualizado');
+        return nav('/v/' + atual.id);
+      }
+      const nova = {
+        id: uid(),
+        tipoVistoria,
+        empreendimento: emp,
+        localizacao: get('f-loc'),
+        tipoImovel: get('f-tipo'),
+        periodoInicio: ini,
+        periodoFim: fim,
+        vistoriador: get('f-vist'),
+        cliente: get('f-cli'),
+        mesAnoRef: ref,
+        status: 'em_andamento',
+        itens: [],
+        consideracoesFinais: '',
+        assinaturas: { responsavel: null, locador: null, vistoriador: null },
+        subareasCustom: {},
+        criadoEm: new Date().toISOString(),
+      };
+      await DB.salvar(nova);
+      atual = nova;
+      toast('Vistoria criada');
+      nav('/v/' + nova.id + '/item');
+    };
+  }
+
+  /* -------------------------------- HUB --------------------------------- */
+  function telaHub() {
+    const st = estatisticas(atual);
+    const finalizada = atual.status === 'finalizada';
+    root().innerHTML = `
+      ${barra(atual.empreendimento, '/')}
+      <main class="container">
+        <div class="hub-head">
+          <div class="muted">${esc(atual.cliente || '')} · Ref. ${esc(atual.mesAnoRef || '')}</div>
+          <span class="badge ${finalizada ? 'badge-ok' : 'badge-prog'}">
+            ${finalizada ? 'Finalizada' : 'Em andamento'}</span>
+        </div>
+
+        <div class="resumo-mini">
+          <div><b>${st.total}</b><span>itens</span></div>
+          <div class="crit"><b>${st.risco.Critico}</b><span>críticos</span></div>
+          <div><b>${st.naoConforme}</b><span>não conf.</span></div>
+          <div><b>${st.conforme}</b><span>conformes</span></div>
+        </div>
+
+        <button class="btn btn-primary btn-block btn-xl" data-go="/v/${atual.id}/item">
+          + Registrar item
+        </button>
+
+        <div class="hub-grid">
+          <button class="card hub-tile" data-go="/v/${atual.id}/itens">📋<span>Itens (${st.total})</span></button>
+          <button class="card hub-tile" data-go="/v/${atual.id}/dashboard">📊<span>Resumo</span></button>
+          <button class="card hub-tile" data-go="/v/${atual.id}/consideracoes">📝<span>Considerações</span></button>
+          <button class="card hub-tile" data-go="/v/${atual.id}/assinaturas">✍️<span>Assinaturas</span></button>
+          <button class="card hub-tile" data-go="/v/${atual.id}/cabecalho">⚙️<span>Cabeçalho</span></button>
+          <button class="card hub-tile" id="tile-pdf">📄<span>Gerar PDF</span></button>
+        </div>
+
+        <div class="hub-actions">
+          <button class="btn btn-ghost" id="btn-export">Exportar JSON</button>
+          <button class="btn btn-ghost" id="btn-finalizar">
+            ${finalizada ? 'Reabrir vistoria' : 'Finalizar vistoria'}</button>
+          <button class="btn btn-danger-ghost" id="btn-excluir">Excluir</button>
+        </div>
+      </main>`;
+    bindGo();
+    bindBack();
+    document.getElementById('tile-pdf').onclick = () => gerarPDF();
+    document.getElementById('btn-export').onclick = exportarJSON;
+    document.getElementById('btn-finalizar').onclick = async () => {
+      atual.status = finalizada ? 'em_andamento' : 'finalizada';
+      await persistir();
+      router();
+    };
+    document.getElementById('btn-excluir').onclick = async () => {
+      if (!confirm('Excluir esta vistoria definitivamente?')) return;
+      await DB.excluir(atual.id);
+      atual = null;
+      nav('/');
+    };
+  }
+
+  /* ----------------------- REGISTRAR / EDITAR ITEM ---------------------- */
+  // Estado temporário do formulário de item.
+  let rascunho = null;
+
+  function telaItem(itemId) {
+    const existente = itemId
+      ? atual.itens.find((i) => i.id === itemId)
+      : null;
+    rascunho = existente
+      ? JSON.parse(JSON.stringify(existente))
+      : {
+          id: uid(),
+          sistema: '',
+          subarea: '',
+          fotos: [],
+          situacao: 'NaoConforme',
+          descricao: '',
+          grauRisco: 'Medio',
+          probabilidade: null,
+          severidade: null,
+          responsabilidade: 'VS',
+          categoria: null,
+          criadoEm: new Date().toISOString(),
+        };
+
+    root().innerHTML = `
+      ${barra(existente ? 'Editar item' : 'Novo item', `/v/${atual.id}`)}
+      <main class="container form-item">
+        <section class="bloco">
+          <h3>1 · Sistema</h3>
+          <div class="sistema-grid" id="sel-sistema"></div>
+        </section>
+
+        <section class="bloco" id="bloco-subarea" hidden>
+          <h3>2 · Subárea / Localização</h3>
+          <div class="chips" id="sel-subarea"></div>
+          <button class="btn btn-ghost btn-sm" id="add-subarea">+ Nova subárea</button>
+        </section>
+
+        <section class="bloco">
+          <h3>3 · Fotos</h3>
+          <div class="fotos-row" id="fotos-row"></div>
+          <label class="btn btn-foto btn-block btn-lg">
+            📷 Tirar / adicionar foto
+            <input type="file" id="inp-foto" accept="image/*" capture="environment" multiple hidden>
+          </label>
+        </section>
+
+        <section class="bloco">
+          <h3>4 · Situação</h3>
+          <div class="toggle-2" id="sel-situacao">
+            <button class="tg" data-v="Conforme">✓ Conforme</button>
+            <button class="tg" data-v="NaoConforme">✕ Não Conforme</button>
+          </div>
+        </section>
+
+        <section class="bloco">
+          <h3>5 · Descrição</h3>
+          <textarea id="inp-desc" rows="3" placeholder="Ex.: Doca 13 – Botoeira danificada"></textarea>
+        </section>
+
+        <section class="bloco">
+          <h3>6 · Grau de risco</h3>
+          <div class="risco-row" id="sel-risco"></div>
+          <button class="btn btn-ghost btn-sm" id="btn-matriz">Calcular pela matriz (Prob × Sev)</button>
+          <div id="matriz-box" hidden></div>
+        </section>
+
+        <section class="bloco">
+          <h3>7 · Responsabilidade</h3>
+          <div class="chips" id="sel-resp"></div>
+        </section>
+
+        <div class="acoes-fixas">
+          <button class="btn btn-primary btn-lg" id="salvar-prox">Salvar e próximo</button>
+          <button class="btn btn-ok btn-lg" id="salvar-voltar">Salvar e voltar</button>
+        </div>
+      </main>`;
+    bindBack();
+    renderItemForm(existente);
+  }
+
+  function renderItemForm(existente) {
+    // Sistemas
+    const gs = document.getElementById('sel-sistema');
+    gs.innerHTML = ORDEM_SISTEMAS.map(
+      (s) => `<button class="sistema-btn ${rascunho.sistema === s ? 'sel' : ''}"
+        data-sis="${s}" style="--c:${SISTEMAS[s].cor}">${esc(SISTEMAS[s].label)}</button>`
+    ).join('');
+    gs.querySelectorAll('[data-sis]').forEach((b) => {
+      b.onclick = () => {
+        rascunho.sistema = b.dataset.sis;
+        rascunho.subarea = '';
+        renderItemForm(existente);
+      };
+    });
+
+    // Subárea
+    const blocoSub = document.getElementById('bloco-subarea');
+    if (rascunho.sistema) {
+      blocoSub.hidden = false;
+      const cont = document.getElementById('sel-subarea');
+      const subs = subareasDe(atual, rascunho.sistema);
+      cont.innerHTML = subs
+        .map(
+          (s) =>
+            `<button class="chip ${rascunho.subarea === s ? 'sel' : ''}" data-sub="${esc(s)}">${esc(s)}</button>`
+        )
+        .join('');
+      cont.querySelectorAll('[data-sub]').forEach((b) => {
+        b.onclick = () => {
+          rascunho.subarea = b.dataset.sub;
+          renderItemForm(existente);
+        };
+      });
+      document.getElementById('add-subarea').onclick = () => {
+        const nome = prompt('Nome da nova subárea:');
+        if (!nome) return;
+        const sis = rascunho.sistema;
+        atual.subareasCustom[sis] = atual.subareasCustom[sis] || [];
+        if (!subareasDe(atual, sis).includes(nome))
+          atual.subareasCustom[sis].push(nome);
+        rascunho.subarea = nome;
+        persistir();
+        renderItemForm(existente);
+      };
+    } else {
+      blocoSub.hidden = true;
+    }
+
+    // Fotos
+    renderFotos();
+    document.getElementById('inp-foto').onchange = async (e) => {
+      if (!e.target.files.length) return;
+      toast('Processando foto...');
+      try {
+        const urls = await ImageUtil.comprimirVarios(e.target.files);
+        rascunho.fotos.push(...urls);
+        renderFotos();
+      } catch (err) {
+        toast('Erro ao processar foto');
+      }
+      e.target.value = '';
+    };
+
+    // Situação
+    document.querySelectorAll('#sel-situacao .tg').forEach((b) => {
+      b.classList.toggle('sel', b.dataset.v === rascunho.situacao);
+      b.onclick = () => {
+        rascunho.situacao = b.dataset.v;
+        if (rascunho.situacao === 'Conforme') rascunho.grauRisco = 'Minimo';
+        renderItemForm(existente);
+      };
+    });
+
+    // Descrição
+    const desc = document.getElementById('inp-desc');
+    desc.value = rascunho.descricao;
+    desc.oninput = () => (rascunho.descricao = desc.value);
+
+    // Risco
+    const sr = document.getElementById('sel-risco');
+    sr.innerHTML = Object.keys(GRAUS_RISCO)
+      .map(
+        (g) => `<button class="risco-btn ${rascunho.grauRisco === g ? 'sel' : ''}"
+        data-r="${g}" style="--c:${GRAUS_RISCO[g].cor}">${GRAUS_RISCO[g].label}</button>`
+      )
+      .join('');
+    sr.querySelectorAll('[data-r]').forEach((b) => {
+      b.onclick = () => {
+        rascunho.grauRisco = b.dataset.r;
+        rascunho.probabilidade = null;
+        rascunho.severidade = null;
+        renderItemForm(existente);
+      };
+    });
+
+    // Matriz
+    document.getElementById('btn-matriz').onclick = () => {
+      const box = document.getElementById('matriz-box');
+      box.hidden = !box.hidden;
+      if (!box.hidden) renderMatriz(existente);
+    };
+    if (rascunho.probabilidade && rascunho.severidade) {
+      document.getElementById('matriz-box').hidden = false;
+      renderMatriz(existente);
+    }
+
+    // Responsabilidade
+    const rp = document.getElementById('sel-resp');
+    rp.innerHTML = RESPONSABILIDADES.map(
+      (r) =>
+        `<button class="chip ${rascunho.responsabilidade === r.v ? 'sel' : ''}" data-rp="${r.v}">${esc(r.label)}</button>`
+    ).join('');
+    rp.querySelectorAll('[data-rp]').forEach((b) => {
+      b.onclick = () => {
+        rascunho.responsabilidade = b.dataset.rp;
+        renderItemForm(existente);
+      };
+    });
+
+    // Ações salvar
+    document.getElementById('salvar-prox').onclick = () => salvarItem(true);
+    document.getElementById('salvar-voltar').onclick = () => salvarItem(false);
+  }
+
+  function renderFotos() {
+    const row = document.getElementById('fotos-row');
+    if (!row) return;
+    row.innerHTML = rascunho.fotos
+      .map(
+        (f, i) =>
+          `<div class="foto-thumb"><img src="${f}"><button class="foto-del" data-del="${i}">✕</button></div>`
+      )
+      .join('');
+    row.querySelectorAll('[data-del]').forEach((b) => {
+      b.onclick = () => {
+        rascunho.fotos.splice(Number(b.dataset.del), 1);
+        renderFotos();
+      };
+    });
+  }
+
+  function renderMatriz(existente) {
+    const box = document.getElementById('matriz-box');
+    const calc =
+      rascunho.probabilidade && rascunho.severidade
+        ? calcularGrauRisco(rascunho.probabilidade, rascunho.severidade)
+        : null;
+    box.innerHTML = `
+      <div class="matriz-sel">
+        <div class="ms-col">
+          <span class="ms-label">Probabilidade</span>
+          ${PROBABILIDADE.map(
+            (p) =>
+              `<button class="ms-opt ${rascunho.probabilidade === p.v ? 'sel' : ''}" data-prob="${p.v}">${p.v} · ${esc(p.label)}</button>`
+          ).join('')}
+        </div>
+        <div class="ms-col">
+          <span class="ms-label">Severidade</span>
+          ${SEVERIDADE.map(
+            (s) =>
+              `<button class="ms-opt ${rascunho.severidade === s.v ? 'sel' : ''}" data-sev="${s.v}">${s.v} · ${esc(s.label)}</button>`
+          ).join('')}
+        </div>
+      </div>
+      ${
+        calc
+          ? `<div class="ms-result" style="--c:${GRAUS_RISCO[calc].cor}">Resultado: <b>${GRAUS_RISCO[calc].label}</b></div>`
+          : '<div class="muted center">Selecione probabilidade e severidade.</div>'
+      }`;
+    box.querySelectorAll('[data-prob]').forEach((b) => {
+      b.onclick = () => {
+        rascunho.probabilidade = Number(b.dataset.prob);
+        aplicarMatriz(existente);
+      };
+    });
+    box.querySelectorAll('[data-sev]').forEach((b) => {
+      b.onclick = () => {
+        rascunho.severidade = Number(b.dataset.sev);
+        aplicarMatriz(existente);
+      };
+    });
+  }
+
+  function aplicarMatriz(existente) {
+    if (rascunho.probabilidade && rascunho.severidade) {
+      const g = calcularGrauRisco(rascunho.probabilidade, rascunho.severidade);
+      if (g) rascunho.grauRisco = g;
+    }
+    renderItemForm(existente);
+  }
+
+  async function salvarItem(proximo) {
+    if (!rascunho.sistema) return toast('Selecione o sistema');
+    if (!rascunho.subarea) return toast('Selecione a subárea');
+    if (!rascunho.descricao.trim() && rascunho.fotos.length === 0)
+      return toast('Adicione uma foto ou descrição');
+    const idx = atual.itens.findIndex((i) => i.id === rascunho.id);
+    if (idx >= 0) atual.itens[idx] = rascunho;
+    else atual.itens.push(rascunho);
+    await persistir();
+    toast('Item salvo');
+    if (proximo) nav('/v/' + atual.id + '/item');
+    else nav('/v/' + atual.id);
+  }
+
+  /* ---------------------------- LISTA DE ITENS -------------------------- */
+  function telaListaItens() {
+    const nums = numerarItens(atual);
+    const porSistema = {};
+    atual.itens.forEach((it) => {
+      (porSistema[it.sistema] = porSistema[it.sistema] || []).push(it);
+    });
+    const blocos = Object.keys(SISTEMAS)
+      .filter((s) => porSistema[s])
+      .map((s) => {
+        const linhas = porSistema[s]
+          .map((it) => {
+            const g = GRAUS_RISCO[it.grauRisco];
+            return `
+            <div class="item-row" data-go="/v/${atual.id}/item/${it.id}">
+              <div class="ir-num">${nums[it.id]}</div>
+              ${it.fotos[0] ? `<img class="ir-foto" src="${it.fotos[0]}">` : '<div class="ir-foto vazio">—</div>'}
+              <div class="ir-info">
+                <div class="ir-sub">${esc(it.subarea)}</div>
+                <div class="ir-desc">${esc((it.descricao || '').slice(0, 70))}</div>
+              </div>
+              <div class="ir-tags">
+                <span class="tag" style="--c:${g.cor}">${g.label}</span>
+                <span class="tag-sit ${it.situacao === 'Conforme' ? 'ok' : 'nc'}">${it.situacao === 'Conforme' ? 'C' : 'NC'}</span>
+              </div>
+            </div>`;
+          })
+          .join('');
+        return `<h3 class="sis-titulo" style="--c:${SISTEMAS[s].cor}">${esc(SISTEMAS[s].label)}</h3>${linhas}`;
+      })
+      .join('');
+
+    root().innerHTML = `
+      ${barra('Itens registrados', `/v/${atual.id}`)}
+      <main class="container">
+        ${atual.itens.length ? blocos : '<p class="muted center">Nenhum item ainda.</p>'}
+        <button class="btn btn-primary btn-block btn-lg" data-go="/v/${atual.id}/item">+ Registrar item</button>
+      </main>`;
+    bindGo();
+    bindBack();
+  }
+
+  /* ------------------------------ DASHBOARD ----------------------------- */
+  function telaDashboard() {
+    const st = estatisticas(atual);
+    const barSist = ORDEM_SISTEMAS.filter((s) => st.porSistema[s])
+      .map((s) => {
+        const n = st.porSistema[s];
+        const pct = st.total ? Math.round((n / st.total) * 100) : 0;
+        return `<div class="bar-line"><span>${esc(SISTEMAS[s].label)}</span>
+          <div class="bar"><div class="bar-fill" style="width:${pct}%;background:${SISTEMAS[s].cor}"></div></div>
+          <b>${n}</b></div>`;
+      })
+      .join('');
+
+    const criticos = st.criticos
+      .map(
+        (it) =>
+          `<div class="crit-item" data-go="/v/${atual.id}/item/${it.id}">
+            <b>${it.numero}</b> ${esc(SISTEMAS[it.sistema].label)} · ${esc(it.subarea)}
+            <div class="muted">${esc((it.descricao || '').slice(0, 90))}</div>
+          </div>`
+      )
+      .join('');
+
+    root().innerHTML = `
+      ${barra('Resumo da vistoria', `/v/${atual.id}`)}
+      <main class="container">
+        <div class="kpi-grid">
+          <div class="kpi"><b>${st.total}</b><span>Total de itens</span></div>
+          <div class="kpi ok"><b>${st.conforme}</b><span>Conformes</span></div>
+          <div class="kpi nc"><b>${st.naoConforme}</b><span>Não conformes</span></div>
+        </div>
+        <h3 class="section-title">Por grau de risco</h3>
+        <div class="risco-grid">
+          <div class="risco-kpi" style="--c:${GRAUS_RISCO.Minimo.cor}"><b>${st.risco.Minimo}</b><span>Mínimo</span></div>
+          <div class="risco-kpi" style="--c:${GRAUS_RISCO.Medio.cor}"><b>${st.risco.Medio}</b><span>Médio</span></div>
+          <div class="risco-kpi" style="--c:${GRAUS_RISCO.Critico.cor}"><b>${st.risco.Critico}</b><span>Crítico</span></div>
+        </div>
+        <h3 class="section-title">Por sistema</h3>
+        ${barSist || '<p class="muted">—</p>'}
+        <h3 class="section-title">⚠️ Itens críticos</h3>
+        ${criticos || '<p class="muted">Nenhum item crítico.</p>'}
+      </main>`;
+    bindGo();
+    bindBack();
+  }
+
+  /* -------------------------- CONSIDERAÇÕES ----------------------------- */
+  function rotuloResp(r) {
+    return r === 'Locatario' ? 'Locatário'
+      : r === 'Ambos' ? 'Ambos'
+      : r === 'VS' ? 'VS'
+      : r === 'Swift' ? 'Locatário'
+      : (r || '—');
+  }
+
+  // Resumo executivo apenas das NÃO CONFORMIDADES: visão geral, prioridade
+  // (itens críticos), detalhamento por sistema e recomendações por grau.
+  function sugerirConsideracoes() {
+    const nums = numerarItens(atual);
+    const naoConf = atual.itens.filter((i) => i.situacao === 'NaoConforme');
+    if (!naoConf.length) {
+      return (
+        'RESUMO EXECUTIVO — NÃO CONFORMIDADES\n\n' +
+        'Não foram identificadas não conformidades nos sistemas inspecionados. ' +
+        'Todos os itens vistoriados encontram-se em conformidade com as condições de uso, ' +
+        'manutenção e segurança esperadas.'
+      );
+    }
+
+    const ordemRisco = ['Critico', 'Medio', 'Minimo'];
+    const cont = { Critico: 0, Medio: 0, Minimo: 0 };
+    naoConf.forEach((i) => {
+      if (cont[i.grauRisco] != null) cont[i.grauRisco]++;
+    });
+    const tagRisco = (g) => (GRAUS_RISCO[g] ? GRAUS_RISCO[g].label.toUpperCase() : g);
+
+    const L = [];
+    L.push('RESUMO EXECUTIVO — NÃO CONFORMIDADES');
+    L.push('');
+    L.push(
+      `Dos ${atual.itens.length} itens inspecionados, ${naoConf.length} apresentaram não ` +
+        `conformidade (${atual.itens.length - naoConf.length} conforme(s)).`
+    );
+    L.push(
+      `Por grau de risco: ${cont.Critico} crítico(s), ${cont.Medio} médio(s), ` +
+        `${cont.Minimo} mínimo(s).`
+    );
+
+    // Bloco de prioridade: itens críticos
+    const criticos = naoConf.filter((i) => i.grauRisco === 'Critico');
+    if (criticos.length) {
+      L.push('');
+      L.push('PRIORIDADE — ITENS CRÍTICOS (correção imediata):');
+      criticos.forEach((i) => {
+        L.push(
+          `• Item ${nums[i.id]} · ${SISTEMAS[i.sistema].label} / ${i.subarea} · ` +
+            `Resp.: ${rotuloResp(i.responsabilidade)}`
+        );
+        if (i.descricao) L.push(`  ${i.descricao.trim().slice(0, 220)}`);
+      });
+    }
+
+    // Detalhamento por sistema
+    L.push('');
+    L.push('NÃO CONFORMIDADES POR SISTEMA:');
+    const sistemas = ORDEM_SISTEMAS.concat(
+      Object.keys(SISTEMAS).filter((s) => !ORDEM_SISTEMAS.includes(s))
+    );
+    sistemas.forEach((s) => {
+      const itens = naoConf
+        .filter((i) => i.sistema === s)
+        .sort((a, b) => ordemRisco.indexOf(a.grauRisco) - ordemRisco.indexOf(b.grauRisco));
+      if (!itens.length) return;
+      const c = itens.filter((i) => i.grauRisco === 'Critico').length;
+      const m = itens.filter((i) => i.grauRisco === 'Medio').length;
+      const mi = itens.filter((i) => i.grauRisco === 'Minimo').length;
+      const detalhe = [
+        c ? `${c} crítico(s)` : null,
+        m ? `${m} médio(s)` : null,
+        mi ? `${mi} mínimo(s)` : null,
+      ]
+        .filter(Boolean)
+        .join(', ');
+      L.push('');
+      L.push(`• ${SISTEMAS[s].label} — ${itens.length} não conformidade(s) (${detalhe}):`);
+      itens.forEach((i) => {
+        L.push(
+          `   - ${nums[i.id]} · ${i.subarea} [${tagRisco(i.grauRisco)}] ` +
+            `(${rotuloResp(i.responsabilidade)}): ${(i.descricao || '—').trim().slice(0, 200)}`
+        );
+      });
+    });
+
+    // Recomendações por grau presente
+    const rec = {
+      Critico:
+        'Grau CRÍTICO: correção imediata — risco à saúde/segurança dos usuários, ao meio ambiente ou ao patrimônio.',
+      Medio:
+        'Grau MÉDIO: correção a curto prazo — pode evoluir e comprometer a funcionalidade, com perda parcial de desempenho.',
+      Minimo:
+        'Grau MÍNIMO: correção a médio/longo prazo — pequenas perdas de desempenho, sem comprometer a segurança ou a funcionalidade.',
+    };
+    L.push('');
+    L.push('RECOMENDAÇÕES:');
+    ordemRisco.forEach((g) => {
+      if (cont[g]) L.push(`- ${rec[g]}`);
+    });
+
+    return L.join('\n');
+  }
+
+  function telaConsideracoes() {
+    root().innerHTML = `
+      ${barra('Considerações finais', `/v/${atual.id}`)}
+      <main class="container">
+        <textarea id="cf" rows="14" placeholder="Considerações finais...">${esc(atual.consideracoesFinais || '')}</textarea>
+        <button class="btn btn-ghost btn-block" id="cf-sugerir">↻ Gerar resumo das não conformidades</button>
+        <button class="btn btn-primary btn-block btn-lg" id="cf-salvar">Salvar</button>
+      </main>`;
+    bindBack();
+    document.getElementById('cf-sugerir').onclick = () => {
+      const ta = document.getElementById('cf');
+      ta.value = sugerirConsideracoes();
+    };
+    document.getElementById('cf-salvar').onclick = async () => {
+      atual.consideracoesFinais = document.getElementById('cf').value;
+      await persistir();
+      toast('Considerações salvas');
+      nav('/v/' + atual.id);
+    };
+  }
+
+  /* ----------------------------- ASSINATURAS ---------------------------- */
+  function telaAssinaturas() {
+    const r = atual.assinaturas.responsavel || {};
+    const loc = atual.assinaturas.locador || {};
+    const vis = atual.assinaturas.vistoriador || {};
+    root().innerHTML = `
+      ${barra('Assinaturas', `/v/${atual.id}`)}
+      <main class="container">
+        <p class="ciencia">${esc(TEXTOS_LAUDO.cienciaAssinatura)}</p>
+
+        <h3 class="section-title">Responsável (Locatária)</h3>
+        ${campo('a-nome', 'Nome', r.nome)}
+        ${campo('a-cargo', 'Cargo / função', r.cargo, 'text', 'Ex.: Gestor predial')}
+        ${campo('a-doc', 'Documento (RG/CPF) - opcional', r.documento)}
+        <span class="field-label">Assinatura</span>
+        <div class="sign-wrap"><canvas id="cv-resp" class="sign-canvas"></canvas></div>
+        <button class="btn btn-ghost btn-sm" id="limpar-resp">Limpar assinatura</button>
+        ${r.imagemAssinatura ? `<div class="sign-prev"><span class="muted">Assinatura salva:</span><img src="${r.imagemAssinatura}"></div>` : ''}
+
+        <h3 class="section-title">Representante do Locador (VS)</h3>
+        ${campo('a-lnome', 'Nome', loc.nome)}
+        ${campo('a-lcargo', 'Cargo / função', loc.cargo, 'text', 'Ex.: Representante VS')}
+        ${campo('a-ldoc', 'Documento (RG/CPF) - opcional', loc.documento)}
+        <span class="field-label">Assinatura</span>
+        <div class="sign-wrap"><canvas id="cv-loc" class="sign-canvas"></canvas></div>
+        <button class="btn btn-ghost btn-sm" id="limpar-loc">Limpar assinatura</button>
+        ${loc.imagemAssinatura ? `<div class="sign-prev"><span class="muted">Assinatura salva:</span><img src="${loc.imagemAssinatura}"></div>` : ''}
+
+        <h3 class="section-title">Vistoriador (VS)</h3>
+        ${campo('a-vnome', 'Nome', vis.nome || atual.vistoriador)}
+        <span class="field-label">Assinatura</span>
+        <div class="sign-wrap"><canvas id="cv-vist" class="sign-canvas"></canvas></div>
+        <button class="btn btn-ghost btn-sm" id="limpar-vist">Limpar assinatura</button>
+        ${vis.imagemAssinatura ? `<div class="sign-prev"><span class="muted">Assinatura salva:</span><img src="${vis.imagemAssinatura}"></div>` : ''}
+
+        <button class="btn btn-primary btn-block btn-lg" id="sign-salvar">Salvar assinaturas</button>
+        <p class="muted center" id="geo-info">Geolocalização será registrada se permitida.</p>
+      </main>`;
+    bindBack();
+
+    const padResp = SignaturePad(document.getElementById('cv-resp'));
+    const padLoc = SignaturePad(document.getElementById('cv-loc'));
+    const padVist = SignaturePad(document.getElementById('cv-vist'));
+    document.getElementById('limpar-resp').onclick = () => padResp.limpar();
+    document.getElementById('limpar-loc').onclick = () => padLoc.limpar();
+    document.getElementById('limpar-vist').onclick = () => padVist.limpar();
+
+    let geo = r.geolocalizacao || null;
+    if (navigator.geolocation) {
+      navigator.geolocation.getCurrentPosition(
+        (p) => {
+          geo = { lat: p.coords.latitude, lng: p.coords.longitude };
+          const el = document.getElementById('geo-info');
+          if (el) el.textContent = `Geo: ${geo.lat.toFixed(5)}, ${geo.lng.toFixed(5)}`;
+        },
+        () => {
+          const el = document.getElementById('geo-info');
+          if (el) el.textContent = 'Geolocalização indisponível/negada.';
+        },
+        { timeout: 6000 }
+      );
+    }
+
+    document.getElementById('sign-salvar').onclick = async () => {
+      const agora = new Date().toISOString();
+      const get = (id) => document.getElementById(id).value.trim();
+      const imgR = padResp.getDataURL() || r.imagemAssinatura || null;
+      atual.assinaturas.responsavel = {
+        nome: get('a-nome'),
+        cargo: get('a-cargo'),
+        documento: get('a-doc'),
+        imagemAssinatura: imgR,
+        dataHora: agora,
+        geolocalizacao: geo,
+      };
+      const imgV = padVist.getDataURL() || vis.imagemAssinatura || null;
+      atual.assinaturas.vistoriador = {
+        nome: get('a-vnome'),
+        cargo: 'Vistoriador VS',
+        imagemAssinatura: imgV,
+        dataHora: agora,
+        geolocalizacao: geo,
+      };
+      await persistir();
+      toast('Assinaturas salvas');
+      nav('/v/' + atual.id);
+    };
+  }
+
+  /* ------------------------------- PDF ---------------------------------- */
+  async function gerarPDF() {
+    toast('Gerando PDF...');
+    try {
+      await PDFLaudo.gerar(atual, { numerarItens, estatisticas });
+    } catch (e) {
+      console.error(e);
+      toast('Erro ao gerar PDF: ' + e.message);
+    }
+  }
+
+  /* --------------------------- EXPORT / IMPORT -------------------------- */
+  function exportarJSON() {
+    const blob = new Blob([JSON.stringify(atual, null, 2)], {
+      type: 'application/json',
+    });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    const nome = (atual.empreendimento || 'vistoria')
+      .replace(/[^\w]+/g, '_')
+      .toLowerCase();
+    a.href = url;
+    a.download = `vistoria_${nome}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+    toast('JSON exportado');
+  }
+
+  async function importarJSON(e) {
+    const file = e.target.files[0];
+    if (!file) return;
+    try {
+      const txt = await file.text();
+      const v = JSON.parse(txt);
+      if (!v.id) v.id = uid();
+      v.subareasCustom = v.subareasCustom || {};
+      v.assinaturas = v.assinaturas || { responsavel: null, vistoriador: null };
+      v.itens = v.itens || [];
+      await DB.salvar(v);
+      toast('Vistoria importada');
+      nav('/v/' + v.id);
+    } catch (err) {
+      toast('Arquivo inválido');
+    }
+    e.target.value = '';
+  }
+
+  /* ------------------------------ HELPERS UI ---------------------------- */
+  function barra(titulo, back) {
+    return `
+      <header class="topbar">
+        <button class="back-btn" data-back="${back}">‹</button>
+        <div class="topbar-title">${esc(titulo)}</div>
+      </header>`;
+  }
+
+  function bindGo() {
+    root()
+      .querySelectorAll('[data-go]')
+      .forEach((el) => (el.onclick = () => nav(el.dataset.go)));
+  }
+  function bindBack() {
+    root()
+      .querySelectorAll('[data-back]')
+      .forEach((el) => (el.onclick = () => nav(el.dataset.back)));
+  }
+
+  /* --------------------- SERVICE WORKER / AUTO-UPDATE ------------------- */
+  function registrarSW() {
+    if (!('serviceWorker' in navigator)) return;
+    let recarregando = false;
+    // Quando um novo service worker assume o controle, recarrega uma vez para
+    // que o app passe a rodar a versão mais recente automaticamente.
+    navigator.serviceWorker.addEventListener('controllerchange', () => {
+      if (recarregando) return;
+      recarregando = true;
+      window.location.reload();
+    });
+    navigator.serviceWorker
+      .register('sw.js')
+      .then((reg) => {
+        reg.update();
+        document.addEventListener('visibilitychange', () => {
+          if (document.visibilityState === 'visible') reg.update();
+        });
+      })
+      .catch(() => {});
+  }
+
+  /* ------------------------------- INIT --------------------------------- */
+  function init() {
+    window.addEventListener('hashchange', router);
+    router();
+    registrarSW();
+  }
+
+  return { init };
+})();
+
+document.addEventListener('DOMContentLoaded', App.init);

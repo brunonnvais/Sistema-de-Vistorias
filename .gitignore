@@ -1,0 +1,16 @@
+# Vercel
+.vercel
+
+# Dependências / build
+node_modules/
+dist/
+
+# Sistema operacional / editor
+.DS_Store
+Thumbs.db
+*.log
+
+# Temporários
+*.tmp
+out.txt
+result.txt

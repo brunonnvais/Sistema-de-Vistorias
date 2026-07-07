@@ -1,0 +1,851 @@
+/* =========================================================================
+ * pdf.js — Geração do laudo em PDF (client-side, jsPDF) reproduzindo o modelo
+ * oficial VS / Centro Logístico VSA Anhanguera:
+ *   1. Capa
+ *   2. Nota de Confidencialidade
+ *   3. Dados do empreendimento (sobre a VS, localização, planta, mapa,
+ *      tipo do imóvel, data da vistoria, vistoriador)
+ *   4. Introdução
+ *   5. Definições (nível de inspeção e grau de risco)
+ *   6. Definições — Metodologia de criticidade (matriz de risco)
+ *   7. Definições — Níveis de probabilidade e severidade
+ *   8. Sistemas construtivos inspecionados
+ *   9+ Relatório fotográfico por sistema · Considerações finais · Assinaturas
+ * Todas as páginas (exceto a capa) trazem cabeçalho, logo e rodapé padrão.
+ * ========================================================================= */
+
+const PDFLaudo = (() => {
+  const A4 = { w: 210, h: 297 };
+  const M = 16; // margem mm
+  const LARG = A4.w - M * 2; // largura útil
+  const TOPO = 30; // início do conteúdo (abaixo do cabeçalho)
+  const BASE = 281; // limite inferior do conteúdo (acima do rodapé)
+
+  const COR = {
+    azul: [15, 40, 80],
+    azulLogo: [26, 74, 138],
+    azulClaro: [37, 99, 235],
+    cianoLogo: [86, 179, 200],
+    cinza: [100, 110, 120],
+    cinzaMed: [150, 158, 166],
+    cinzaClaro: [235, 238, 242],
+    painel: [242, 244, 247],
+    preto: [20, 25, 30],
+    verde: [22, 163, 74],
+    amarelo: [240, 180, 0],
+    vermelho: [214, 40, 40],
+    laranja: [230, 126, 34],
+    branco: [255, 255, 255],
+  };
+
+  function corRisco(g) {
+    return g === 'Critico' ? COR.vermelho : g === 'Medio' ? COR.amarelo : COR.verde;
+  }
+  const labelRisco = (g) =>
+    g === 'Critico' ? 'Crítico' : g === 'Medio' ? 'Médio' : 'Mínimo';
+  const labelResp = (r) =>
+    r === 'Locatario' ? 'Locatário'
+      : r === 'Ambos' ? 'Ambos'
+      : r === 'VS' ? 'VS'
+      : r === 'Swift' ? 'Locatário'
+      : (r || '—');
+
+  /* ---------------------- recursos (logo, planta, mapa) ------------- */
+  let IMG = { logo: null, planta: null, mapa: null };
+
+  function carregarImagem(url) {
+    return new Promise((resolve) => {
+      const img = new Image();
+      img.onload = () => {
+        try {
+          const c = document.createElement('canvas');
+          c.width = img.naturalWidth;
+          c.height = img.naturalHeight;
+          c.getContext('2d').drawImage(img, 0, 0);
+          resolve({ data: c.toDataURL('image/png'), w: img.naturalWidth, h: img.naturalHeight });
+        } catch (e) {
+          resolve(null);
+        }
+      };
+      img.onerror = () => resolve(null);
+      img.src = url;
+    });
+  }
+
+  async function carregarAssets() {
+    const [logo, planta, mapa] = await Promise.all([
+      carregarImagem('img/logo-vsa.png'),
+      carregarImagem('img/planta.png'),
+      carregarImagem('img/mapa.png'),
+    ]);
+    IMG = { logo, planta, mapa };
+  }
+
+  function logoRatio() {
+    return IMG.logo && IMG.logo.h ? IMG.logo.w / IMG.logo.h : 2.5;
+  }
+  // Desenha a marca centralizada em cx (topo em topY, largura maxW). Fallback: monograma.
+  function desenharMarca(doc, cx, topY, maxW) {
+    if (IMG.logo && IMG.logo.data) {
+      const w = maxW;
+      const h = w / logoRatio();
+      try {
+        doc.addImage(IMG.logo.data, 'PNG', cx - w / 2, topY, w, h, undefined, 'FAST');
+        return h;
+      } catch (e) {
+        /* fallback abaixo */
+      }
+    }
+    const size = Math.min(maxW * 0.48, 30);
+    desenharLogo(doc, cx - size / 2, topY, size, { bg: COR.azul, fg: COR.branco });
+    return size;
+  }
+
+  async function gerar(v, helpers) {
+    const { jsPDF } = window.jspdf;
+    const doc = new jsPDF({ unit: 'mm', format: 'a4', compress: true });
+    const nums = helpers.numerarItens(v);
+    const st = helpers.estatisticas(v);
+    await carregarAssets();
+
+    let y = TOPO;
+
+    /* --------------------------- helpers de layout ------------------ */
+    function fmt(iso) {
+      if (!iso) return '—';
+      const d = new Date(iso + 'T00:00:00');
+      return isNaN(d) ? iso : d.toLocaleDateString('pt-BR');
+    }
+    function cabecalho() {
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(11);
+      doc.setTextColor(...COR.azul);
+      doc.text('RELATÓRIO DE', M, 13);
+      doc.text('INSPEÇÃO', M, 18.5);
+      const lw = 34;
+      desenharMarca(doc, A4.w - M - lw / 2, 8, lw);
+    }
+    function novaPagina() {
+      doc.addPage();
+      y = TOPO;
+      cabecalho();
+    }
+    function garantir(altura) {
+      if (y + altura > BASE) novaPagina();
+    }
+    function tituloCentral(txt, sub) {
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(22);
+      doc.setTextColor(...COR.azul);
+      doc.text(txt, A4.w / 2, y, { align: 'center' });
+      y += 8;
+      if (sub) {
+        doc.setFont('helvetica', 'normal');
+        doc.setFontSize(11);
+        doc.setTextColor(...COR.cinza);
+        doc.text(sub, A4.w / 2, y, { align: 'center' });
+        y += 8;
+      }
+      y += 4;
+    }
+    function paragrafo(txt, size = 10.5, lh = 5.6, cor = COR.preto) {
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(size);
+      doc.setTextColor(...cor);
+      const linhas = doc.splitTextToSize(txt, LARG);
+      linhas.forEach((ln) => {
+        garantir(lh);
+        doc.text(ln, M, y);
+        y += lh;
+      });
+      y += 3;
+    }
+    // Texto com trechos em negrito: segments = [{t, b}]
+    function paragrafoRich(segments, size = 10.5, lh = 5.6) {
+      doc.setFontSize(size);
+      const espaco = () => doc.getTextWidth(' ');
+      let linha = [];
+      let largura = 0;
+      const flush = () => {
+        garantir(lh);
+        let x = M;
+        linha.forEach((tk) => {
+          doc.setFont('helvetica', tk.b ? 'bold' : 'normal');
+          doc.setTextColor(...COR.preto);
+          doc.text(tk.w, x, y);
+          x += doc.getTextWidth(tk.w) + espaco();
+        });
+        y += lh;
+        linha = [];
+        largura = 0;
+      };
+      segments.forEach((seg) => {
+        const bold = !!seg.b;
+        seg.t.split(/\s+/).filter(Boolean).forEach((w) => {
+          doc.setFont('helvetica', bold ? 'bold' : 'normal');
+          const wpx = doc.getTextWidth(w);
+          const add = (linha.length ? espaco() : 0) + wpx;
+          if (largura + add > LARG && linha.length) flush();
+          linha.push({ w, b: bold });
+          largura += add;
+        });
+      });
+      if (linha.length) flush();
+      y += 3;
+    }
+    // Rótulo em negrito seguido de texto normal, com quebra de linha.
+    function paragrafoRotulo(rotulo, texto, size = 10.5, lh = 5.6) {
+      paragrafoRich([{ t: rotulo + ':', b: true }, { t: ' ' + texto }], size, lh);
+    }
+
+    /* ====================== 1 · CAPA ====================== */
+    // fundo branco + faixas discretas
+    doc.setFillColor(...COR.branco);
+    doc.rect(0, 0, A4.w, A4.h, 'F');
+    doc.setFillColor(...COR.azul);
+    doc.rect(0, 0, A4.w, 6, 'F');
+    doc.rect(0, A4.h - 6, A4.w, 6, 'F');
+
+    desenharMarca(doc, A4.w / 2, 70, 96);
+
+    const tipoInfo =
+      (typeof TIPOS_VISTORIA !== 'undefined'
+        ? TIPOS_VISTORIA.find((t) => t.v === v.tipoVistoria)
+        : null) || null;
+    const tipoLabelCurto = tipoInfo
+      ? tipoInfo.label.replace(/^Vistoria\s+/i, '').toUpperCase()
+      : 'ANUAL';
+
+    doc.setTextColor(...COR.preto);
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(46);
+    doc.text('RELATÓRIO', A4.w / 2, 165, { align: 'center' });
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(34);
+    doc.text('VISTORIA', A4.w / 2, 185, { align: 'center' });
+    doc.setFontSize(20);
+    doc.setTextColor(...COR.azulClaro);
+    doc.text(tipoLabelCurto, A4.w / 2, 200, { align: 'center' });
+
+    /* ================ 2 · NOTA DE CONFIDENCIALIDADE ============= */
+    novaPagina();
+    y = 66;
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(30);
+    doc.setTextColor(...COR.preto);
+    doc.text('NOTA DE', M, y);
+    y += 12;
+    doc.text('CONFIDENCIALIDADE', M, y);
+    y += 20;
+    MODELO_LAUDO.confidencialidade.forEach((p) => {
+      paragrafo(p, 12, 6.5);
+      y += 3;
+    });
+
+    /* ================= 3 · DADOS DO EMPREENDIMENTO ============== */
+    novaPagina();
+    (function paginaDados() {
+      // ---- coluna esquerda: painel cinza ----
+      const px = M;
+      const pw = 82;
+      const painelY = TOPO;
+      const painelH = 232;
+      doc.setFillColor(...COR.painel);
+      doc.roundedRect(px, painelY, pw, painelH, 2, 2, 'F');
+
+      let ly = painelY + 10;
+      const innerX = px + 6;
+      const innerW = pw - 12;
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(9.5);
+      doc.setTextColor(...COR.preto);
+      doc.splitTextToSize(MODELO_LAUDO.sobreVS, innerW).forEach((ln) => {
+        doc.text(ln, innerX, ly);
+        ly += 5;
+      });
+      ly += 4;
+      doc.setFont('helvetica', 'bold');
+      doc.text('•', innerX, ly);
+      doc.setFont('helvetica', 'normal');
+      doc.splitTextToSize(MODELO_LAUDO.sobreVSbullet, innerW - 4).forEach((ln, i) => {
+        doc.text(ln, innerX + 4, ly + i * 5);
+        ly += i === 0 ? 0 : 0;
+      });
+      ly += doc.splitTextToSize(MODELO_LAUDO.sobreVSbullet, innerW - 4).length * 5 + 8;
+
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(10.5);
+      doc.setTextColor(...COR.laranja);
+      doc.text('CANAIS DE COMUNICAÇÃO', innerX, ly);
+      ly += 7;
+      doc.setFontSize(9.5);
+      doc.setTextColor(...COR.preto);
+      MODELO_LAUDO.canais.forEach((c) => {
+        doc.setFont('helvetica', 'bold');
+        doc.text('•', innerX, ly);
+        doc.setFont('helvetica', 'normal');
+        doc.splitTextToSize(c, innerW - 4).forEach((ln, i) => {
+          doc.text(ln, innerX + 4, ly + i * 5);
+        });
+        ly += doc.splitTextToSize(c, innerW - 4).length * 5 + 3;
+      });
+
+      // ---- coluna direita ----
+      const rx = px + pw + 8;
+      const rw = A4.w - M - rx;
+      let ry = TOPO;
+
+      // planta
+      if (IMG.planta && IMG.planta.data) {
+        const ph = Math.min((rw * IMG.planta.h) / IMG.planta.w, 62);
+        const pwi = (ph * IMG.planta.w) / IMG.planta.h;
+        try {
+          doc.addImage(IMG.planta.data, 'PNG', rx + (rw - pwi) / 2, ry, pwi, ph, undefined, 'FAST');
+        } catch (e) {}
+        ry += ph + 6;
+      }
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(11);
+      doc.setTextColor(...COR.azul);
+      doc.text('LOCALIZAÇÃO', rx, ry);
+      ry += 6;
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(9.5);
+      doc.setTextColor(...COR.preto);
+      doc.splitTextToSize(v.localizacao || PADRAO_VS.localizacao || '—', rw).forEach((ln) => {
+        doc.text(ln, rx, ry);
+        ry += 5;
+      });
+      ry += 3;
+
+      // mapa
+      if (IMG.mapa && IMG.mapa.data) {
+        const mh = Math.min((rw * IMG.mapa.h) / IMG.mapa.w, 52);
+        const mwi = (mh * IMG.mapa.w) / IMG.mapa.h;
+        try {
+          doc.addImage(IMG.mapa.data, 'PNG', rx + (rw - mwi) / 2, ry, mwi, mh, undefined, 'FAST');
+        } catch (e) {}
+        ry += mh + 8;
+      }
+
+      // campos preenchidos
+      const campo = (rot, val) => {
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(10.5);
+        doc.setTextColor(...COR.azul);
+        doc.text(rot, rx, ry);
+        ry += 5.5;
+        doc.setFont('helvetica', 'normal');
+        doc.setFontSize(10);
+        doc.setTextColor(...COR.preto);
+        doc.splitTextToSize(val || '—', rw).forEach((ln) => {
+          doc.text(ln, rx, ry);
+          ry += 5;
+        });
+        ry += 4;
+      };
+      campo('TIPO DO IMÓVEL', v.tipoImovel || PADRAO_VS.tipoImovel);
+      const dataVist =
+        v.periodoInicio || v.periodoFim
+          ? `${fmt(v.periodoInicio)}${v.periodoFim ? ' a ' + fmt(v.periodoFim) : ''}`
+          : v.mesAnoRef || '—';
+      campo('DATA DA VISTORIA', dataVist);
+      campo('VISTORIADOR', v.vistoriador);
+    })();
+
+    /* ===================== 4 · INTRODUÇÃO ====================== */
+    novaPagina();
+    tituloCentral('INTRODUÇÃO', 'Informações gerais sobre o conteúdo do relatório.');
+    MODELO_LAUDO.introducao.forEach((p) => {
+      if (p && p.rich) paragrafoRich(p.rich, 10.5, 5.8);
+      else paragrafo(p, 10.5, 5.8);
+    });
+
+    /* ================ 5 · DEFINIÇÕES (grau de risco) =========== */
+    novaPagina();
+    tituloCentral('DEFINIÇÕES', 'Definições gerais utilizadas no relatório.');
+    paragrafoRotulo('NÍVEL DE INSPEÇÃO', MODELO_LAUDO.nivelInspecao, 10, 5.4);
+    paragrafoRotulo('GRAU DE RISCO', MODELO_LAUDO.grauRiscoIntro, 10, 5.4);
+    y += 2;
+    MODELO_LAUDO.grausRisco.forEach((g) => {
+      garantir(20);
+      const c = corRisco(g.grau);
+      doc.setFillColor(...c);
+      doc.circle(M + 2, y - 1.4, 1.8, 'F');
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(10);
+      doc.setTextColor(...c);
+      doc.text(g.titulo, M + 6, y);
+      y += 5.5;
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(9.5);
+      doc.setTextColor(...COR.preto);
+      doc.splitTextToSize(g.texto, LARG - 6).forEach((ln) => {
+        garantir(5);
+        doc.text(ln, M + 6, y);
+        y += 5;
+      });
+      y += 4;
+    });
+
+    /* ============ 6 · DEFINIÇÕES (matriz de criticidade) ======= */
+    novaPagina();
+    tituloCentral('DEFINIÇÕES', 'Metodologia de criticidade aplicada.');
+    MODELO_LAUDO.matrizIntro.forEach((p) => paragrafo(p, 10, 5.4));
+    y += 2;
+    garantir(96);
+    desenharMatrizModelo(doc, M, y, LARG);
+    y += 96;
+
+    /* ========== 7 · DEFINIÇÕES (níveis prob. e severidade) ===== */
+    novaPagina();
+    tituloCentral('DEFINIÇÕES', 'Definições gerais utilizadas no relatório.');
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(11);
+    doc.setTextColor(...COR.azul);
+    garantir(8);
+    doc.text('NÍVEIS DE PROBABILIDADE', M, y);
+    y += 5;
+    paragrafo(
+      'Para a avaliação da probabilidade é necessário levar em consideração as chances de ocorrência do evento.',
+      9.5, 5
+    );
+    tabelaNiveis(doc, MODELO_LAUDO.niveisProbabilidade, COR.azul);
+    y += 4;
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(11);
+    doc.setTextColor(...COR.azul);
+    garantir(8);
+    doc.text('NÍVEIS DE SEVERIDADE', M, y);
+    y += 5;
+    paragrafo(
+      'Para a avaliação da severidade é necessário levar em consideração o potencial de perdas humanas, ' +
+        'patrimônio e danos ao meio ambiente.',
+      9.5, 5
+    );
+    tabelaNiveis(doc, MODELO_LAUDO.niveisSeveridade, COR.laranja);
+
+    /* ============ 8 · SISTEMAS CONSTRUTIVOS INSPECIONADOS ====== */
+    novaPagina();
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(20);
+    doc.setTextColor(...COR.azul);
+    doc.text('SISTEMAS CONSTRUTIVOS', M, y);
+    y += 9;
+    doc.text('INSPECIONADOS', M, y);
+    y += 8;
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(11);
+    doc.setTextColor(...COR.cinza);
+    doc.text('Sistemas que serão abordados neste relatório.', M, y);
+    y += 12;
+    (function sistemas() {
+      const col2X = M + LARG / 2 + 4;
+      const colW = LARG / 2 - 6;
+      const blocos = MODELO_LAUDO.sistemasInspecionados;
+      let colY = [y, y];
+      blocos.forEach((b, i) => {
+        const col = i % 2;
+        const x = col === 0 ? M : col2X;
+        let by = colY[col];
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(11);
+        doc.setTextColor(...COR.azul);
+        doc.splitTextToSize(b.titulo, colW).forEach((ln) => {
+          doc.text(ln, x, by);
+          by += 6;
+        });
+        by += 2;
+        doc.setFont('helvetica', 'normal');
+        doc.setFontSize(9.5);
+        doc.setTextColor(...COR.preto);
+        b.itens.forEach((it) => {
+          doc.setTextColor(...COR.azulClaro);
+          doc.text('•', x, by);
+          doc.setTextColor(...COR.preto);
+          doc.text(it, x + 4, by);
+          by += 6;
+        });
+        by += 8;
+        colY[col] = by;
+      });
+    })();
+
+    /* ================= 9+ · RELATÓRIO FOTOGRÁFICO ============== */
+    const imgs = await preCarregar(v);
+    const ordem = (typeof ORDEM_SISTEMAS !== 'undefined' ? ORDEM_SISTEMAS : Object.keys(SISTEMAS));
+    for (const s of ordem) {
+      const itens = v.itens.filter((i) => i.sistema === s);
+      if (!itens.length) continue;
+      // página divisória do sistema
+      dividerFotografico(SISTEMAS[s].label);
+      novaPagina();
+      for (const it of itens) {
+        desenharCardItem(doc, it, nums[it.id], imgs[it.id], {
+          garantir,
+          novaPagina,
+          getY: () => y,
+          setY: (nv) => (y = nv),
+        });
+      }
+    }
+
+    /* ================== CONSIDERAÇÕES FINAIS =================== */
+    novaPagina();
+    tituloCentral('CONSIDERAÇÕES FINAIS', '');
+    const texto = (v.consideracoesFinais && v.consideracoesFinais.trim()) || 'Não informado.';
+    texto.split('\n').forEach((linha) => {
+      if (!linha.trim()) {
+        y += 3;
+        return;
+      }
+      paragrafo(linha, 10, 5.4);
+      y -= 3;
+    });
+
+    /* ======================= ASSINATURAS ====================== */
+    novaPagina();
+    tituloCentral('ASSINATURAS', '');
+    paragrafo(TEXTOS_LAUDO.cienciaAssinatura, 9.5, 5);
+    y += 4;
+    const blocosAss = [
+      ['Responsável (Locatária)', v.assinaturas && v.assinaturas.responsavel],
+      ['Representante do Locador (VS Empreendimentos)', v.assinaturas && v.assinaturas.locador],
+      ['Vistoriador (VS Empreendimentos)', v.assinaturas && v.assinaturas.vistoriador],
+    ];
+    blocosAss.forEach(([papel, ass]) => {
+      garantir(60);
+      desenharAssinatura(doc, papel, ass, M, y);
+      y += 62;
+    });
+
+    /* ------------------------- rodapés ------------------------ */
+    const total = doc.getNumberOfPages();
+    for (let i = 2; i <= total; i++) {
+      doc.setPage(i);
+      doc.setDrawColor(...COR.cinzaClaro);
+      doc.setLineWidth(0.3);
+      doc.line(M, 286, A4.w - M, 286);
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(7);
+      doc.setTextColor(...COR.cinza);
+      doc.text(MODELO_LAUDO.rodape, A4.w / 2, 290, { align: 'center', maxWidth: LARG });
+      doc.setTextColor(...COR.cinzaMed);
+      doc.text(`Página ${i} de ${total}`, A4.w - M, 293, { align: 'right' });
+    }
+
+    const nome = (v.empreendimento || 'laudo').replace(/[^\w]+/g, '_').toLowerCase();
+    doc.save(`laudo_${nome}_${(v.mesAnoRef || '').replace('/', '-')}.pdf`);
+
+    /* ------------- divisória de seção fotográfica ------------- */
+    function dividerFotografico(sistemaLabel) {
+      novaPagina();
+      y = 120;
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(30);
+      doc.setTextColor(...COR.preto);
+      doc.text('RELATÓRIO', A4.w / 2, y, { align: 'center' });
+      y += 13;
+      doc.text('FOTOGRÁFICO', A4.w / 2, y, { align: 'center' });
+      y += 22;
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(22);
+      doc.setTextColor(...COR.azul);
+      doc.text('VISTORIA', A4.w / 2, y, { align: 'center' });
+      y += 12;
+      doc.text((sistemaLabel || '').toUpperCase(), A4.w / 2, y, { align: 'center' });
+    }
+
+    /* --------------------- tabela de níveis ------------------- */
+    function tabelaNiveis(doc, linhas, corHeader) {
+      const idxW = 12;
+      const nomeW = 34;
+      const descX = M + idxW + nomeW;
+      const descW = LARG - idxW - nomeW;
+      // cabeçalho
+      garantir(8);
+      doc.setFillColor(...corHeader);
+      doc.rect(M, y, LARG, 7, 'F');
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(9);
+      doc.setTextColor(...COR.branco);
+      doc.text('NÍVEL', M + idxW / 2 + nomeW / 2, y + 4.7, { align: 'center' });
+      doc.text('DESCRIÇÃO', descX + descW / 2, y + 4.7, { align: 'center' });
+      y += 7;
+      doc.setDrawColor(...COR.cinzaMed);
+      doc.setLineWidth(0.2);
+      linhas.forEach((r) => {
+        doc.setFont('helvetica', 'normal');
+        doc.setFontSize(9);
+        const dl = doc.splitTextToSize(r.desc, descW - 4);
+        const rowH = Math.max(dl.length * 4.6 + 3, 10);
+        garantir(rowH);
+        const y0 = y;
+        // bordas
+        doc.rect(M, y0, idxW, rowH);
+        doc.rect(M + idxW, y0, nomeW, rowH);
+        doc.rect(descX, y0, descW, rowH);
+        // conteúdo
+        doc.setTextColor(...COR.preto);
+        doc.text(`(${r.n})`, M + idxW / 2, y0 + rowH / 2 + 1, { align: 'center' });
+        doc.splitTextToSize(r.nome, nomeW - 3).forEach((ln, i) => {
+          doc.text(ln, M + idxW + 2, y0 + 5 + i * 4.4);
+        });
+        dl.forEach((ln, i) => doc.text(ln, descX + 2, y0 + 5 + i * 4.6));
+        y += rowH;
+      });
+      y += 4;
+    }
+
+    /* -------------------- matriz de risco (modelo) ------------ */
+    function desenharMatrizModelo(doc, x, y0, w) {
+      const sevLabW = 30;
+      const probCols = 5;
+      const cellW = (w - sevLabW) / probCols;
+      const headH = 7;
+      const subH = 9;
+      const cellH = 14;
+      let yy = y0;
+
+      // título PROBABILIDADE DE RISCO
+      doc.setFillColor(...COR.preto);
+      doc.rect(x + sevLabW, yy, cellW * probCols, headH, 'F');
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(8.5);
+      doc.setTextColor(...COR.branco);
+      doc.text('PROBABILIDADE DE RISCO', x + sevLabW + (cellW * probCols) / 2, yy + 4.7, { align: 'center' });
+      // canto
+      doc.setFillColor(...COR.preto);
+      doc.rect(x, yy, sevLabW, headH + subH, 'F');
+      yy += headH;
+
+      // subcabeçalho prob (1..5)
+      const probs = typeof PROBABILIDADE !== 'undefined' ? PROBABILIDADE : [];
+      for (let p = 1; p <= probCols; p++) {
+        const cx = x + sevLabW + (p - 1) * cellW;
+        doc.setFillColor(...COR.branco);
+        doc.setDrawColor(...COR.cinzaMed);
+        doc.rect(cx, yy, cellW, subH, 'FD');
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(7);
+        doc.setTextColor(...COR.preto);
+        doc.text(`(${p})`, cx + cellW / 2, yy + 3.5, { align: 'center' });
+        doc.setFont('helvetica', 'normal');
+        doc.setFontSize(6);
+        const nome = (probs.find((q) => q.v === p) || {}).label || '';
+        doc.text(doc.splitTextToSize(nome, cellW - 1), cx + cellW / 2, yy + 6.5, { align: 'center' });
+      }
+      yy += subH;
+
+      // rótulo vertical SEVERIDADE
+      const sevs = typeof SEVERIDADE !== 'undefined' ? SEVERIDADE : [];
+      const gridH = cellH * sevs.length;
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(8);
+      doc.setTextColor(...COR.preto);
+      doc.text('SEVERIDADE', x + 3.5, yy + gridH / 2, { align: 'center', angle: 90 });
+
+      // linhas de severidade
+      sevs.forEach((sv, r) => {
+        const ry = yy + r * cellH;
+        // rótulo severidade
+        doc.setFillColor(...COR.cinzaClaro);
+        doc.setDrawColor(...COR.cinzaMed);
+        doc.rect(x + 6, ry, sevLabW - 6, cellH, 'FD');
+        doc.setFont('helvetica', 'normal');
+        doc.setFontSize(7);
+        doc.setTextColor(...COR.preto);
+        doc.text(`(${sv.v}) ${sv.label}`, x + 7, ry + cellH / 2 + 1, { maxWidth: sevLabW - 8 });
+        for (let p = 1; p <= probCols; p++) {
+          const g = calcularGrauRisco(p, sv.v);
+          const cx = x + sevLabW + (p - 1) * cellW;
+          doc.setFillColor(...corRisco(g));
+          doc.rect(cx, ry, cellW, cellH, 'F');
+          doc.setDrawColor(...COR.branco);
+          doc.setLineWidth(0.4);
+          doc.rect(cx, ry, cellW, cellH, 'S');
+          doc.setTextColor(...COR.branco);
+          doc.setFont('helvetica', 'bold');
+          doc.setFontSize(7);
+          doc.text('Risco', cx + cellW / 2, ry + cellH / 2 - 0.5, { align: 'center' });
+          doc.text(labelRisco(g), cx + cellW / 2, ry + cellH / 2 + 3.5, { align: 'center' });
+        }
+      });
+    }
+
+    /* -------------------- card de item (foto) ---------------- */
+    // Desenha o bloco de informações do item e, abaixo, TODAS as fotos em grade
+    // (com quebra de página automática entre as linhas de fotos).
+    function desenharCardItem(doc, it, numero, fotos, ctx) {
+      fotos = (fotos || []).filter(Boolean);
+
+      // ---------- bloco de informações ----------
+      doc.setFontSize(8.5);
+      const descLines = doc.splitTextToSize(it.descricao || '—', LARG - 6);
+      const nDesc = Math.min(descLines.length, 8);
+      const infoH = 20 + nDesc * 4;
+      ctx.garantir(infoH + 6);
+      let yc = ctx.getY();
+
+      doc.setDrawColor(...COR.cinzaClaro);
+      doc.setLineWidth(0.3);
+      doc.roundedRect(M, yc, LARG, infoH, 1.5, 1.5, 'S');
+
+      doc.setTextColor(...COR.preto);
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(10.5);
+      doc.text(`Item ${numero} · ${it.subarea || ''}`, M + 3, yc + 7);
+
+      const c = corRisco(it.grauRisco);
+      const tag = labelRisco(it.grauRisco).toUpperCase();
+      doc.setFontSize(7.5);
+      const tagW = doc.getTextWidth(tag) + 6;
+      doc.setFillColor(...c);
+      doc.roundedRect(A4.w - M - tagW - 3, yc + 3, tagW, 5, 1, 1, 'F');
+      doc.setTextColor(...COR.branco);
+      doc.text(tag, A4.w - M - tagW - 3 + tagW / 2, yc + 6.5, { align: 'center' });
+
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(8.5);
+      const sitCor = it.situacao === 'Conforme' ? COR.verde : COR.vermelho;
+      doc.setTextColor(...sitCor);
+      doc.text(it.situacao === 'Conforme' ? 'CONFORME' : 'NÃO CONFORME', M + 3, yc + 12.5);
+      doc.setTextColor(...COR.cinza);
+      doc.text(`Responsável: ${labelResp(it.responsabilidade)}`, M + 48, yc + 12.5);
+
+      doc.setTextColor(...COR.preto);
+      doc.setFontSize(8.5);
+      descLines.slice(0, nDesc).forEach((ln, i) => doc.text(ln, M + 3, yc + 17.5 + i * 4));
+
+      ctx.setY(yc + infoH + 3);
+
+      // ---------- grade com TODAS as fotos ----------
+      if (!fotos.length) {
+        doc.setFontSize(8);
+        doc.setTextColor(...COR.cinza);
+        ctx.garantir(6);
+        doc.text('Sem foto anexada.', M + 3, ctx.getY() + 2);
+        ctx.setY(ctx.getY() + 5);
+        return;
+      }
+      const cols = fotos.length === 1 ? 1 : fotos.length === 2 ? 2 : 3;
+      const gap = 4;
+      const cellW = cols === 1 ? 96 : (LARG - (cols - 1) * gap) / cols;
+      const cellH = cellW * 0.72;
+      const startX = cols === 1 ? M + (LARG - cellW) / 2 : M;
+      const linhas = Math.ceil(fotos.length / cols);
+      for (let r = 0; r < linhas; r++) {
+        ctx.garantir(cellH + gap);
+        const ry = ctx.getY();
+        for (let cslot = 0; cslot < cols; cslot++) {
+          const idx = r * cols + cslot;
+          if (idx >= fotos.length) break;
+          const fx = startX + cslot * (cellW + gap);
+          const foto = fotos[idx];
+          try {
+            doc.addImage(foto.data, foto.fmt, fx, ry, cellW, cellH, undefined, 'FAST');
+          } catch (e) {
+            doc.setFillColor(...COR.cinzaClaro);
+            doc.rect(fx, ry, cellW, cellH, 'F');
+          }
+          doc.setDrawColor(...COR.cinzaClaro);
+          doc.setLineWidth(0.2);
+          doc.rect(fx, ry, cellW, cellH, 'S');
+        }
+        ctx.setY(ry + cellH + gap);
+      }
+      ctx.setY(ctx.getY() + 2);
+    }
+
+    /* --------------------- assinatura no PDF ----------------- */
+    function desenharAssinatura(doc, papel, ass, x, yy) {
+      ass = ass || {};
+      doc.setDrawColor(...COR.cinza);
+      doc.setLineWidth(0.4);
+      if (ass.imagemAssinatura) {
+        try {
+          doc.addImage(ass.imagemAssinatura, 'PNG', x + 2, yy, 80, 28);
+        } catch (e) {}
+      }
+      doc.line(x, yy + 32, x + 120, yy + 32);
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(9.5);
+      doc.setTextColor(...COR.preto);
+      doc.text(ass.nome || '_______________________________', x, yy + 38);
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(8.5);
+      doc.setTextColor(...COR.cinza);
+      const linhas = [papel];
+      if (ass.cargo) linhas.push(`Cargo/função: ${ass.cargo}`);
+      if (ass.documento) linhas.push(`Documento: ${ass.documento}`);
+      if (ass.dataHora) {
+        const d = new Date(ass.dataHora);
+        linhas.push(`Data/hora: ${isNaN(d) ? ass.dataHora : d.toLocaleString('pt-BR')}`);
+      }
+      if (ass.geolocalizacao)
+        linhas.push(`Geo: ${ass.geolocalizacao.lat.toFixed(5)}, ${ass.geolocalizacao.lng.toFixed(5)}`);
+      linhas.forEach((l, i) => doc.text(l, x, yy + 43 + i * 4));
+    }
+  }
+
+  /* ------------------------- logo VS (vetorial fallback) ---------- */
+  function desenharLogo(doc, x, y, size, opts = {}) {
+    const bg = opts.bg || COR.azul;
+    const fg = opts.fg || COR.azulClaro;
+    const r = opts.radius != null ? opts.radius : size * 0.16;
+    doc.setFillColor(...bg);
+    doc.roundedRect(x, y, size, size, r, r, 'F');
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(100);
+    const w0 = doc.getTextWidth('VS') || 1;
+    doc.setFontSize((100 * size * 0.62) / w0);
+    doc.setTextColor(...fg);
+    doc.text('VS', x + size / 2, y + size / 2, { align: 'center', baseline: 'middle' });
+  }
+
+  /* --------------------- utilitários de imagem -------------------- */
+  function hex(h) {
+    const n = h.replace('#', '');
+    return [
+      parseInt(n.slice(0, 2), 16),
+      parseInt(n.slice(2, 4), 16),
+      parseInt(n.slice(4, 6), 16),
+    ];
+  }
+
+  function rasterizar(dataURL) {
+    return new Promise((resolve) => {
+      if (dataURL.startsWith('data:image/jpeg') || dataURL.startsWith('data:image/png')) {
+        const fmt = dataURL.startsWith('data:image/png') ? 'PNG' : 'JPEG';
+        return resolve({ data: dataURL, fmt });
+      }
+      const img = new Image();
+      img.onload = () => {
+        const cv = document.createElement('canvas');
+        cv.width = img.naturalWidth || 640;
+        cv.height = img.naturalHeight || 480;
+        const ctx = cv.getContext('2d');
+        ctx.fillStyle = '#fff';
+        ctx.fillRect(0, 0, cv.width, cv.height);
+        ctx.drawImage(img, 0, 0, cv.width, cv.height);
+        resolve({ data: cv.toDataURL('image/jpeg', 0.8), fmt: 'JPEG' });
+      };
+      img.onerror = () => resolve(null);
+      img.src = dataURL;
+    });
+  }
+
+  async function preCarregar(v) {
+    const mapa = {};
+    for (const it of v.itens) {
+      mapa[it.id] = [];
+      for (const f of it.fotos || []) {
+        const r = await rasterizar(f);
+        if (r) mapa[it.id].push(r);
+      }
+    }
+    return mapa;
+  }
+
+  return { gerar };
+})();

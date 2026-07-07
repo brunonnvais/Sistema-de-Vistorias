@@ -1,0 +1,50 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(grep -oE \"jsPDF v[0-9.]+|version.{0,3}2\\\\.[0-9.]+\" /c/Users/bsnovais/vistoria-vs/vendor/jspdf.umd.min.js)",
+      "Bash(node --check js/pdf.js)",
+      "Bash(command -v magick)",
+      "Bash(magick -density 120 C:/Users/bsnovais/AppData/Local/Temp/claude/c--Users-bsnovais-vistoria-vs/fb314824-e870-4b64-ada1-51bbe5685c3e/scratchpad/logo-test.pdf C:/Users/bsnovais/AppData/Local/Temp/claude/c--Users-bsnovais-vistoria-vs/fb314824-e870-4b64-ada1-51bbe5685c3e/scratchpad/logo-test.png)",
+      "Bash(command -v pdftoppm)",
+      "Bash(pdftoppm -png -r 120 C:/Users/bsnovais/AppData/Local/Temp/claude/c--Users-bsnovais-vistoria-vs/fb314824-e870-4b64-ada1-51bbe5685c3e/scratchpad/logo-test.pdf C:/Users/bsnovais/AppData/Local/Temp/claude/c--Users-bsnovais-vistoria-vs/fb314824-e870-4b64-ada1-51bbe5685c3e/scratchpad/logo-test)",
+      "Bash(rm -f /tmp/test-logo.js \"C:/Users/bsnovais/AppData/Local/Temp/claude/c--Users-bsnovais-vistoria-vs/fb314824-e870-4b64-ada1-51bbe5685c3e/scratchpad/logo-test.pdf\"; echo limpo)",
+      "Bash(grep -v '^$')",
+      "Bash(gh --version)",
+      "Bash(npx -v)",
+      "Bash(curl -s -o /dev/null -w \"HTTP %{http_code}\\\\n\" https://vistoria-vs.vercel.app)",
+      "Bash(curl -s https://vistoria-vs.vercel.app)",
+      "Bash(curl -s -o /dev/null -w \"HTTP %{http_code}\\\\n\" https://vistoria-vs.vercel.app/sw.js)",
+      "Bash(grep -iE \"\\\\.\\(pdf|docx?|png|jpe?g|svg|pptx?\\)$\")",
+      "Read(//tmp/pptx_extract/ppt/media/**)",
+      "Bash(cd /tmp)",
+      "Bash(rm -rf pdfimg)",
+      "Bash(mkdir pdfimg *)",
+      "Bash(pdfimages -png \"/c/Users/bsnovais/Downloads/Laudo Final Vistoria - Serbom sem preenchimento..pdf\" pdfimg/p)",
+      "Bash(cp \"/c/Users/bsnovais/Downloads/Logo VSA_Versão final com efeito no A.png\" img/logo-vsa.png)",
+      "Bash(cp /tmp/pptx_extract/ppt/media/image6.png img/planta.png)",
+      "Bash(cp /tmp/pptx_extract/ppt/media/image5.png img/mapa.png)",
+      "Bash(node smoke.js)",
+      "Bash(node --check js/data.js)",
+      "Bash(node --check js/app.js)",
+      "Bash(curl -s -o /dev/null -w \"site HTTP %{http_code}\\\\n\" https://vistoria-vs.vercel.app)",
+      "Bash(echo \"=== exit code: $? ===\")",
+      "Bash(rm -f result.txt)",
+      "Bash(echo \"exit=$?\")",
+      "Bash(cat result.txt)",
+      "Bash(taskkill //F //IM node.exe //T)",
+      "Bash(timeout 12 node smoke.js)",
+      "Bash(echo \"node exit=$?\")",
+      "Bash(sed -i 's/\\\\[PNG, PNG, PNG, PNG\\\\]/[]/; s/\\\\[PNG, PNG\\\\]/[]/' smoke.js)",
+      "Bash(curl -s https://vistoria-vs.vercel.app/js/pdf.js?nocache=__TRACKED_VAR__)",
+      "Bash(curl -s https://vistoria-vs.vercel.app/sw.js?x=__TRACKED_VAR__)",
+      "Bash(curl -s https://vistoria-vs.vercel.app/js/app.js?x=__TRACKED_VAR__)",
+      "Bash(git config *)",
+      "Bash(git init *)",
+      "Bash(git add *)",
+      "Bash(git -c 'user.name=Bruno Novais' -c user.email=tilicencas.serbom@gmail.com commit -m ' *)"
+    ],
+    "additionalDirectories": [
+      "\\tmp"
+    ]
+  }
+}
