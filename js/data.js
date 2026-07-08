@@ -67,6 +67,21 @@ const PADRAO_VS = {
   tipoImovel: 'Logístico',
 };
 
+// Locais/empreendimentos padrão. O local com planta/mapa nulos usa as imagens
+// embutidas (img/planta.png e img/mapa.png). Novos locais (G3, G2, G1...) são
+// cadastrados na tela "Locais", com suas próprias imagens.
+const LOCAIS_PADRAO = [
+  {
+    id: 'anhanguera',
+    nome: 'Centro Logístico VSA Anhanguera',
+    endereco: 'SP-330, s/nº - Vila Jaraguá, São Simão - SP, 05275-000',
+    tipoImovel: 'Logístico',
+    planta: null, // null => usa img/planta.png embutida
+    mapa: null, // null => usa img/mapa.png embutida
+    padrao: true,
+  },
+];
+
 // Tipos de vistoria (definem o título da capa do relatório).
 const TIPOS_VISTORIA = [
   { v: 'anual', label: 'Vistoria Anual', tituloCapa: 'RELATÓRIO ANUAL' },

@@ -1,13 +1,16 @@
 /* =========================================================================
  * db.js — Persistência local offline-first via IndexedDB.
- * Uma vistoria inteira (com fotos comprimidas em dataURL) é armazenada como
- * um único registro, o que mantém o export/import JSON trivial.
+ * Stores:
+ *   - 'vistorias': cada vistoria (com fotos em dataURL) como um registro.
+ *   - 'locais': cadastro de locais/empreendimentos (nome, endereço, planta,
+ *      mapa), usados no cabeçalho e no relatório. Também offline.
  * ========================================================================= */
 
 const DB = (() => {
   const DB_NAME = 'vistoria_vs';
-  const DB_VERSION = 1;
+  const DB_VERSION = 2;
   const STORE = 'vistorias';
+  const STORE_LOCAIS = 'locais';
   let _db = null;
 
   function open() {
@@ -21,6 +24,9 @@ const DB = (() => {
           store.createIndex('status', 'status', { unique: false });
           store.createIndex('atualizadoEm', 'atualizadoEm', { unique: false });
         }
+        if (!db.objectStoreNames.contains(STORE_LOCAIS)) {
+          db.createObjectStore(STORE_LOCAIS, { keyPath: 'id' });
+        }
       };
       req.onsuccess = () => {
         _db = req.result;
@@ -30,52 +36,76 @@ const DB = (() => {
     });
   }
 
-  function tx(mode) {
-    return open().then((db) => db.transaction(STORE, mode).objectStore(STORE));
+  function tx(store, mode) {
+    return open().then((db) => db.transaction(store, mode).objectStore(store));
   }
 
+  function reqPromise(request) {
+    return new Promise((resolve, reject) => {
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+    });
+  }
+
+  /* ----------------------------- vistorias ----------------------------- */
   async function salvar(vistoria) {
     vistoria.atualizadoEm = new Date().toISOString();
-    const store = await tx('readwrite');
-    return new Promise((resolve, reject) => {
-      const req = store.put(vistoria);
-      req.onsuccess = () => resolve(vistoria);
-      req.onerror = () => reject(req.error);
-    });
+    const store = await tx(STORE, 'readwrite');
+    await reqPromise(store.put(vistoria));
+    return vistoria;
   }
 
   async function obter(id) {
-    const store = await tx('readonly');
-    return new Promise((resolve, reject) => {
-      const req = store.get(id);
-      req.onsuccess = () => resolve(req.result || null);
-      req.onerror = () => reject(req.error);
-    });
+    const store = await tx(STORE, 'readonly');
+    return (await reqPromise(store.get(id))) || null;
   }
 
   async function listar() {
-    const store = await tx('readonly');
-    return new Promise((resolve, reject) => {
-      const req = store.getAll();
-      req.onsuccess = () => {
-        const arr = req.result || [];
-        arr.sort((a, b) =>
-          (b.atualizadoEm || '').localeCompare(a.atualizadoEm || '')
-        );
-        resolve(arr);
-      };
-      req.onerror = () => reject(req.error);
-    });
+    const store = await tx(STORE, 'readonly');
+    const arr = (await reqPromise(store.getAll())) || [];
+    arr.sort((a, b) => (b.atualizadoEm || '').localeCompare(a.atualizadoEm || ''));
+    return arr;
   }
 
   async function excluir(id) {
-    const store = await tx('readwrite');
-    return new Promise((resolve, reject) => {
-      const req = store.delete(id);
-      req.onsuccess = () => resolve();
-      req.onerror = () => reject(req.error);
-    });
+    const store = await tx(STORE, 'readwrite');
+    await reqPromise(store.delete(id));
   }
 
-  return { salvar, obter, listar, excluir };
+  /* ------------------------------- locais ------------------------------ */
+  async function salvarLocal(local) {
+    local.atualizadoEm = new Date().toISOString();
+    const store = await tx(STORE_LOCAIS, 'readwrite');
+    await reqPromise(store.put(local));
+    return local;
+  }
+
+  async function obterLocal(id) {
+    if (!id) return null;
+    const store = await tx(STORE_LOCAIS, 'readonly');
+    return (await reqPromise(store.get(id))) || null;
+  }
+
+  async function listarLocais() {
+    const store = await tx(STORE_LOCAIS, 'readonly');
+    const arr = (await reqPromise(store.getAll())) || [];
+    arr.sort((a, b) => (a.nome || '').localeCompare(b.nome || ''));
+    return arr;
+  }
+
+  async function excluirLocal(id) {
+    const store = await tx(STORE_LOCAIS, 'readwrite');
+    await reqPromise(store.delete(id));
+  }
+
+  return {
+    salvar,
+    obter,
+    listar,
+    excluir,
+    salvarLocal,
+    obterLocal,
+    listarLocais,
+    excluirLocal,
+  };
 })();

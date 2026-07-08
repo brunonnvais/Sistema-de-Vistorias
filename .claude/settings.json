@@ -44,7 +44,8 @@
       "Bash(git -c 'user.name=Bruno Novais' -c user.email=tilicencas.serbom@gmail.com commit -m ' *)",
       "Read(//c/Program Files/Git/mingw64/bin//**)",
       "Bash(git remote *)",
-      "Bash(git push *)"
+      "Bash(git push *)",
+      "Bash(git -c 'user.name=Bruno Novais' -c user.email=tilicencas.serbom@gmail.com commit -q -m ' *)"
     ],
     "additionalDirectories": [
       "\\tmp"

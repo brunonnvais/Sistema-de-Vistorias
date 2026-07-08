@@ -4,7 +4,7 @@
  * ========================================================================= */
 
 const App = (() => {
-  const APP_VERSION = 'v7'; // marcador de versão (aparece no rodapé da home)
+  const APP_VERSION = 'v8'; // marcador de versão (aparece no rodapé da home)
   const root = () => document.getElementById('app');
   let atual = null; // vistoria carregada em memória
 
@@ -100,6 +100,18 @@ const App = (() => {
     if (atual) await DB.salvar(atual);
   }
 
+  // Garante que os locais padrão existam no banco local (1ª execução).
+  async function ensureLocais() {
+    try {
+      const lista = await DB.listarLocais();
+      if (lista.length) return lista;
+      for (const l of LOCAIS_PADRAO) await DB.salvarLocal({ ...l });
+      return DB.listarLocais();
+    } catch (e) {
+      return [];
+    }
+  }
+
   function nav(hash) {
     if (location.hash === hash) router();
     else location.hash = hash;
@@ -113,6 +125,8 @@ const App = (() => {
 
     if (partes.length === 0) return telaHome();
     if (partes[0] === 'nova') return telaFormVistoria();
+    if (partes[0] === 'locais') return telaLocais();
+    if (partes[0] === 'local') return telaLocalForm(partes[1] || null);
 
     if (partes[0] === 'v') {
       const id = partes[1];
@@ -169,6 +183,7 @@ const App = (() => {
         <h2 class="section-title">Vistorias</h2>
         ${lista.length ? cards : '<p class="muted center">Nenhuma vistoria ainda. Crie a primeira.</p>'}
         <div class="home-actions">
+          <button class="btn btn-ghost" data-go="/locais">📍 Locais</button>
           <button class="btn btn-ghost" id="btn-importar">Importar JSON</button>
           <button class="btn btn-ghost" id="btn-demo">Carregar exemplo (Swift G3)</button>
         </div>
@@ -197,17 +212,30 @@ const App = (() => {
       </label>`;
   }
 
-  function telaFormVistoria(v) {
+  async function telaFormVistoria(v) {
     const editando = !!v;
     v = v || {};
-    // Novas vistorias já vêm com o padrão VS (Serbom) pré-preenchido.
-    const empVal = editando ? v.empreendimento : (v.empreendimento || PADRAO_VS.empreendimento);
-    const locVal = editando ? v.localizacao : (v.localizacao || PADRAO_VS.localizacao);
-    const tipoImovelVal = editando ? v.tipoImovel : (v.tipoImovel || PADRAO_VS.tipoImovel);
+    const locais = await ensureLocais();
+    const localAtual = v.localId || (locais[0] && locais[0].id) || '';
+    const localObj = locais.find((l) => l.id === localAtual) || {};
+    // Novas vistorias vêm com os dados do local selecionado pré-preenchidos.
+    const empVal = editando ? v.empreendimento : (v.empreendimento || localObj.nome || PADRAO_VS.empreendimento);
+    const locVal = editando ? v.localizacao : (v.localizacao || localObj.endereco || PADRAO_VS.localizacao);
+    const tipoImovelVal = editando ? v.tipoImovel : (v.tipoImovel || localObj.tipoImovel || PADRAO_VS.tipoImovel);
     const tipoAtual = v.tipoVistoria || TIPOS_VISTORIA[0].v;
     root().innerHTML = `
       ${barra(editando ? 'Editar cabeçalho' : 'Nova vistoria', editando ? `/v/${v.id}` : '/')}
       <main class="container">
+        <label class="field">
+          <span>Local (define planta e mapa do relatório)</span>
+          <select id="f-local">
+            ${locais
+              .map((l) => `<option value="${l.id}" ${l.id === localAtual ? 'selected' : ''}>${esc(l.nome)}</option>`)
+              .join('')}
+          </select>
+        </label>
+        <button class="btn btn-ghost btn-sm btn-block" id="f-gerenciar-locais" style="margin:-6px 0 14px">⚙️ Gerenciar locais (adicionar G3, G2…)</button>
+
         <label class="field">
           <span>Tipo de vistoria</span>
           <select id="f-tipovist">
@@ -231,6 +259,17 @@ const App = (() => {
         </button>
       </main>`;
     bindBack();
+
+    const locSel = document.getElementById('f-local');
+    locSel.onchange = () => {
+      const l = locais.find((x) => x.id === locSel.value);
+      if (!l) return;
+      document.getElementById('f-emp').value = l.nome || '';
+      document.getElementById('f-loc').value = l.endereco || '';
+      if (l.tipoImovel) document.getElementById('f-tipo').value = l.tipoImovel;
+    };
+    document.getElementById('f-gerenciar-locais').onclick = () => nav('/locais');
+
     document.getElementById('f-salvar').onclick = async () => {
       const get = (id) => document.getElementById(id).value.trim();
       const emp = get('f-emp');
@@ -239,8 +278,10 @@ const App = (() => {
       const fim = get('f-fim');
       const ref = mesAnoDe(ini) || mesAnoDe(fim);
       const tipoVistoria = document.getElementById('f-tipovist').value;
+      const localId = locSel.value || null;
       if (editando) {
         Object.assign(atual, {
+          localId,
           tipoVistoria,
           empreendimento: emp,
           localizacao: get('f-loc'),
@@ -257,6 +298,7 @@ const App = (() => {
       }
       const nova = {
         id: uid(),
+        localId,
         tipoVistoria,
         empreendimento: emp,
         localizacao: get('f-loc'),
@@ -277,6 +319,127 @@ const App = (() => {
       atual = nova;
       toast('Vistoria criada');
       nav('/v/' + nova.id + '/item');
+    };
+  }
+
+  /* ------------------------------ LOCAIS -------------------------------- */
+  async function telaLocais() {
+    const locais = await ensureLocais();
+    const cards = locais
+      .map((l) => {
+        const temPlanta = l.planta || l.padrao;
+        const temMapa = l.mapa || l.padrao;
+        return `
+        <div class="card vist-card">
+          <div class="vist-card-top">
+            <strong>${esc(l.nome)}</strong>
+            ${l.padrao ? '<span class="badge badge-ok">Padrão</span>' : ''}
+          </div>
+          <div class="muted">${esc(l.endereco || '')}</div>
+          <div class="vist-card-stats">
+            <span>${temPlanta ? '🗺️ planta' : '— sem planta'}</span>
+            <span>${temMapa ? '📍 mapa' : '— sem mapa'}</span>
+          </div>
+          <div class="hub-actions" style="margin-top:8px">
+            <button class="btn btn-ghost btn-sm" data-go="/local/${l.id}">Editar</button>
+            ${l.padrao ? '' : `<button class="btn btn-danger-ghost btn-sm" data-del-local="${l.id}">Excluir</button>`}
+          </div>
+        </div>`;
+      })
+      .join('');
+    root().innerHTML = `
+      ${barra('Locais', '/')}
+      <main class="container">
+        <p class="muted">Cada local define a planta e o mapa que aparecem no relatório. Adicione G3, G2, G1 e outros conforme necessário.</p>
+        <button class="btn btn-primary btn-block btn-lg" data-go="/local">+ Novo local</button>
+        ${cards}
+      </main>`;
+    bindGo();
+    bindBack();
+    root()
+      .querySelectorAll('[data-del-local]')
+      .forEach((b) => {
+        b.onclick = async () => {
+          if (!confirm('Excluir este local?')) return;
+          await DB.excluirLocal(b.dataset.delLocal);
+          toast('Local excluído');
+          router();
+        };
+      });
+  }
+
+  async function telaLocalForm(id) {
+    const l = id ? (await DB.obterLocal(id)) || {} : {};
+    const editando = !!id;
+    let plantaData = l.planta || null;
+    let mapaData = l.mapa || null;
+    const previa = (data, padrao) =>
+      data
+        ? `<div class="sign-prev"><img src="${data}" style="max-height:120px"></div>`
+        : padrao
+        ? '<p class="muted">Usando a imagem padrão embutida.</p>'
+        : '<p class="muted">Nenhuma imagem selecionada.</p>';
+
+    root().innerHTML = `
+      ${barra(editando ? 'Editar local' : 'Novo local', '/locais')}
+      <main class="container">
+        ${campo('l-nome', 'Nome do local', l.nome, 'text', 'Ex.: Centro Logístico VSA — G3')}
+        ${campo('l-end', 'Endereço', l.endereco, 'text', 'Ex.: SP-330, s/nº - São Simão/SP')}
+        ${campo('l-tipo', 'Tipo do imóvel', l.tipoImovel || 'Logístico', 'text', 'Ex.: Logístico')}
+
+        <span class="field-label">Planta baixa</span>
+        <div id="l-planta-prev">${previa(plantaData, l.padrao)}</div>
+        <label class="btn btn-ghost btn-block">📄 Selecionar planta
+          <input type="file" id="l-planta" accept="image/*" hidden>
+        </label>
+
+        <span class="field-label" style="margin-top:10px">Mapa</span>
+        <div id="l-mapa-prev">${previa(mapaData, l.padrao)}</div>
+        <label class="btn btn-ghost btn-block">📍 Selecionar mapa
+          <input type="file" id="l-mapa" accept="image/*" hidden>
+        </label>
+
+        <button class="btn btn-primary btn-block btn-lg" id="l-salvar" style="margin-top:16px">
+          ${editando ? 'Salvar local' : 'Criar local'}
+        </button>
+      </main>`;
+    bindBack();
+
+    async function carregarImg(inputId, previewId, setter) {
+      const inp = document.getElementById(inputId);
+      inp.onchange = async (e) => {
+        const file = e.target.files[0];
+        if (!file) return;
+        toast('Processando imagem...');
+        try {
+          const data = await ImageUtil.comprimir(file, 1800, 0.82);
+          setter(data);
+          document.getElementById(previewId).innerHTML =
+            `<div class="sign-prev"><img src="${data}" style="max-height:120px"></div>`;
+        } catch (err) {
+          toast('Erro ao processar imagem');
+        }
+        e.target.value = '';
+      };
+    }
+    carregarImg('l-planta', 'l-planta-prev', (d) => (plantaData = d));
+    carregarImg('l-mapa', 'l-mapa-prev', (d) => (mapaData = d));
+
+    document.getElementById('l-salvar').onclick = async () => {
+      const nome = document.getElementById('l-nome').value.trim();
+      if (!nome) return toast('Informe o nome do local');
+      const local = {
+        id: l.id || uid(),
+        nome,
+        endereco: document.getElementById('l-end').value.trim(),
+        tipoImovel: document.getElementById('l-tipo').value.trim(),
+        planta: plantaData,
+        mapa: mapaData,
+        padrao: !!l.padrao,
+      };
+      await DB.salvarLocal(local);
+      toast('Local salvo');
+      nav('/locais');
     };
   }
 
@@ -1021,6 +1184,7 @@ const App = (() => {
     window.addEventListener('hashchange', router);
     router();
     registrarSW();
+    ensureLocais();
   }
 
   return { init };

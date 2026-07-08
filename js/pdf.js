@@ -72,13 +72,23 @@ const PDFLaudo = (() => {
     });
   }
 
-  async function carregarAssets() {
+  async function carregarAssets(v) {
     const [logo, planta, mapa] = await Promise.all([
       carregarImagem('img/logo-vsa.png'),
       carregarImagem('img/planta.png'),
       carregarImagem('img/mapa.png'),
     ]);
     IMG = { logo, planta, mapa };
+    // Se a vistoria tem um local com planta/mapa próprios, usa essas imagens.
+    try {
+      const local = v && v.localId && typeof DB !== 'undefined' ? await DB.obterLocal(v.localId) : null;
+      if (local) {
+        if (local.planta) IMG.planta = (await carregarImagem(local.planta)) || IMG.planta;
+        if (local.mapa) IMG.mapa = (await carregarImagem(local.mapa)) || IMG.mapa;
+      }
+    } catch (e) {
+      /* mantém as imagens embutidas */
+    }
   }
 
   function logoRatio() {
@@ -106,7 +116,7 @@ const PDFLaudo = (() => {
     const doc = new jsPDF({ unit: 'mm', format: 'a4', compress: true });
     const nums = helpers.numerarItens(v);
     const st = helpers.estatisticas(v);
-    await carregarAssets();
+    await carregarAssets(v);
 
     let y = TOPO;
 

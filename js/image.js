@@ -8,8 +8,9 @@ const ImageUtil = (() => {
   const MAX_DIM = 1280; // px — suficiente para laudo, leve para armazenar
   const QUALIDADE = 0.7; // qualidade JPEG
 
-  // Recebe um File (input câmera) e devolve uma Promise<dataURL JPEG comprimido>.
-  function comprimir(file) {
+  // Recebe um File e devolve uma Promise<dataURL JPEG comprimido>.
+  // maxDim/qualidade são opcionais (plantas/mapas usam resolução maior).
+  function comprimir(file, maxDim = MAX_DIM, qualidade = QUALIDADE) {
     return new Promise((resolve, reject) => {
       if (!file) return reject(new Error('Arquivo vazio'));
       const reader = new FileReader();
@@ -17,19 +18,19 @@ const ImageUtil = (() => {
         const img = new Image();
         img.onload = () => {
           let { width, height } = img;
-          if (width > height && width > MAX_DIM) {
-            height = Math.round((height * MAX_DIM) / width);
-            width = MAX_DIM;
-          } else if (height >= width && height > MAX_DIM) {
-            width = Math.round((width * MAX_DIM) / height);
-            height = MAX_DIM;
+          if (width > height && width > maxDim) {
+            height = Math.round((height * maxDim) / width);
+            width = maxDim;
+          } else if (height >= width && height > maxDim) {
+            width = Math.round((width * maxDim) / height);
+            height = maxDim;
           }
           const canvas = document.createElement('canvas');
           canvas.width = width;
           canvas.height = height;
           const ctx = canvas.getContext('2d');
           ctx.drawImage(img, 0, 0, width, height);
-          resolve(canvas.toDataURL('image/jpeg', QUALIDADE));
+          resolve(canvas.toDataURL('image/jpeg', qualidade));
         };
         img.onerror = () => reject(new Error('Falha ao carregar imagem'));
         img.src = reader.result;
