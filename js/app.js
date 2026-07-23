@@ -4,7 +4,7 @@
  * ========================================================================= */
 
 const App = (() => {
-  const APP_VERSION = 'v10'; // marcador de versão (aparece no rodapé da home)
+  const APP_VERSION = 'v11'; // marcador de versão (aparece no rodapé da home)
   const root = () => document.getElementById('app');
   let atual = null; // vistoria carregada em memória
 
@@ -135,6 +135,7 @@ const App = (() => {
     if (partes[0] === 'locais') return telaLocais();
     if (partes[0] === 'local') return telaLocalForm(partes[1] || null);
     // Rotas de administração (somente admin/dev)
+    if (partes[0] === 'config') return telaConfig();
     if (partes[0] === 'todas') return Auth.ehAdmin() ? telaTodas() : telaHome();
     if (partes[0] === 'usuarios') return Auth.ehAdmin() ? telaUsuarios() : telaHome();
 
@@ -253,6 +254,7 @@ const App = (() => {
         ${lista.length ? cards : '<p class="muted center">Nenhuma vistoria ainda. Crie a primeira.</p>'}
         <div class="home-actions">
           <button class="btn btn-ghost" data-go="/locais">📍 Locais</button>
+          <button class="btn btn-ghost" data-go="/config">⚙️ Configurações</button>
           <button class="btn btn-ghost" id="btn-importar">Importar JSON</button>
           <button class="btn btn-ghost" id="btn-demo">Carregar exemplo (Swift G3)</button>
         </div>
@@ -291,7 +293,9 @@ const App = (() => {
     const editando = !!v;
     v = v || {};
     const locais = await ensureLocais();
-    const localAtual = v.localId || (locais[0] && locais[0].id) || '';
+    let localPadrao = '';
+    try { localPadrao = localStorage.getItem('vs_local_padrao') || ''; } catch (e) {}
+    const localAtual = v.localId || localPadrao || (locais[0] && locais[0].id) || '';
     const localObj = locais.find((l) => l.id === localAtual) || {};
     // Novas vistorias vêm com os dados do local selecionado pré-preenchidos.
     const empVal = editando ? v.empreendimento : (v.empreendimento || localObj.nome || PADRAO_VS.empreendimento);
@@ -327,7 +331,7 @@ const App = (() => {
           ${campo('f-fim', 'Período - fim', v.periodoFim, 'date')}
         </div>
         <p class="muted" style="margin:-4px 0 12px">O mês/ano de referência é preenchido automaticamente pela data de início.</p>
-        ${campo('f-vist', 'Vistoriador', v.vistoriador)}
+        ${campo('f-vist', 'Vistoriador', editando ? v.vistoriador : (v.vistoriador || (Auth.atual() && Auth.atual().nome) || ''))}
         ${campo('f-cli', 'Cliente / locatário', v.cliente, 'text', 'Ex.: Swift (JBS)')}
         <button class="btn btn-primary btn-block btn-lg" id="f-salvar">
           ${editando ? 'Salvar alterações' : 'Criar e iniciar vistoria'}
@@ -1275,6 +1279,27 @@ const App = (() => {
   }
 
   /* --------------------------- ADMIN: USUÁRIOS ------------------------- */
+  // Cria um usuário sem derrubar a sessão do admin (cliente descartável).
+  async function criarUsuario(nome, email, senha, papel) {
+    const tmp = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
+      auth: { persistSession: false, autoRefreshToken: false },
+    });
+    const { data, error } = await tmp.auth.signUp({
+      email,
+      password: senha,
+      options: { data: { nome } },
+    });
+    if (error) throw error;
+    const novoId = data.user && data.user.id;
+    if (novoId) {
+      // define nome/papel (admin logado tem permissão via RLS)
+      try {
+        await Auth.client().from('perfis').update({ nome, papel: papel || 'vistoriador' }).eq('id', novoId);
+      } catch (e) {}
+    }
+    return data.user;
+  }
+
   async function telaUsuarios() {
     root().innerHTML = `${barra('Usuários', '/')}<main class="container"><p class="muted center">Carregando...</p></main>`;
     bindBack();
@@ -1304,8 +1329,51 @@ const App = (() => {
       )
       .join('');
     root().querySelector('main').innerHTML = `
-      <p class="muted">Defina o papel de cada usuário. Para <b>criar</b> um usuário novo, use o painel do Supabase (Authentication → Add user) — em breve isso ficará direto aqui.</p>
+      <section class="card novo-user">
+        <h3>Novo usuário</h3>
+        ${campo('nu-nome', 'Nome', '', 'text', 'Ex.: João da Silva')}
+        ${campo('nu-email', 'E-mail', '', 'email', 'joao@empresa.com')}
+        ${campo('nu-senha', 'Senha', '', 'text', 'mínimo 6 caracteres')}
+        <label class="field"><span>Papel</span>
+          <select id="nu-papel">
+            <option value="vistoriador">Vistoriador</option>
+            <option value="admin">Administrador</option>
+            <option value="dev">Desenvolvedor</option>
+          </select>
+        </label>
+        <button class="btn btn-primary btn-block" id="nu-criar">Criar usuário</button>
+        <p class="login-erro" id="nu-erro"></p>
+      </section>
+
+      <h3 class="section-title">Usuários (${perfis.length})</h3>
       ${linhas || '<p class="muted center">Nenhum usuário.</p>'}`;
+
+    document.getElementById('nu-criar').onclick = async () => {
+      const nome = document.getElementById('nu-nome').value.trim();
+      const email = document.getElementById('nu-email').value.trim();
+      const senha = document.getElementById('nu-senha').value;
+      const papel = document.getElementById('nu-papel').value;
+      const erro = document.getElementById('nu-erro');
+      erro.textContent = '';
+      if (!nome || !email || senha.length < 6)
+        return (erro.textContent = 'Preencha nome, e-mail e senha (mín. 6 caracteres).');
+      const btn = document.getElementById('nu-criar');
+      btn.disabled = true;
+      btn.textContent = 'Criando...';
+      try {
+        await criarUsuario(nome, email, senha, papel);
+        toast('Usuário criado');
+        telaUsuarios();
+      } catch (e) {
+        const m = (e && e.message) || '';
+        erro.textContent = /registered|already/i.test(m)
+          ? 'Este e-mail já está cadastrado.'
+          : 'Erro ao criar usuário: ' + m;
+        btn.disabled = false;
+        btn.textContent = 'Criar usuário';
+      }
+    };
+
     root()
       .querySelectorAll('.sel-papel')
       .forEach((s) => {
@@ -1322,6 +1390,90 @@ const App = (() => {
           }
         };
       });
+  }
+
+  /* --------------------------- CONFIGURAÇÕES --------------------------- */
+  async function telaConfig() {
+    const u = Auth.atual() || {};
+    const papelLabel =
+      u.papel === 'dev' ? 'Desenvolvedor' : u.papel === 'admin' ? 'Administrador' : 'Vistoriador';
+    const locais = await ensureLocais();
+    let localPadrao = '';
+    try { localPadrao = localStorage.getItem('vs_local_padrao') || ''; } catch (e) {}
+    root().innerHTML = `
+      ${barra('Configurações', '/')}
+      <main class="container">
+        <section class="card">
+          <h3>Meu perfil</h3>
+          ${campo('cfg-nome', 'Nome', u.nome)}
+          <label class="field"><span>E-mail</span><input value="${esc(u.email || '')}" disabled></label>
+          <label class="field"><span>Papel</span><input value="${papelLabel}" disabled></label>
+          <button class="btn btn-primary btn-block" id="cfg-salvar-perfil">Salvar perfil</button>
+        </section>
+
+        <section class="card">
+          <h3>Trocar senha</h3>
+          ${campo('cfg-senha', 'Nova senha', '', 'text', 'mínimo 6 caracteres')}
+          <button class="btn btn-ghost btn-block" id="cfg-salvar-senha">Alterar senha</button>
+        </section>
+
+        <section class="card">
+          <h3>Preferências</h3>
+          <label class="field"><span>Local padrão (pré-selecionado em nova vistoria)</span>
+            <select id="cfg-local">
+              <option value="">— nenhum —</option>
+              ${locais
+                .map((l) => `<option value="${l.id}" ${l.id === localPadrao ? 'selected' : ''}>${esc(l.nome)}</option>`)
+                .join('')}
+            </select>
+          </label>
+          <button class="btn btn-ghost btn-block" id="cfg-salvar-pref">Salvar preferências</button>
+        </section>
+
+        <section class="card">
+          <h3>Aplicativo</h3>
+          <p class="muted">Versão ${esc(APP_VERSION)} · ${Sync.temPendentes() ? Sync.temPendentes() + ' vistoria(s) aguardando envio' : 'tudo sincronizado'}</p>
+          <button class="btn btn-danger-ghost btn-block" id="cfg-sair">Sair da conta</button>
+        </section>
+      </main>`;
+    bindBack();
+
+    document.getElementById('cfg-salvar-perfil').onclick = async () => {
+      const nome = document.getElementById('cfg-nome').value.trim();
+      if (!nome) return toast('Informe o nome');
+      try {
+        await Auth.client().from('perfis').update({ nome }).eq('id', u.id);
+        await Auth.client().auth.updateUser({ data: { nome } });
+        u.nome = nome;
+        try { localStorage.setItem('vs_perfil_' + u.id, JSON.stringify({ nome, papel: u.papel })); } catch (e) {}
+        toast('Perfil salvo');
+      } catch (e) {
+        toast('Erro ao salvar (verifique a conexão)');
+      }
+    };
+    document.getElementById('cfg-salvar-senha').onclick = async () => {
+      const senha = document.getElementById('cfg-senha').value;
+      if (senha.length < 6) return toast('A senha precisa de ao menos 6 caracteres');
+      try {
+        const { error } = await Auth.client().auth.updateUser({ password: senha });
+        if (error) throw error;
+        document.getElementById('cfg-senha').value = '';
+        toast('Senha alterada');
+      } catch (e) {
+        toast('Erro ao alterar senha');
+      }
+    };
+    document.getElementById('cfg-salvar-pref').onclick = () => {
+      const val = document.getElementById('cfg-local').value;
+      try { localStorage.setItem('vs_local_padrao', val); } catch (e) {}
+      toast('Preferências salvas');
+    };
+    document.getElementById('cfg-sair').onclick = async () => {
+      if (!confirm('Sair da conta?')) return;
+      await Auth.sair();
+      location.hash = '';
+      telaLogin();
+    };
   }
 
   /* ------------------------------- PDF ---------------------------------- */
