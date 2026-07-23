@@ -4,7 +4,7 @@
  * ========================================================================= */
 
 const App = (() => {
-  const APP_VERSION = 'v12'; // marcador de versão (aparece no rodapé da home)
+  const APP_VERSION = 'v13'; // marcador de versão (aparece no rodapé da home)
   const root = () => document.getElementById('app');
   let atual = null; // vistoria carregada em memória
 
@@ -195,7 +195,9 @@ const App = (() => {
       } catch (e) {
         const msg = (e && (e.message || e.error_description)) || '';
         const code = (e && e.code) || '';
-        if (code === 'email_not_confirmed' || /not confirmed/i.test(msg)) {
+        if (code === 'conta_desativada') {
+          erro.textContent = 'Sua conta foi desativada. Fale com o administrador.';
+        } else if (code === 'email_not_confirmed' || /not confirmed/i.test(msg)) {
           erro.textContent = 'E-mail ainda não confirmado. Peça ao administrador para confirmar/recriar sua conta.';
         } else if (code === 'invalid_credentials' || /invalid login/i.test(msg)) {
           erro.textContent = 'E-mail ou senha incorretos.';
@@ -1328,16 +1330,30 @@ const App = (() => {
       ['admin', 'Administrador'],
       ['dev', 'Desenvolvedor'],
     ];
+    const meuId = (Auth.atual() || {}).id;
     const linhas = perfis
-      .map(
-        (p) => `
-      <div class="card user-row">
-        <div class="ur-info"><b>${esc(p.nome || p.email || '')}</b><div class="muted">${esc(p.email || '')}</div></div>
-        <select class="sel-papel" data-id="${p.id}">
-          ${papeis.map(([v, l]) => `<option value="${v}" ${p.papel === v ? 'selected' : ''}>${l}</option>`).join('')}
-        </select>
-      </div>`
-      )
+      .map((p) => {
+        const inativo = p.ativo === false;
+        const btnAtivo =
+          p.id === meuId
+            ? ''
+            : `<button class="btn btn-danger-ghost btn-sm" data-toggle-ativo="${p.id}" data-ativo="${inativo ? 0 : 1}">${
+                inativo ? 'Ativar' : 'Desativar'
+              }</button>`;
+        return `
+      <div class="card user-row ${inativo ? 'inativo' : ''}">
+        <div class="ur-info">
+          <b>${esc(p.nome || p.email || '')}</b>${inativo ? ' <span class="badge badge-danger">Desativado</span>' : ''}
+          <div class="muted">${esc(p.email || '')}</div>
+        </div>
+        <div class="ur-acoes">
+          <select class="sel-papel" data-id="${p.id}">
+            ${papeis.map(([v, l]) => `<option value="${v}" ${p.papel === v ? 'selected' : ''}>${l}</option>`).join('')}
+          </select>
+          ${btnAtivo}
+        </div>
+      </div>`;
+      })
       .join('');
     root().querySelector('main').innerHTML = `
       <section class="card novo-user">
@@ -1406,6 +1422,26 @@ const App = (() => {
             toast('Papel atualizado');
           } catch (e) {
             toast('Erro ao atualizar (sem permissão?)');
+          }
+        };
+      });
+
+    root()
+      .querySelectorAll('[data-toggle-ativo]')
+      .forEach((b) => {
+        b.onclick = async () => {
+          const estavaAtivo = b.dataset.ativo === '1';
+          if (!confirm((estavaAtivo ? 'Desativar' : 'Ativar') + ' este usuário?')) return;
+          try {
+            const { error } = await Auth.client()
+              .from('perfis')
+              .update({ ativo: !estavaAtivo })
+              .eq('id', b.dataset.toggleAtivo);
+            if (error) throw error;
+            toast('Usuário ' + (estavaAtivo ? 'desativado' : 'ativado'));
+            telaUsuarios();
+          } catch (e) {
+            toast('Erro ao atualizar');
           }
         };
       });

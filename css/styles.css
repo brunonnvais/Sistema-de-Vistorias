@@ -288,3 +288,9 @@ input:focus, textarea:focus { outline: none; border-color: var(--azul2); }
 section.card { margin-bottom: 14px; }
 .card > h3 { margin: 0 0 10px; color: var(--azul); font-size: 1rem; }
 .novo-user .field { margin-bottom: 10px; }
+
+/* --------------------------- USUÁRIOS: STATUS -------------------------- */
+.badge-danger { background: #fde8e8; color: var(--vermelho); padding: 2px 8px; border-radius: 999px; font-size: .72rem; font-weight: 700; }
+.user-row.inativo { opacity: .6; }
+.ur-acoes { display: flex; align-items: center; gap: 8px; flex: 0 0 auto; }
+.ur-acoes .btn-sm { min-height: 34px; padding: 6px 10px; }

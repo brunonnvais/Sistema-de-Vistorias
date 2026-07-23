@@ -16,9 +16,9 @@ const Auth = (() => {
     return sb;
   }
 
-  function cachePapel(id, nome, papel) {
+  function cachePapel(id, nome, papel, ativo) {
     try {
-      localStorage.setItem('vs_perfil_' + id, JSON.stringify({ nome, papel }));
+      localStorage.setItem('vs_perfil_' + id, JSON.stringify({ nome, papel, ativo: ativo !== false }));
     } catch (e) {}
   }
   function lerCache(id) {
@@ -32,25 +32,27 @@ const Auth = (() => {
   async function carregarPerfil(user) {
     let papel = 'vistoriador';
     let nome = user.email;
+    let ativo = true;
     try {
       const { data, error } = await client()
         .from('perfis')
-        .select('nome,papel')
+        .select('nome,papel,ativo')
         .eq('id', user.id)
         .single();
       if (!error && data) {
         papel = data.papel || papel;
         nome = data.nome || nome;
-        cachePapel(user.id, nome, papel);
+        ativo = data.ativo !== false;
+        cachePapel(user.id, nome, papel, ativo);
       } else {
         const c = lerCache(user.id);
-        if (c) { papel = c.papel || papel; nome = c.nome || nome; }
+        if (c) { papel = c.papel || papel; nome = c.nome || nome; ativo = c.ativo !== false; }
       }
     } catch (e) {
       const c = lerCache(user.id);
-      if (c) { papel = c.papel || papel; nome = c.nome || nome; }
+      if (c) { papel = c.papel || papel; nome = c.nome || nome; ativo = c.ativo !== false; }
     }
-    usuario = { id: user.id, email: user.email, nome, papel };
+    usuario = { id: user.id, email: user.email, nome, papel, ativo };
     return usuario;
   }
 
@@ -59,7 +61,9 @@ const Auth = (() => {
     try {
       const { data } = await client().auth.getSession();
       if (!data || !data.session) { usuario = null; return null; }
-      return await carregarPerfil(data.session.user);
+      const u = await carregarPerfil(data.session.user);
+      if (u && u.ativo === false) { await sair(); return null; }
+      return u;
     } catch (e) {
       usuario = null;
       return null;
@@ -72,7 +76,14 @@ const Auth = (() => {
       password: senha,
     });
     if (error) throw error;
-    return carregarPerfil(data.user);
+    const u = await carregarPerfil(data.user);
+    if (u && u.ativo === false) {
+      await sair();
+      const err = new Error('Conta desativada');
+      err.code = 'conta_desativada';
+      throw err;
+    }
+    return u;
   }
 
   async function sair() {
