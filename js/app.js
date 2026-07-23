@@ -4,7 +4,7 @@
  * ========================================================================= */
 
 const App = (() => {
-  const APP_VERSION = 'v14'; // marcador de versão (aparece no rodapé da home)
+  const APP_VERSION = 'v15'; // marcador de versão (aparece no rodapé da home)
   const root = () => document.getElementById('app');
   let atual = null; // vistoria carregada em memória
 
@@ -30,6 +30,73 @@ const App = (() => {
     t.classList.add('show');
     clearTimeout(t._timer);
     t._timer = setTimeout(() => t.classList.remove('show'), 2200);
+  }
+
+  /* ----------------- modais animados (do sistema, não do navegador) ---- */
+  function _abrirModal(html) {
+    const back = document.createElement('div');
+    back.className = 'modal-back';
+    back.innerHTML = `<div class="modal-card" role="dialog" aria-modal="true">${html}</div>`;
+    document.body.appendChild(back);
+    requestAnimationFrame(() => back.classList.add('show'));
+    return back;
+  }
+  function _fecharModal(back) {
+    back.classList.remove('show');
+    setTimeout(() => back.remove(), 200);
+  }
+
+  // Substitui window.confirm — retorna Promise<boolean>.
+  function confirmar(msg, opts = {}) {
+    return new Promise((resolve) => {
+      const back = _abrirModal(`
+        ${opts.titulo ? `<h3 class="modal-titulo">${esc(opts.titulo)}</h3>` : ''}
+        <p class="modal-msg">${esc(msg)}</p>
+        <div class="modal-acoes">
+          <button class="btn btn-ghost" data-m="cancel">${esc(opts.cancelLabel || 'Cancelar')}</button>
+          <button class="btn ${opts.perigo ? 'btn-danger' : 'btn-primary'}" data-m="ok">${esc(opts.okLabel || 'Confirmar')}</button>
+        </div>`);
+      const fim = (v) => { _fecharModal(back); resolve(v); };
+      back.querySelector('[data-m="ok"]').onclick = () => fim(true);
+      back.querySelector('[data-m="cancel"]').onclick = () => fim(false);
+      back.onclick = (e) => { if (e.target === back) fim(false); };
+    });
+  }
+
+  // Substitui window.alert — retorna Promise<void>.
+  function alerta(msg, opts = {}) {
+    return new Promise((resolve) => {
+      const back = _abrirModal(`
+        ${opts.titulo ? `<h3 class="modal-titulo">${esc(opts.titulo)}</h3>` : ''}
+        <p class="modal-msg">${esc(msg)}</p>
+        <div class="modal-acoes">
+          <button class="btn btn-primary" data-m="ok">${esc(opts.okLabel || 'OK')}</button>
+        </div>`);
+      const fim = () => { _fecharModal(back); resolve(); };
+      back.querySelector('[data-m="ok"]').onclick = fim;
+      back.onclick = (e) => { if (e.target === back) fim(); };
+    });
+  }
+
+  // Substitui window.prompt — retorna Promise<string|null>.
+  function pedirTexto(msg, opts = {}) {
+    return new Promise((resolve) => {
+      const back = _abrirModal(`
+        ${opts.titulo ? `<h3 class="modal-titulo">${esc(opts.titulo)}</h3>` : ''}
+        <p class="modal-msg">${esc(msg)}</p>
+        <input class="modal-input" id="_modal-input" value="${esc(opts.valor || '')}" placeholder="${esc(opts.placeholder || '')}">
+        <div class="modal-acoes">
+          <button class="btn btn-ghost" data-m="cancel">Cancelar</button>
+          <button class="btn btn-primary" data-m="ok">OK</button>
+        </div>`);
+      const input = back.querySelector('#_modal-input');
+      setTimeout(() => input.focus(), 60);
+      const fim = (v) => { _fecharModal(back); resolve(v); };
+      back.querySelector('[data-m="ok"]').onclick = () => fim(input.value.trim() || null);
+      back.querySelector('[data-m="cancel"]').onclick = () => fim(null);
+      input.addEventListener('keydown', (e) => { if (e.key === 'Enter') fim(input.value.trim() || null); });
+      back.onclick = (e) => { if (e.target === back) fim(null); };
+    });
   }
 
   function fmtData(iso) {
@@ -276,7 +343,7 @@ const App = (() => {
 
     bindGo();
     document.getElementById('btn-sair').onclick = async () => {
-      if (!confirm('Sair da conta?')) return;
+      if (!(await confirmar('Deseja sair da sua conta?', { titulo: 'Sair', okLabel: 'Sair', perigo: true }))) return;
       await Auth.sair();
       location.hash = '';
       telaLogin();
@@ -451,7 +518,7 @@ const App = (() => {
       .querySelectorAll('[data-del-local]')
       .forEach((b) => {
         b.onclick = async () => {
-          if (!confirm('Excluir este local?')) return;
+          if (!(await confirmar('Excluir este local?', { titulo: 'Excluir local', okLabel: 'Excluir', perigo: true }))) return;
           await DB.excluirLocal(b.dataset.delLocal);
           toast('Local excluído');
           router();
@@ -584,7 +651,7 @@ const App = (() => {
       router();
     };
     document.getElementById('btn-excluir').onclick = async () => {
-      if (!confirm('Excluir esta vistoria definitivamente?')) return;
+      if (!(await confirmar('Excluir esta vistoria definitivamente?', { titulo: 'Excluir vistoria', okLabel: 'Excluir', perigo: true }))) return;
       await DB.excluir(atual.id);
       atual = null;
       nav('/');
@@ -706,8 +773,8 @@ const App = (() => {
           renderItemForm(existente);
         };
       });
-      document.getElementById('add-subarea').onclick = () => {
-        const nome = prompt('Nome da nova subárea:');
+      document.getElementById('add-subarea').onclick = async () => {
+        const nome = await pedirTexto('Nome da nova subárea:', { titulo: 'Nova subárea', placeholder: 'Ex.: Mezanino' });
         if (!nome) return;
         const sis = rascunho.sistema;
         atual.subareasCustom[sis] = atual.subareasCustom[sis] || [];
@@ -1237,7 +1304,12 @@ const App = (() => {
       const ids = marcadas.map((c) => c.value);
       if (!ids.length) return toast('Selecione ao menos uma vistoria');
       const clientes = new Set(marcadas.map((c) => c.dataset.cli));
-      if (clientes.size > 1 && !confirm('Você selecionou vistorias de clientes diferentes. Gerar mesmo assim?'))
+      if (
+        clientes.size > 1 &&
+        !(await confirmar('Você selecionou vistorias de clientes diferentes. Gerar mesmo assim?', {
+          titulo: 'Clientes diferentes',
+        }))
+      )
         return;
       await gerarConsolidado(ids);
     };
@@ -1291,26 +1363,21 @@ const App = (() => {
   }
 
   /* --------------------------- ADMIN: USUÁRIOS ------------------------- */
-  // Cria um usuário sem derrubar a sessão do admin (cliente descartável).
+  // Cria um usuário via Edge Function (nasce já confirmado; não derruba a sessão do admin).
   async function criarUsuario(nome, email, senha, papel) {
-    const tmp = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
-      auth: { persistSession: false, autoRefreshToken: false },
+    const { data, error } = await Auth.client().functions.invoke('admin-usuarios', {
+      body: { acao: 'criar', nome, email, senha, papel },
     });
-    const { data, error } = await tmp.auth.signUp({
-      email,
-      password: senha,
-      options: { data: { nome } },
-    });
-    if (error) throw error;
-    const novoId = data.user && data.user.id;
-    if (novoId) {
-      // define nome/papel (admin logado tem permissão via RLS)
+    if (error) {
+      let msg = error.message || 'Falha ao criar usuário';
       try {
-        await Auth.client().from('perfis').update({ nome, papel: papel || 'vistoriador' }).eq('id', novoId);
+        const ctx = await error.context.json();
+        if (ctx && ctx.error) msg = ctx.error;
       } catch (e) {}
+      throw new Error(msg);
     }
-    // Sem sessão => confirmação de e-mail está ligada no Supabase.
-    return { user: data.user, precisaConfirmar: !data.session };
+    if (data && data.error) throw new Error(data.error);
+    return { id: data && data.id };
   }
 
   // Exclui a conta de vez (via Edge Function admin-usuarios; só dev).
@@ -1411,20 +1478,12 @@ const App = (() => {
       btn.disabled = true;
       btn.textContent = 'Criando...';
       try {
-        const res = await criarUsuario(nome, email, senha, papel);
-        if (res && res.precisaConfirmar) {
-          alert(
-            'Usuário criado, MAS a confirmação de e-mail está ligada no Supabase — ele NÃO conseguirá entrar ainda.\n\n' +
-              'Desligue em: Authentication → Sign In / Providers → Email → "Confirm email" (OFF) → Save.\n' +
-              'Depois, confirme ou recrie este usuário.'
-          );
-        } else {
-          toast('Usuário criado');
-        }
+        await criarUsuario(nome, email, senha, papel);
+        toast('Usuário criado');
         telaUsuarios();
       } catch (e) {
         const m = (e && e.message) || '';
-        erro.textContent = /registered|already/i.test(m)
+        erro.textContent = /registered|already|exists/i.test(m)
           ? 'Este e-mail já está cadastrado.'
           : 'Erro ao criar usuário: ' + m;
         btn.disabled = false;
@@ -1454,7 +1513,14 @@ const App = (() => {
       .forEach((b) => {
         b.onclick = async () => {
           const estavaAtivo = b.dataset.ativo === '1';
-          if (!confirm((estavaAtivo ? 'Desativar' : 'Ativar') + ' este usuário?')) return;
+          if (
+            !(await confirmar((estavaAtivo ? 'Desativar' : 'Ativar') + ' este usuário?', {
+              titulo: estavaAtivo ? 'Desativar usuário' : 'Ativar usuário',
+              okLabel: estavaAtivo ? 'Desativar' : 'Ativar',
+              perigo: estavaAtivo,
+            }))
+          )
+            return;
           try {
             const { error } = await Auth.client()
               .from('perfis')
@@ -1473,7 +1539,14 @@ const App = (() => {
       .querySelectorAll('[data-excluir]')
       .forEach((b) => {
         b.onclick = async () => {
-          if (!confirm('EXCLUIR este usuário definitivamente? Esta ação não pode ser desfeita.')) return;
+          if (
+            !(await confirmar('Excluir este usuário definitivamente? Esta ação não pode ser desfeita.', {
+              titulo: 'Excluir usuário',
+              okLabel: 'Excluir',
+              perigo: true,
+            }))
+          )
+            return;
           b.disabled = true;
           try {
             await excluirUsuario(b.dataset.excluir);
@@ -1564,7 +1637,7 @@ const App = (() => {
       toast('Preferências salvas');
     };
     document.getElementById('cfg-sair').onclick = async () => {
-      if (!confirm('Sair da conta?')) return;
+      if (!(await confirmar('Deseja sair da sua conta?', { titulo: 'Sair', okLabel: 'Sair', perigo: true }))) return;
       await Auth.sair();
       location.hash = '';
       telaLogin();

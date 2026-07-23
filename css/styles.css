@@ -294,3 +294,24 @@ section.card { margin-bottom: 14px; }
 .user-row.inativo { opacity: .6; }
 .ur-acoes { display: flex; align-items: center; gap: 8px; flex: 0 0 auto; }
 .ur-acoes .btn-sm { min-height: 34px; padding: 6px 10px; }
+
+/* --------------------------- MODAIS DO SISTEMA ------------------------- */
+.modal-back {
+  position: fixed; inset: 0; z-index: 1000; padding: 20px;
+  display: flex; align-items: center; justify-content: center;
+  background: rgba(15, 25, 40, .5); backdrop-filter: blur(1px);
+  opacity: 0; transition: opacity .2s ease;
+}
+.modal-back.show { opacity: 1; }
+.modal-card {
+  width: 100%; max-width: 360px; background: var(--card);
+  border-radius: 16px; padding: 22px; box-shadow: 0 20px 60px rgba(0, 0, 0, .28);
+  transform: translateY(14px) scale(.95); opacity: 0;
+  transition: transform .22s cubic-bezier(.2, .8, .2, 1), opacity .22s ease;
+}
+.modal-back.show .modal-card { transform: translateY(0) scale(1); opacity: 1; }
+.modal-titulo { margin: 0 0 8px; color: var(--azul); font-size: 1.1rem; }
+.modal-msg { margin: 0 0 18px; color: var(--texto); font-size: .96rem; line-height: 1.45; white-space: pre-line; }
+.modal-input { margin-bottom: 16px; }
+.modal-acoes { display: flex; gap: 10px; justify-content: flex-end; }
+.modal-acoes .btn { min-width: 92px; }
