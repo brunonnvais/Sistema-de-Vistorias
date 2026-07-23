@@ -4,7 +4,7 @@
  * ========================================================================= */
 
 const App = (() => {
-  const APP_VERSION = 'v9'; // marcador de versão (aparece no rodapé da home)
+  const APP_VERSION = 'v10'; // marcador de versão (aparece no rodapé da home)
   const root = () => document.getElementById('app');
   let atual = null; // vistoria carregada em memória
 
@@ -97,7 +97,11 @@ const App = (() => {
   }
 
   async function persistir() {
-    if (atual) await DB.salvar(atual);
+    if (atual) {
+      await DB.salvar(atual);
+      // Envia à nuvem em segundo plano (offline-first: não bloqueia a UI).
+      try { Sync.push(atual); } catch (e) {}
+    }
   }
 
   // Garante que os locais padrão existam no banco local (1ª execução).
@@ -130,6 +134,9 @@ const App = (() => {
     if (partes[0] === 'nova') return telaFormVistoria();
     if (partes[0] === 'locais') return telaLocais();
     if (partes[0] === 'local') return telaLocalForm(partes[1] || null);
+    // Rotas de administração (somente admin/dev)
+    if (partes[0] === 'todas') return Auth.ehAdmin() ? telaTodas() : telaHome();
+    if (partes[0] === 'usuarios') return Auth.ehAdmin() ? telaUsuarios() : telaHome();
 
     if (partes[0] === 'v') {
       const id = partes[1];
@@ -234,7 +241,15 @@ const App = (() => {
           <div><b>${esc(u.nome || u.email || '')}</b><span class="muted"> · ${papelLabel}</span></div>
         </div>
         <button class="btn btn-primary btn-block btn-lg" data-go="/nova">+ Nova vistoria</button>
-        <h2 class="section-title">Vistorias</h2>
+        ${
+          Auth.ehAdmin()
+            ? `<div class="admin-grid">
+                 <button class="card hub-tile" data-go="/todas">🗂️<span>Todas as vistorias</span></button>
+                 <button class="card hub-tile" data-go="/usuarios">👥<span>Usuários</span></button>
+               </div>`
+            : ''
+        }
+        <h2 class="section-title">Minhas vistorias</h2>
         ${lista.length ? cards : '<p class="muted center">Nenhuma vistoria ainda. Crie a primeira.</p>'}
         <div class="home-actions">
           <button class="btn btn-ghost" data-go="/locais">📍 Locais</button>
@@ -1150,6 +1165,165 @@ const App = (() => {
     };
   }
 
+  /* ---------------------- ADMIN: TODAS AS VISTORIAS --------------------- */
+  function rotuloTipoVist(v) {
+    const t = typeof TIPOS_VISTORIA !== 'undefined' ? TIPOS_VISTORIA.find((x) => x.v === v) : null;
+    return t ? t.label : v || 'Vistoria';
+  }
+
+  async function telaTodas() {
+    root().innerHTML = `${barra('Todas as vistorias', '/')}<main class="container"><p class="muted center">Carregando...</p></main>`;
+    bindBack();
+    let lista = [];
+    try {
+      lista = await Sync.listarTodas();
+    } catch (e) {
+      root().querySelector('main').innerHTML =
+        '<p class="muted center">Não foi possível carregar (verifique a conexão).</p>';
+      return;
+    }
+    const grupos = {};
+    lista.forEach((v) => {
+      const k = v.cliente || '(sem cliente)';
+      (grupos[k] = grupos[k] || []).push(v);
+    });
+    const blocos = Object.keys(grupos)
+      .sort()
+      .map((cli) => {
+        const linhas = grupos[cli]
+          .map(
+            (v) => `
+          <label class="todas-row">
+            <input type="checkbox" class="chk-vist" value="${v.id}" data-cli="${esc(cli)}">
+            <div class="tr-info">
+              <div><b>${esc(v.empreendimento || '—')}</b> · ${esc(rotuloTipoVist(v.tipo_vistoria))}</div>
+              <div class="muted">${esc(v.vistoriador_nome || '—')} · ${esc(v.mes_ano_ref || '')} · ${
+              v.status === 'finalizada' ? 'Finalizada' : 'Em andamento'
+            }</div>
+            </div>
+          </label>`
+          )
+          .join('');
+        return `<div class="cli-bloco">
+          <h3 class="section-title">${esc(cli)} <span class="muted">(${grupos[cli].length})</span></h3>
+          ${linhas}
+        </div>`;
+      })
+      .join('');
+    root().querySelector('main').innerHTML = `
+      <p class="muted">Selecione as vistorias de um mesmo cliente (feitas por departamentos diferentes) e gere um relatório único.</p>
+      ${lista.length ? blocos : '<p class="muted center">Nenhuma vistoria na nuvem ainda.</p>'}
+      <div class="acoes-fixas">
+        <button class="btn btn-primary btn-lg" id="btn-consolidar">📄 Gerar relatório consolidado</button>
+      </div>`;
+    document.getElementById('btn-consolidar').onclick = async () => {
+      const marcadas = [...document.querySelectorAll('.chk-vist:checked')];
+      const ids = marcadas.map((c) => c.value);
+      if (!ids.length) return toast('Selecione ao menos uma vistoria');
+      const clientes = new Set(marcadas.map((c) => c.dataset.cli));
+      if (clientes.size > 1 && !confirm('Você selecionou vistorias de clientes diferentes. Gerar mesmo assim?'))
+        return;
+      await gerarConsolidado(ids);
+    };
+  }
+
+  async function gerarConsolidado(ids) {
+    toast('Baixando vistorias...');
+    const vistorias = [];
+    try {
+      for (const id of ids) {
+        const v = await Sync.obter(id);
+        if (v) vistorias.push(v);
+      }
+    } catch (e) {
+      return toast('Erro ao baixar vistorias');
+    }
+    if (!vistorias.length) return toast('Nada para consolidar');
+    const base = vistorias[0];
+    const inicios = vistorias.map((v) => v.periodoInicio).filter(Boolean).sort();
+    const fins = vistorias.map((v) => v.periodoFim).filter(Boolean).sort();
+    const itens = [].concat(...vistorias.map((v) => v.itens || []));
+    const cons = vistorias
+      .map((v) => (v.consideracoesFinais || '').trim())
+      .filter(Boolean)
+      .join('\n\n');
+    const merged = {
+      id: 'consolidado',
+      empreendimento: base.empreendimento,
+      cliente: base.cliente,
+      localId: base.localId,
+      localizacao: base.localizacao,
+      tipoImovel: base.tipoImovel,
+      tipoVistoria: base.tipoVistoria || 'anual',
+      periodoInicio: inicios[0] || base.periodoInicio,
+      periodoFim: fins[fins.length - 1] || base.periodoFim,
+      mesAnoRef: base.mesAnoRef,
+      vistoriador: 'Relatório consolidado (vários departamentos)',
+      status: 'finalizada',
+      consideracoesFinais: cons,
+      assinaturas: base.assinaturas || { responsavel: null, locador: null, vistoriador: null },
+      subareasCustom: {},
+      itens,
+    };
+    toast('Gerando PDF...');
+    try {
+      await PDFLaudo.gerar(merged, { numerarItens, estatisticas });
+    } catch (e) {
+      console.error(e);
+      toast('Erro ao gerar PDF: ' + e.message);
+    }
+  }
+
+  /* --------------------------- ADMIN: USUÁRIOS ------------------------- */
+  async function telaUsuarios() {
+    root().innerHTML = `${barra('Usuários', '/')}<main class="container"><p class="muted center">Carregando...</p></main>`;
+    bindBack();
+    let perfis = [];
+    try {
+      const { data, error } = await Auth.client().from('perfis').select('*').order('nome');
+      if (error) throw error;
+      perfis = data || [];
+    } catch (e) {
+      root().querySelector('main').innerHTML = '<p class="muted center">Erro ao carregar usuários.</p>';
+      return;
+    }
+    const papeis = [
+      ['vistoriador', 'Vistoriador'],
+      ['admin', 'Administrador'],
+      ['dev', 'Desenvolvedor'],
+    ];
+    const linhas = perfis
+      .map(
+        (p) => `
+      <div class="card user-row">
+        <div class="ur-info"><b>${esc(p.nome || p.email || '')}</b><div class="muted">${esc(p.email || '')}</div></div>
+        <select class="sel-papel" data-id="${p.id}">
+          ${papeis.map(([v, l]) => `<option value="${v}" ${p.papel === v ? 'selected' : ''}>${l}</option>`).join('')}
+        </select>
+      </div>`
+      )
+      .join('');
+    root().querySelector('main').innerHTML = `
+      <p class="muted">Defina o papel de cada usuário. Para <b>criar</b> um usuário novo, use o painel do Supabase (Authentication → Add user) — em breve isso ficará direto aqui.</p>
+      ${linhas || '<p class="muted center">Nenhum usuário.</p>'}`;
+    root()
+      .querySelectorAll('.sel-papel')
+      .forEach((s) => {
+        s.onchange = async () => {
+          try {
+            const { error } = await Auth.client()
+              .from('perfis')
+              .update({ papel: s.value })
+              .eq('id', s.dataset.id);
+            if (error) throw error;
+            toast('Papel atualizado');
+          } catch (e) {
+            toast('Erro ao atualizar (sem permissão?)');
+          }
+        };
+      });
+  }
+
   /* ------------------------------- PDF ---------------------------------- */
   async function gerarPDF() {
     toast('Gerando PDF...');
@@ -1255,6 +1429,13 @@ const App = (() => {
     window.addEventListener('hashchange', router);
     ensureLocais();
     router();
+    // Reenvia vistorias pendentes (feitas offline) quando houver conexão.
+    if (Auth.atual()) {
+      try { Sync.sincronizarPendentes(); } catch (e) {}
+      window.addEventListener('online', () => {
+        try { Sync.sincronizarPendentes(); } catch (e) {}
+      });
+    }
   }
 
   return { init };

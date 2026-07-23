@@ -75,7 +75,11 @@
       "Bash(curl -s --max-time 15 https://cvyzjyopuptncgkosjvb.supabase.co/rest/v1/ -H 'apikey: sb_publishable_MaVzuXbd7ae-w1wXOhCSKw_P5ZrkiR8')",
       "Bash(node -e \"let s='';process.stdin.on\\('data',d=>s+=d\\).on\\('end',\\(\\)=>{try{const j=JSON.parse\\(s\\);const d=j.definitions?Object.keys\\(j.definitions\\):[];console.log\\(d.length?\\('tabelas: '+d.join\\(', '\\)\\):'\\(nenhuma tabela pública ainda — banco limpo\\)'\\)}catch\\(e\\){console.log\\('resp:',s.slice\\(0,200\\)\\)}}\\)\")",
       "Bash(curl -sL \"https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.js\" -o vendor/supabase.js --max-time 60)",
-      "Bash(git commit -q -m ' *)"
+      "Bash(git commit -q -m ' *)",
+      "Bash(curl -s -o /dev/null -w \"js/auth.js HTTP %{http_code}\\\\n\" \"https://vistoria-vs.vercel.app/js/auth.js\")",
+      "Bash(echo \"deploy iniciado \\(PID $!\\)\")",
+      "Bash(curl -s -o /dev/null -w \"auth.js HTTP %{http_code}\\\\n\" \"https://vistoria-vs.vercel.app/js/auth.js\")",
+      "Bash(curl -s -o /dev/null -w \"vendor/supabase.js HTTP %{http_code}\\\\n\" \"https://vistoria-vs.vercel.app/vendor/supabase.js\")"
     ],
     "additionalDirectories": [
       "\\tmp"

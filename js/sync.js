@@ -1,0 +1,89 @@
+/* =========================================================================
+ * sync.js — Sincronização das vistorias com o Supabase (nuvem).
+ * Cada vistoria é salva PRIMEIRO no aparelho (offline-first) e enviada à nuvem
+ * quando há conexão. Se falhar (offline), fica marcada como pendente e é
+ * reenviada depois. O admin/dev lê as vistorias de todos direto da nuvem.
+ * ========================================================================= */
+const Sync = (() => {
+  function sb() { return Auth.client(); }
+
+  function paraLinha(v) {
+    const u = Auth.atual() || {};
+    return {
+      id: v.id,
+      vistoriador_id: u.id,
+      vistoriador_nome: v.vistoriador || u.nome || null,
+      cliente: v.cliente || null,
+      empreendimento: v.empreendimento || null,
+      tipo_vistoria: v.tipoVistoria || null,
+      tipo_imovel: v.tipoImovel || null,
+      localizacao: v.localizacao || null,
+      periodo_inicio: v.periodoInicio || null,
+      periodo_fim: v.periodoFim || null,
+      mes_ano_ref: v.mesAnoRef || null,
+      status: v.status || 'em_andamento',
+      consideracoes_finais: v.consideracoesFinais || null,
+      assinaturas: v.assinaturas || null,
+      dados: v, // objeto completo p/ reconstrução fiel (itens, fotos, etc.)
+      atualizado_em: new Date().toISOString(),
+    };
+  }
+
+  /* -------- fila de pendências (localStorage) -------- */
+  function pend() {
+    try { return JSON.parse(localStorage.getItem('vs_pendentes') || '[]'); }
+    catch (e) { return []; }
+  }
+  function setPend(a) {
+    try { localStorage.setItem('vs_pendentes', JSON.stringify(a)); } catch (e) {}
+  }
+  function marcarPendente(id) { const a = pend(); if (!a.includes(id)) { a.push(id); setPend(a); } }
+  function marcarOk(id) { setPend(pend().filter((x) => x !== id)); }
+
+  // Envia uma vistoria à nuvem (não bloqueia a UI). Marca pendente em caso de falha.
+  async function push(v) {
+    if (!Auth.atual()) return { ok: false };
+    try {
+      const { error } = await sb().from('vistorias').upsert(paraLinha(v), { onConflict: 'id' });
+      if (error) throw error;
+      marcarOk(v.id);
+      return { ok: true };
+    } catch (e) {
+      marcarPendente(v.id);
+      return { ok: false, erro: (e && e.message) || String(e) };
+    }
+  }
+
+  async function sincronizarPendentes() {
+    if (!Auth.atual()) return;
+    for (const id of pend()) {
+      const v = await DB.obter(id);
+      if (v) await push(v);
+    }
+  }
+
+  function temPendentes() { return pend().length; }
+
+  /* -------- leitura (admin) -------- */
+  // Metadados de todas as vistorias visíveis (RLS: dono vê as suas, admin vê todas).
+  async function listarTodas() {
+    const cols =
+      'id,vistoriador_nome,cliente,empreendimento,tipo_vistoria,status,mes_ano_ref,periodo_inicio,periodo_fim,atualizado_em';
+    const { data, error } = await sb()
+      .from('vistorias')
+      .select(cols)
+      .order('cliente', { ascending: true })
+      .order('atualizado_em', { ascending: false });
+    if (error) throw error;
+    return data || [];
+  }
+
+  // Baixa a vistoria completa (objeto original salvo em 'dados').
+  async function obter(id) {
+    const { data, error } = await sb().from('vistorias').select('dados').eq('id', id).single();
+    if (error) throw error;
+    return data ? data.dados : null;
+  }
+
+  return { push, sincronizarPendentes, temPendentes, listarTodas, obter };
+})();
