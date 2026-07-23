@@ -50,6 +50,9 @@ Deno.serve(async (req) => {
       const alvo = body?.id;
       if (!alvo) return json({ error: 'id obrigatório' }, 400);
       if (alvo === uid) return json({ error: 'Você não pode excluir a si mesmo' }, 400);
+      // Proteção do topo: não excluir um desenvolvedor pelo app.
+      const { data: alvoPerfil } = await admin.from('perfis').select('papel').eq('id', alvo).single();
+      if (alvoPerfil?.papel === 'dev') return json({ error: 'Não é permitido excluir um desenvolvedor pelo app' }, 403);
       const { error } = await admin.auth.admin.deleteUser(alvo);
       if (error) return json({ error: error.message }, 400);
       return json({ ok: true });
@@ -58,6 +61,10 @@ Deno.serve(async (req) => {
     if (acao === 'criar') {
       const { email, senha, nome, papel: novoPapel } = body;
       if (!email || !senha) return json({ error: 'email e senha obrigatórios' }, 400);
+      // Hierarquia: admin só cria vistoriador; dev cria qualquer papel.
+      if (papel === 'admin' && (novoPapel || 'vistoriador') !== 'vistoriador') {
+        return json({ error: 'Administrador só pode criar vistoriadores' }, 403);
+      }
       const { data, error } = await admin.auth.admin.createUser({
         email,
         password: senha,

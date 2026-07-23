@@ -4,7 +4,7 @@
  * ========================================================================= */
 
 const App = (() => {
-  const APP_VERSION = 'v15'; // marcador de versão (aparece no rodapé da home)
+  const APP_VERSION = 'v16'; // marcador de versão (aparece no rodapé da home)
   const root = () => document.getElementById('app');
   let atual = null; // vistoria carregada em memória
 
@@ -1414,31 +1414,44 @@ const App = (() => {
       ['admin', 'Administrador'],
       ['dev', 'Desenvolvedor'],
     ];
-    const meuId = (Auth.atual() || {}).id;
-    const souDev = (Auth.atual() || {}).papel === 'dev';
+    const NIVEL = { vistoriador: 1, admin: 2, dev: 3 };
+    const labelPapel = (v) => (papeis.find((x) => x[0] === v) || [, v])[1];
+    const meu = Auth.atual() || {};
+    const meuNivel = NIVEL[meu.papel] || 1;
+    const souDev = meu.papel === 'dev';
+    // papéis que EU posso atribuir (dev: todos; senão só abaixo do meu nível)
+    const assignaveis = papeis.filter(([v]) => souDev || NIVEL[v] < meuNivel);
     const linhas = perfis
       .map((p) => {
         const inativo = p.ativo === false;
-        const eu = p.id === meuId;
-        const btnAtivo = eu
-          ? ''
-          : `<button class="btn btn-ghost btn-sm" data-toggle-ativo="${p.id}" data-ativo="${inativo ? 0 : 1}">${
+        const eu = p.id === meu.id;
+        const nivelP = NIVEL[p.papel] || 1;
+        // só posso gerenciar quem está estritamente ABAIXO do meu nível
+        const podeGerenciar = !eu && meuNivel > nivelP;
+        const selectPapel = podeGerenciar
+          ? `<select class="sel-papel" data-id="${p.id}">
+               ${assignaveis
+                 .map(([v, l]) => `<option value="${v}" ${p.papel === v ? 'selected' : ''}>${l}</option>`)
+                 .join('')}
+             </select>`
+          : `<select disabled title="Sem permissão hierárquica"><option>${esc(labelPapel(p.papel))}</option></select>`;
+        const btnAtivo = podeGerenciar
+          ? `<button class="btn btn-ghost btn-sm" data-toggle-ativo="${p.id}" data-ativo="${inativo ? 0 : 1}">${
               inativo ? 'Ativar' : 'Desativar'
-            }</button>`;
+            }</button>`
+          : '';
         const btnExcluir =
-          souDev && !eu
+          souDev && podeGerenciar
             ? `<button class="btn btn-danger-ghost btn-sm" data-excluir="${p.id}">Excluir</button>`
             : '';
         return `
       <div class="card user-row ${inativo ? 'inativo' : ''}">
         <div class="ur-info">
           <b>${esc(p.nome || p.email || '')}</b>${inativo ? ' <span class="badge badge-danger">Desativado</span>' : ''}
-          <div class="muted">${esc(p.email || '')}</div>
+          <div class="muted">${esc(p.email || '')} · ${esc(labelPapel(p.papel))}</div>
         </div>
         <div class="ur-acoes">
-          <select class="sel-papel" data-id="${p.id}">
-            ${papeis.map(([v, l]) => `<option value="${v}" ${p.papel === v ? 'selected' : ''}>${l}</option>`).join('')}
-          </select>
+          ${selectPapel}
           ${btnAtivo}
           ${btnExcluir}
         </div>
@@ -1453,9 +1466,7 @@ const App = (() => {
         ${campo('nu-senha', 'Senha', '', 'text', 'mínimo 6 caracteres')}
         <label class="field"><span>Papel</span>
           <select id="nu-papel">
-            <option value="vistoriador">Vistoriador</option>
-            <option value="admin">Administrador</option>
-            <option value="dev">Desenvolvedor</option>
+            ${assignaveis.map(([v, l]) => `<option value="${v}">${l}</option>`).join('')}
           </select>
         </label>
         <button class="btn btn-primary btn-block" id="nu-criar">Criar usuário</button>
