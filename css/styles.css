@@ -242,3 +242,31 @@ input:focus, textarea:focus { outline: none; border-color: var(--azul2); }
   max-width: 90%; text-align: center;
 }
 #toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+
+/* --------------------------- LOGIN / USUÁRIO ---------------------------- */
+.login-wrap {
+  min-height: 100vh; display: flex; flex-direction: column;
+  align-items: center; justify-content: center; padding: 24px 16px; gap: 16px;
+}
+.login-card {
+  width: 100%; max-width: 380px; background: var(--card);
+  border: 1px solid var(--linha); border-radius: 16px; padding: 28px 22px;
+  box-shadow: 0 8px 30px rgba(15, 40, 80, .08);
+}
+.login-logo {
+  width: 64px; height: 64px; margin: 0 auto 14px; border-radius: 16px;
+  background: var(--azul); color: #fff; font-weight: 800; font-size: 26px;
+  display: flex; align-items: center; justify-content: center; letter-spacing: 1px;
+}
+.login-titulo { text-align: center; font-size: 1.25rem; color: var(--azul); margin: 0 0 4px; }
+.login-card .field { margin-top: 14px; }
+.login-card .btn { margin-top: 18px; }
+.login-erro { color: var(--vermelho); font-size: .88rem; text-align: center; min-height: 18px; margin: 10px 0 0; }
+.center { text-align: center; }
+
+.topbar-user { display: flex; align-items: center; justify-content: space-between; }
+.topbar-user .btn-sm { min-height: 34px; padding: 6px 12px; }
+.user-chip {
+  background: #eef2f7; border: 1px solid var(--linha); border-radius: 10px;
+  padding: 10px 14px; margin-bottom: 14px; font-size: .95rem;
+}

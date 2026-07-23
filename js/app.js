@@ -4,7 +4,7 @@
  * ========================================================================= */
 
 const App = (() => {
-  const APP_VERSION = 'v8'; // marcador de versão (aparece no rodapé da home)
+  const APP_VERSION = 'v9'; // marcador de versão (aparece no rodapé da home)
   const root = () => document.getElementById('app');
   let atual = null; // vistoria carregada em memória
 
@@ -123,6 +123,9 @@ const App = (() => {
     const partes = h.split('/').filter(Boolean);
     window.scrollTo(0, 0);
 
+    // Exige login: sem sessão, mostra a tela de login.
+    if (!Auth.atual()) return telaLogin();
+
     if (partes.length === 0) return telaHome();
     if (partes[0] === 'nova') return telaFormVistoria();
     if (partes[0] === 'locais') return telaLocais();
@@ -147,6 +150,50 @@ const App = (() => {
       if (sub === 'assinaturas') return telaAssinaturas();
     }
     return telaHome();
+  }
+
+  /* ------------------------------- LOGIN -------------------------------- */
+  function telaLogin() {
+    root().innerHTML = `
+      <div class="login-wrap">
+        <div class="login-card">
+          <div class="login-logo">VS</div>
+          <h1 class="login-titulo">Vistoria Predial VS</h1>
+          <p class="muted center">Entre com sua conta para continuar</p>
+          <label class="field"><span>E-mail</span>
+            <input id="lg-email" type="email" autocomplete="username" placeholder="voce@empresa.com">
+          </label>
+          <label class="field"><span>Senha</span>
+            <input id="lg-senha" type="password" autocomplete="current-password" placeholder="••••••••">
+          </label>
+          <button class="btn btn-primary btn-block btn-lg" id="lg-entrar">Entrar</button>
+          <p class="login-erro" id="lg-erro"></p>
+        </div>
+        <p class="rodape muted center">Funciona offline após o 1º login · ${esc(APP_VERSION)}</p>
+      </div>`;
+    const erro = document.getElementById('lg-erro');
+    const entrar = async () => {
+      const email = document.getElementById('lg-email').value.trim();
+      const senha = document.getElementById('lg-senha').value;
+      erro.textContent = '';
+      if (!email || !senha) { erro.textContent = 'Informe e-mail e senha.'; return; }
+      const btn = document.getElementById('lg-entrar');
+      btn.disabled = true;
+      btn.textContent = 'Entrando...';
+      try {
+        await Auth.entrar(email, senha);
+        location.hash = '';
+        router();
+      } catch (e) {
+        erro.textContent = 'E-mail ou senha inválidos (ou sem internet no 1º acesso).';
+        btn.disabled = false;
+        btn.textContent = 'Entrar';
+      }
+    };
+    document.getElementById('lg-entrar').onclick = entrar;
+    document.getElementById('lg-senha').addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') entrar();
+    });
   }
 
   /* ------------------------------- HOME --------------------------------- */
@@ -174,11 +221,18 @@ const App = (() => {
       })
       .join('');
 
+    const u = Auth.atual() || {};
+    const papelLabel =
+      u.papel === 'dev' ? 'Desenvolvedor' : u.papel === 'admin' ? 'Administrador' : 'Vistoriador';
     root().innerHTML = `
-      <header class="topbar">
+      <header class="topbar topbar-user">
         <div class="brand">VS · Vistoria Predial</div>
+        <button class="btn btn-ghost btn-sm" id="btn-sair">Sair</button>
       </header>
       <main class="container">
+        <div class="user-chip">
+          <div><b>${esc(u.nome || u.email || '')}</b><span class="muted"> · ${papelLabel}</span></div>
+        </div>
         <button class="btn btn-primary btn-block btn-lg" data-go="/nova">+ Nova vistoria</button>
         <h2 class="section-title">Vistorias</h2>
         ${lista.length ? cards : '<p class="muted center">Nenhuma vistoria ainda. Crie a primeira.</p>'}
@@ -192,6 +246,12 @@ const App = (() => {
       <footer class="rodape muted center">Funciona offline · Dados salvos neste dispositivo · ${esc(APP_VERSION)}</footer>`;
 
     bindGo();
+    document.getElementById('btn-sair').onclick = async () => {
+      if (!confirm('Sair da conta?')) return;
+      await Auth.sair();
+      location.hash = '';
+      telaLogin();
+    };
     document.getElementById('btn-demo').onclick = async () => {
       const ex = criarVistoriaExemplo();
       await DB.salvar(ex);
@@ -1180,11 +1240,21 @@ const App = (() => {
   }
 
   /* ------------------------------- INIT --------------------------------- */
-  function init() {
-    window.addEventListener('hashchange', router);
-    router();
+  async function init() {
     registrarSW();
+    // Ao sair (em qualquer aba), volta para o login.
+    try {
+      Auth.onMudanca((ev) => {
+        if (ev === 'SIGNED_OUT') {
+          location.hash = '';
+          telaLogin();
+        }
+      });
+    } catch (e) {}
+    await Auth.carregarSessao();
+    window.addEventListener('hashchange', router);
     ensureLocais();
+    router();
   }
 
   return { init };

@@ -3,7 +3,7 @@
  * offline. Estratégia NETWORK-FIRST: online sempre traz a versão mais nova;
  * offline (ou falha de rede) usa o cache. Assim atualizações chegam na hora.
  * ========================================================================= */
-const CACHE = 'vs-vistoria-v8';
+const CACHE = 'vs-vistoria-v9';
 const ASSETS = [
   './',
   './index.html',
@@ -12,8 +12,11 @@ const ASSETS = [
   './img/logo-vsa.png',
   './img/planta.png',
   './img/mapa.png',
+  './vendor/supabase.js',
   './js/data.js',
   './js/logo.js',
+  './js/supabase-config.js',
+  './js/auth.js',
   './js/db.js',
   './js/image.js',
   './js/signature.js',
