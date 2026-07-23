@@ -4,7 +4,7 @@
  * ========================================================================= */
 
 const App = (() => {
-  const APP_VERSION = 'v13'; // marcador de versão (aparece no rodapé da home)
+  const APP_VERSION = 'v14'; // marcador de versão (aparece no rodapé da home)
   const root = () => document.getElementById('app');
   let atual = null; // vistoria carregada em memória
 
@@ -1313,6 +1313,23 @@ const App = (() => {
     return { user: data.user, precisaConfirmar: !data.session };
   }
 
+  // Exclui a conta de vez (via Edge Function admin-usuarios; só dev).
+  async function excluirUsuario(id) {
+    const { data, error } = await Auth.client().functions.invoke('admin-usuarios', {
+      body: { acao: 'excluir', id },
+    });
+    if (error) {
+      let msg = error.message || 'Falha na exclusão';
+      try {
+        const ctx = await error.context.json();
+        if (ctx && ctx.error) msg = ctx.error;
+      } catch (e) {}
+      throw new Error(msg);
+    }
+    if (data && data.error) throw new Error(data.error);
+    return data;
+  }
+
   async function telaUsuarios() {
     root().innerHTML = `${barra('Usuários', '/')}<main class="container"><p class="muted center">Carregando...</p></main>`;
     bindBack();
@@ -1331,15 +1348,20 @@ const App = (() => {
       ['dev', 'Desenvolvedor'],
     ];
     const meuId = (Auth.atual() || {}).id;
+    const souDev = (Auth.atual() || {}).papel === 'dev';
     const linhas = perfis
       .map((p) => {
         const inativo = p.ativo === false;
-        const btnAtivo =
-          p.id === meuId
-            ? ''
-            : `<button class="btn btn-danger-ghost btn-sm" data-toggle-ativo="${p.id}" data-ativo="${inativo ? 0 : 1}">${
-                inativo ? 'Ativar' : 'Desativar'
-              }</button>`;
+        const eu = p.id === meuId;
+        const btnAtivo = eu
+          ? ''
+          : `<button class="btn btn-ghost btn-sm" data-toggle-ativo="${p.id}" data-ativo="${inativo ? 0 : 1}">${
+              inativo ? 'Ativar' : 'Desativar'
+            }</button>`;
+        const btnExcluir =
+          souDev && !eu
+            ? `<button class="btn btn-danger-ghost btn-sm" data-excluir="${p.id}">Excluir</button>`
+            : '';
         return `
       <div class="card user-row ${inativo ? 'inativo' : ''}">
         <div class="ur-info">
@@ -1351,6 +1373,7 @@ const App = (() => {
             ${papeis.map(([v, l]) => `<option value="${v}" ${p.papel === v ? 'selected' : ''}>${l}</option>`).join('')}
           </select>
           ${btnAtivo}
+          ${btnExcluir}
         </div>
       </div>`;
       })
@@ -1442,6 +1465,23 @@ const App = (() => {
             telaUsuarios();
           } catch (e) {
             toast('Erro ao atualizar');
+          }
+        };
+      });
+
+    root()
+      .querySelectorAll('[data-excluir]')
+      .forEach((b) => {
+        b.onclick = async () => {
+          if (!confirm('EXCLUIR este usuário definitivamente? Esta ação não pode ser desfeita.')) return;
+          b.disabled = true;
+          try {
+            await excluirUsuario(b.dataset.excluir);
+            toast('Usuário excluído');
+            telaUsuarios();
+          } catch (e) {
+            b.disabled = false;
+            toast('Erro ao excluir: ' + ((e && e.message) || ''));
           }
         };
       });
