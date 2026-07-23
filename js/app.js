@@ -4,7 +4,7 @@
  * ========================================================================= */
 
 const App = (() => {
-  const APP_VERSION = 'v11'; // marcador de versão (aparece no rodapé da home)
+  const APP_VERSION = 'v12'; // marcador de versão (aparece no rodapé da home)
   const root = () => document.getElementById('app');
   let atual = null; // vistoria carregada em memória
 
@@ -193,7 +193,17 @@ const App = (() => {
         location.hash = '';
         router();
       } catch (e) {
-        erro.textContent = 'E-mail ou senha inválidos (ou sem internet no 1º acesso).';
+        const msg = (e && (e.message || e.error_description)) || '';
+        const code = (e && e.code) || '';
+        if (code === 'email_not_confirmed' || /not confirmed/i.test(msg)) {
+          erro.textContent = 'E-mail ainda não confirmado. Peça ao administrador para confirmar/recriar sua conta.';
+        } else if (code === 'invalid_credentials' || /invalid login/i.test(msg)) {
+          erro.textContent = 'E-mail ou senha incorretos.';
+        } else if (!navigator.onLine) {
+          erro.textContent = 'Sem internet. O primeiro login precisa de conexão.';
+        } else {
+          erro.textContent = 'Não foi possível entrar: ' + (msg || 'erro desconhecido');
+        }
         btn.disabled = false;
         btn.textContent = 'Entrar';
       }
@@ -1297,7 +1307,8 @@ const App = (() => {
         await Auth.client().from('perfis').update({ nome, papel: papel || 'vistoriador' }).eq('id', novoId);
       } catch (e) {}
     }
-    return data.user;
+    // Sem sessão => confirmação de e-mail está ligada no Supabase.
+    return { user: data.user, precisaConfirmar: !data.session };
   }
 
   async function telaUsuarios() {
@@ -1361,8 +1372,16 @@ const App = (() => {
       btn.disabled = true;
       btn.textContent = 'Criando...';
       try {
-        await criarUsuario(nome, email, senha, papel);
-        toast('Usuário criado');
+        const res = await criarUsuario(nome, email, senha, papel);
+        if (res && res.precisaConfirmar) {
+          alert(
+            'Usuário criado, MAS a confirmação de e-mail está ligada no Supabase — ele NÃO conseguirá entrar ainda.\n\n' +
+              'Desligue em: Authentication → Sign In / Providers → Email → "Confirm email" (OFF) → Save.\n' +
+              'Depois, confirme ou recrie este usuário.'
+          );
+        } else {
+          toast('Usuário criado');
+        }
         telaUsuarios();
       } catch (e) {
         const m = (e && e.message) || '';
