@@ -4,7 +4,7 @@
  * ========================================================================= */
 
 const App = (() => {
-  const APP_VERSION = 'v19'; // marcador de versão (aparece no rodapé da home)
+  const APP_VERSION = 'v20'; // marcador de versão (aparece no rodapé da home)
   const root = () => document.getElementById('app');
   let atual = null; // vistoria carregada em memória
 
@@ -1125,9 +1125,10 @@ const App = (() => {
 
   // Resumo executivo apenas das NÃO CONFORMIDADES: visão geral, prioridade
   // (itens críticos), detalhamento por sistema e recomendações por grau.
-  function sugerirConsideracoes() {
-    const nums = numerarItens(atual);
-    const naoConf = atual.itens.filter((i) => i.situacao === 'NaoConforme');
+  function sugerirConsideracoes(vistoria) {
+    vistoria = vistoria || atual;
+    const nums = numerarItens(vistoria);
+    const naoConf = (vistoria.itens || []).filter((i) => i.situacao === 'NaoConforme');
     if (!naoConf.length) {
       return (
         'RESUMO EXECUTIVO — NÃO CONFORMIDADES\n\n' +
@@ -1148,8 +1149,8 @@ const App = (() => {
     L.push('RESUMO EXECUTIVO — NÃO CONFORMIDADES');
     L.push('');
     L.push(
-      `Dos ${atual.itens.length} itens inspecionados, ${naoConf.length} apresentaram não ` +
-        `conformidade (${atual.itens.length - naoConf.length} conforme(s)).`
+      `Dos ${vistoria.itens.length} itens inspecionados, ${naoConf.length} apresentaram não ` +
+        `conformidade (${vistoria.itens.length - naoConf.length} conforme(s)).`
     );
     L.push(
       `Por grau de risco: ${cont.Critico} crítico(s), ${cont.Medio} médio(s), ` +
@@ -1315,6 +1316,15 @@ const App = (() => {
         dataHora: agora,
         geolocalizacao: geo,
       };
+      const imgL = padLoc.getDataURL() || loc.imagemAssinatura || null;
+      atual.assinaturas.locador = {
+        nome: get('a-lnome'),
+        cargo: get('a-lcargo'),
+        documento: get('a-ldoc'),
+        imagemAssinatura: imgL,
+        dataHora: agora,
+        geolocalizacao: geo,
+      };
       const imgV = padVist.getDataURL() || vis.imagemAssinatura || null;
       atual.assinaturas.vistoriador = {
         nome: get('a-vnome'),
@@ -1434,6 +1444,7 @@ const App = (() => {
       subareasCustom: {},
       itens,
     };
+    if (!merged.consideracoesFinais.trim()) merged.consideracoesFinais = sugerirConsideracoes(merged);
     toast('Gerando PDF...');
     try {
       await PDFLaudo.gerar(merged, { numerarItens, estatisticas });
@@ -1740,7 +1751,12 @@ const App = (() => {
   async function gerarPDF() {
     toast('Gerando PDF...');
     try {
-      await PDFLaudo.gerar(atual, { numerarItens, estatisticas });
+      // Se não preencheram as considerações, gera o resumo automático das não conformidades.
+      const vpdf = { ...atual };
+      if (!(vpdf.consideracoesFinais && vpdf.consideracoesFinais.trim())) {
+        vpdf.consideracoesFinais = sugerirConsideracoes(atual);
+      }
+      await PDFLaudo.gerar(vpdf, { numerarItens, estatisticas });
     } catch (e) {
       console.error(e);
       toast('Erro ao gerar PDF: ' + e.message);
