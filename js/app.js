@@ -4,7 +4,7 @@
  * ========================================================================= */
 
 const App = (() => {
-  const APP_VERSION = 'v16'; // marcador de versão (aparece no rodapé da home)
+  const APP_VERSION = 'v17'; // marcador de versão (aparece no rodapé da home)
   const root = () => document.getElementById('app');
   let atual = null; // vistoria carregada em memória
 
@@ -114,10 +114,24 @@ const App = (() => {
     return String(d.getMonth() + 1).padStart(2, '0') + '/' + d.getFullYear();
   }
 
-  function subareasDe(vistoria, sistema) {
+  // Áreas de um sistema: as padrão (SISTEMAS[x].subareas viram ÁREAS) + custom.
+  function areasDe(vistoria, sistema) {
     const base = (SISTEMAS[sistema] && SISTEMAS[sistema].subareas) || [];
-    const custom = (vistoria.subareasCustom && vistoria.subareasCustom[sistema]) || [];
+    const custom = (vistoria.areasCustom && vistoria.areasCustom[sistema]) || [];
     return [...base, ...custom];
+  }
+
+  // Subáreas de uma ÁREA (só as criadas pelo usuário, aninhadas por sistema/área).
+  function subareasDe(vistoria, sistema, area) {
+    const m = vistoria.subareasCustom && vistoria.subareasCustom[sistema];
+    return (m && m[area]) || [];
+  }
+
+  // Rótulo "Área — Subárea" (compatível com itens antigos que só têm subárea).
+  function rotuloAreaSub(it) {
+    const a = it.area || '';
+    const s = it.subarea || '';
+    return a && s ? a + ' — ' + s : a || s;
   }
 
   // Numeração 1.1, 1.2... agrupada por sistema (ordem fixa) e sequência interna.
@@ -671,6 +685,7 @@ const App = (() => {
       : {
           id: uid(),
           sistema: '',
+          area: '',
           subarea: '',
           fotos: [],
           situacao: 'NaoConforme',
@@ -691,14 +706,20 @@ const App = (() => {
           <div class="sistema-grid" id="sel-sistema"></div>
         </section>
 
+        <section class="bloco" id="bloco-area" hidden>
+          <h3>2 · Área</h3>
+          <div class="chips" id="sel-area"></div>
+          <button class="btn btn-ghost btn-sm" id="add-area">+ Nova área</button>
+        </section>
+
         <section class="bloco" id="bloco-subarea" hidden>
-          <h3>2 · Subárea / Localização</h3>
+          <h3>3 · Subárea (opcional)</h3>
           <div class="chips" id="sel-subarea"></div>
           <button class="btn btn-ghost btn-sm" id="add-subarea">+ Nova subárea</button>
         </section>
 
         <section class="bloco">
-          <h3>3 · Fotos</h3>
+          <h3>4 · Fotos</h3>
           <div class="fotos-row" id="fotos-row"></div>
           <label class="btn btn-foto btn-block btn-lg">
             📷 Tirar / adicionar foto
@@ -707,7 +728,7 @@ const App = (() => {
         </section>
 
         <section class="bloco">
-          <h3>4 · Situação</h3>
+          <h3>5 · Situação</h3>
           <div class="toggle-2" id="sel-situacao">
             <button class="tg" data-v="Conforme">✓ Conforme</button>
             <button class="tg" data-v="NaoConforme">✕ Não Conforme</button>
@@ -715,19 +736,19 @@ const App = (() => {
         </section>
 
         <section class="bloco">
-          <h3>5 · Descrição</h3>
+          <h3>6 · Descrição</h3>
           <textarea id="inp-desc" rows="3" placeholder="Ex.: Doca 13 – Botoeira danificada"></textarea>
         </section>
 
         <section class="bloco">
-          <h3>6 · Grau de risco</h3>
+          <h3>7 · Grau de risco</h3>
           <div class="risco-row" id="sel-risco"></div>
           <button class="btn btn-ghost btn-sm" id="btn-matriz">Calcular pela matriz (Prob × Sev)</button>
           <div id="matriz-box" hidden></div>
         </section>
 
         <section class="bloco">
-          <h3>7 · Responsabilidade</h3>
+          <h3>8 · Responsabilidade</h3>
           <div class="chips" id="sel-resp"></div>
         </section>
 
@@ -750,36 +771,79 @@ const App = (() => {
     gs.querySelectorAll('[data-sis]').forEach((b) => {
       b.onclick = () => {
         rascunho.sistema = b.dataset.sis;
+        rascunho.area = '';
         rascunho.subarea = '';
         renderItemForm(existente);
       };
     });
 
-    // Subárea
-    const blocoSub = document.getElementById('bloco-subarea');
+    // Área
+    const blocoArea = document.getElementById('bloco-area');
     if (rascunho.sistema) {
-      blocoSub.hidden = false;
-      const cont = document.getElementById('sel-subarea');
-      const subs = subareasDe(atual, rascunho.sistema);
-      cont.innerHTML = subs
+      blocoArea.hidden = false;
+      const contA = document.getElementById('sel-area');
+      const areas = areasDe(atual, rascunho.sistema);
+      contA.innerHTML = areas
         .map(
-          (s) =>
-            `<button class="chip ${rascunho.subarea === s ? 'sel' : ''}" data-sub="${esc(s)}">${esc(s)}</button>`
+          (a) => `<button class="chip ${rascunho.area === a ? 'sel' : ''}" data-area="${esc(a)}">${esc(a)}</button>`
         )
         .join('');
+      contA.querySelectorAll('[data-area]').forEach((b) => {
+        b.onclick = () => {
+          rascunho.area = b.dataset.area;
+          rascunho.subarea = '';
+          renderItemForm(existente);
+        };
+      });
+      document.getElementById('add-area').onclick = async () => {
+        const nome = await pedirTexto('Nome da nova área:', { titulo: 'Nova área', placeholder: 'Ex.: Subestação' });
+        if (!nome) return;
+        const sis = rascunho.sistema;
+        atual.areasCustom = atual.areasCustom || {};
+        atual.areasCustom[sis] = atual.areasCustom[sis] || [];
+        if (!areasDe(atual, sis).includes(nome)) atual.areasCustom[sis].push(nome);
+        rascunho.area = nome;
+        rascunho.subarea = '';
+        persistir();
+        renderItemForm(existente);
+      };
+    } else {
+      blocoArea.hidden = true;
+    }
+
+    // Subárea (dentro da área escolhida)
+    const blocoSub = document.getElementById('bloco-subarea');
+    if (rascunho.sistema && rascunho.area) {
+      blocoSub.hidden = false;
+      const cont = document.getElementById('sel-subarea');
+      const subs = subareasDe(atual, rascunho.sistema, rascunho.area);
+      cont.innerHTML = subs.length
+        ? subs
+            .map(
+              (s) =>
+                `<button class="chip ${rascunho.subarea === s ? 'sel' : ''}" data-sub="${esc(s)}">${esc(s)}</button>`
+            )
+            .join('')
+        : '<span class="muted">Nenhuma subárea nesta área. Crie uma se precisar detalhar.</span>';
       cont.querySelectorAll('[data-sub]').forEach((b) => {
         b.onclick = () => {
-          rascunho.subarea = b.dataset.sub;
+          rascunho.subarea = rascunho.subarea === b.dataset.sub ? '' : b.dataset.sub;
           renderItemForm(existente);
         };
       });
       document.getElementById('add-subarea').onclick = async () => {
-        const nome = await pedirTexto('Nome da nova subárea:', { titulo: 'Nova subárea', placeholder: 'Ex.: Mezanino' });
+        const nome = await pedirTexto('Nome da nova subárea:', {
+          titulo: 'Nova subárea',
+          placeholder: 'Ex.: QGBT-2',
+        });
         if (!nome) return;
         const sis = rascunho.sistema;
-        atual.subareasCustom[sis] = atual.subareasCustom[sis] || [];
-        if (!subareasDe(atual, sis).includes(nome))
-          atual.subareasCustom[sis].push(nome);
+        const ar = rascunho.area;
+        atual.subareasCustom[sis] = atual.subareasCustom[sis] || {};
+        // migra formato antigo (lista) para o novo (por área), se necessário
+        if (Array.isArray(atual.subareasCustom[sis])) atual.subareasCustom[sis] = {};
+        atual.subareasCustom[sis][ar] = atual.subareasCustom[sis][ar] || [];
+        if (!atual.subareasCustom[sis][ar].includes(nome)) atual.subareasCustom[sis][ar].push(nome);
         rascunho.subarea = nome;
         persistir();
         renderItemForm(existente);
@@ -933,7 +997,7 @@ const App = (() => {
 
   async function salvarItem(proximo) {
     if (!rascunho.sistema) return toast('Selecione o sistema');
-    if (!rascunho.subarea) return toast('Selecione a subárea');
+    if (!rascunho.area) return toast('Selecione a área');
     if (!rascunho.descricao.trim() && rascunho.fotos.length === 0)
       return toast('Adicione uma foto ou descrição');
     const idx = atual.itens.findIndex((i) => i.id === rascunho.id);
@@ -963,7 +1027,7 @@ const App = (() => {
               <div class="ir-num">${nums[it.id]}</div>
               ${it.fotos[0] ? `<img class="ir-foto" src="${it.fotos[0]}">` : '<div class="ir-foto vazio">—</div>'}
               <div class="ir-info">
-                <div class="ir-sub">${esc(it.subarea)}</div>
+                <div class="ir-sub">${esc(rotuloAreaSub(it))}</div>
                 <div class="ir-desc">${esc((it.descricao || '').slice(0, 70))}</div>
               </div>
               <div class="ir-tags">
@@ -1004,7 +1068,7 @@ const App = (() => {
       .map(
         (it) =>
           `<div class="crit-item" data-go="/v/${atual.id}/item/${it.id}">
-            <b>${it.numero}</b> ${esc(SISTEMAS[it.sistema].label)} · ${esc(it.subarea)}
+            <b>${it.numero}</b> ${esc(SISTEMAS[it.sistema].label)} · ${esc(rotuloAreaSub(it))}
             <div class="muted">${esc((it.descricao || '').slice(0, 90))}</div>
           </div>`
       )
@@ -1082,7 +1146,7 @@ const App = (() => {
       L.push('PRIORIDADE — ITENS CRÍTICOS (correção imediata):');
       criticos.forEach((i) => {
         L.push(
-          `• Item ${nums[i.id]} · ${SISTEMAS[i.sistema].label} / ${i.subarea} · ` +
+          `• Item ${nums[i.id]} · ${SISTEMAS[i.sistema].label} / ${rotuloAreaSub(i)} · ` +
             `Resp.: ${rotuloResp(i.responsabilidade)}`
         );
         if (i.descricao) L.push(`  ${i.descricao.trim().slice(0, 220)}`);
@@ -1114,7 +1178,7 @@ const App = (() => {
       L.push(`• ${SISTEMAS[s].label} — ${itens.length} não conformidade(s) (${detalhe}):`);
       itens.forEach((i) => {
         L.push(
-          `   - ${nums[i.id]} · ${i.subarea} [${tagRisco(i.grauRisco)}] ` +
+          `   - ${nums[i.id]} · ${rotuloAreaSub(i)} [${tagRisco(i.grauRisco)}] ` +
             `(${rotuloResp(i.responsabilidade)}): ${(i.descricao || '—').trim().slice(0, 200)}`
         );
       });

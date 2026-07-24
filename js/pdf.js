@@ -704,7 +704,8 @@ const PDFLaudo = (() => {
       doc.setTextColor(...COR.preto);
       doc.setFont('helvetica', 'bold');
       doc.setFontSize(10.5);
-      doc.text(`Item ${numero} · ${it.subarea || ''}`, M + 3, yc + 7);
+      const areaSub = it.area && it.subarea ? it.area + ' — ' + it.subarea : it.area || it.subarea || '';
+      doc.text(`Item ${numero} · ${areaSub}`, M + 3, yc + 7);
 
       const c = corRisco(it.grauRisco);
       const tag = labelRisco(it.grauRisco).toUpperCase();

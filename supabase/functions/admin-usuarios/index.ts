@@ -74,7 +74,10 @@ Deno.serve(async (req) => {
       if (error) return json({ error: error.message }, 400);
       const novoId = data.user?.id;
       if (novoId) {
-        await admin.from('perfis').update({ nome, papel: novoPapel || 'vistoriador' }).eq('id', novoId);
+        await admin
+          .from('perfis')
+          .update({ nome, papel: novoPapel || 'vistoriador', criado_por: uid })
+          .eq('id', novoId);
       }
       return json({ ok: true, id: novoId });
     }
