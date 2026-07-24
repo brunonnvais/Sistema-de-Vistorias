@@ -743,16 +743,21 @@ const PDFLaudo = (() => {
       const gap = 4;
       const cellW = cols === 1 ? 96 : (LARG - (cols - 1) * gap) / cols;
       const cellH = cellW * 0.72;
+      const capH = 9; // faixa de legenda sob cada foto
       const startX = cols === 1 ? M + (LARG - cellW) / 2 : M;
       const linhas = Math.ceil(fotos.length / cols);
+      const abr = { Critico: 'CRÍTICO', Medio: 'MÉDIO', Minimo: 'MÍNIMO' };
+      const temLegenda = fotos.some((f) => f && (f.risco || (f.descricao && f.descricao.trim())));
+      const alturaCel = cellH + (temLegenda ? capH : 3);
       for (let r = 0; r < linhas; r++) {
-        ctx.garantir(cellH + gap);
+        ctx.garantir(alturaCel + gap);
         const ry = ctx.getY();
         for (let cslot = 0; cslot < cols; cslot++) {
           const idx = r * cols + cslot;
           if (idx >= fotos.length) break;
           const fx = startX + cslot * (cellW + gap);
           const foto = fotos[idx];
+          const coord = Math.floor(idx / 3) + 1 + String.fromCharCode(65 + (idx % 3));
           try {
             doc.addImage(foto.data, foto.fmt, fx, ry, cellW, cellH, undefined, 'FAST');
           } catch (e) {
@@ -762,8 +767,48 @@ const PDFLaudo = (() => {
           doc.setDrawColor(...COR.cinzaClaro);
           doc.setLineWidth(0.2);
           doc.rect(fx, ry, cellW, cellH, 'S');
+
+          // coordenada (canto superior esquerdo)
+          doc.setFillColor(...COR.azul);
+          doc.roundedRect(fx + 1.5, ry + 1.5, 8, 4.5, 1, 1, 'F');
+          doc.setFont('helvetica', 'bold');
+          doc.setFontSize(7);
+          doc.setTextColor(...COR.branco);
+          doc.text(coord, fx + 5.5, ry + 4.7, { align: 'center' });
+
+          // carimbo de risco (canto superior direito)
+          if (foto.risco) {
+            const c = corRisco(foto.risco);
+            const txt = abr[foto.risco] || '';
+            doc.setFontSize(6.5);
+            const w = doc.getTextWidth(txt) + 4;
+            doc.setFillColor(...c);
+            doc.roundedRect(fx + cellW - w - 1.5, ry + 1.5, w, 4.8, 1, 1, 'F');
+            doc.setTextColor(...COR.branco);
+            doc.setFont('helvetica', 'bold');
+            doc.text(txt, fx + cellW - w / 2 - 1.5, ry + 4.9, { align: 'center' });
+          }
+
+          // legenda sob a foto: coordenada + descrição
+          if (temLegenda) {
+            const desc = (foto.descricao || '').trim();
+            doc.setFontSize(6.6);
+            doc.setFont('helvetica', 'bold');
+            doc.setTextColor(...(foto.risco ? corRisco(foto.risco) : COR.preto));
+            doc.text(coord, fx, ry + cellH + 3.5);
+            const cw = doc.getTextWidth(coord + ' ');
+            doc.setFont('helvetica', 'normal');
+            doc.setTextColor(...COR.cinza);
+            if (desc) {
+              const w1 = Math.max(cellW - cw, 12);
+              const ls = doc.splitTextToSize(desc, w1);
+              if (ls[0]) doc.text(ls[0], fx + cw, ry + cellH + 3.5);
+              const ls2 = doc.splitTextToSize(desc, Math.max(cellW, 12));
+              if (ls2.length > 1) doc.text(ls2[1], fx, ry + cellH + 7);
+            }
+          }
         }
-        ctx.setY(ry + cellH + gap);
+        ctx.setY(ry + alturaCel + gap);
       }
       ctx.setY(ctx.getY() + 2);
     }
@@ -846,13 +891,18 @@ const PDFLaudo = (() => {
     });
   }
 
+  // Foto pode ser string (antigo) ou { url, descricao, risco }.
+  const _url = (f) => (typeof f === 'string' ? f : (f && f.url) || '');
+  const _risco = (f) => (typeof f === 'string' ? null : (f && f.risco) || null);
+  const _desc = (f) => (typeof f === 'string' ? '' : (f && f.descricao) || '');
+
   async function preCarregar(v) {
     const mapa = {};
     for (const it of v.itens) {
       mapa[it.id] = [];
       for (const f of it.fotos || []) {
-        const r = await rasterizar(f);
-        if (r) mapa[it.id].push(r);
+        const r = await rasterizar(_url(f));
+        if (r) mapa[it.id].push({ ...r, risco: _risco(f), descricao: _desc(f) });
       }
     }
     return mapa;

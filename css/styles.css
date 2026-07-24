@@ -336,3 +336,14 @@ section.card { margin-bottom: 14px; }
 .install-banner .ib-acoes { display: flex; align-items: center; gap: 8px; flex: 0 0 auto; }
 .install-banner .btn-sm { background: #fff; color: var(--azul); min-height: 36px; padding: 8px 16px; font-weight: 700; border: none; }
 .install-banner .ib-x { background: transparent; border: none; color: #fff; font-size: 1.05rem; cursor: pointer; padding: 4px 8px; }
+
+/* --------------------------- SELOS NAS FOTOS -------------------------- */
+.foto-thumb { cursor: pointer; }
+.foto-coord {
+  position: absolute; top: 3px; left: 3px; background: rgba(15,40,80,.85); color: #fff;
+  font-size: .68rem; font-weight: 700; padding: 1px 5px; border-radius: 5px;
+}
+.foto-risco {
+  position: absolute; bottom: 3px; left: 3px; width: 15px; height: 15px;
+  border-radius: 50%; border: 2px solid #fff; box-shadow: 0 0 2px rgba(0,0,0,.4);
+}

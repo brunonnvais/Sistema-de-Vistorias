@@ -4,7 +4,7 @@
  * ========================================================================= */
 
 const App = (() => {
-  const APP_VERSION = 'v21'; // marcador de versão (aparece no rodapé da home)
+  const APP_VERSION = 'v22'; // marcador de versão (aparece no rodapé da home)
   const root = () => document.getElementById('app');
   let atual = null; // vistoria carregada em memória
 
@@ -18,6 +18,13 @@ const App = (() => {
 
   const uid = () =>
     'x' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+
+  // Fotos podem ser string (formato antigo) ou objeto { url, descricao, risco }.
+  const fotoUrl = (f) => (typeof f === 'string' ? f : (f && f.url) || '');
+  const fotoRisco = (f) => (typeof f === 'string' ? null : (f && f.risco) || null);
+  const fotoDesc = (f) => (typeof f === 'string' ? '' : (f && f.descricao) || '');
+  // Coordenada da foto na grade (3 colunas): 1A, 1B, 1C, 2A...
+  const fotoCoord = (i) => (Math.floor(i / 3) + 1) + String.fromCharCode(65 + (i % 3));
 
   function toast(msg) {
     let t = document.getElementById('toast');
@@ -882,7 +889,7 @@ const App = (() => {
       toast('Processando foto...');
       try {
         const urls = await ImageUtil.comprimirVarios(e.target.files);
-        rascunho.fotos.push(...urls);
+        rascunho.fotos.push(...urls.map((u) => ({ url: u, descricao: '', risco: null })));
         renderFotos();
       } catch (err) {
         toast('Erro ao processar foto');
@@ -955,17 +962,67 @@ const App = (() => {
     const row = document.getElementById('fotos-row');
     if (!row) return;
     row.innerHTML = rascunho.fotos
-      .map(
-        (f, i) =>
-          `<div class="foto-thumb"><img src="${f}"><button class="foto-del" data-del="${i}">✕</button></div>`
-      )
+      .map((f, i) => {
+        const risco = fotoRisco(f);
+        const cor = risco ? GRAUS_RISCO[risco].cor : '';
+        return `<div class="foto-thumb" data-edit="${i}">
+            <img src="${fotoUrl(f)}">
+            <span class="foto-coord">${fotoCoord(i)}</span>
+            ${risco ? `<span class="foto-risco" style="background:${cor}"></span>` : ''}
+            <button class="foto-del" data-del="${i}">✕</button>
+          </div>`;
+      })
       .join('');
     row.querySelectorAll('[data-del]').forEach((b) => {
-      b.onclick = () => {
+      b.onclick = (e) => {
+        e.stopPropagation();
         rascunho.fotos.splice(Number(b.dataset.del), 1);
         renderFotos();
       };
     });
+    row.querySelectorAll('[data-edit]').forEach((d) => {
+      d.onclick = () => editarFoto(Number(d.dataset.edit));
+    });
+  }
+
+  // Editor de uma foto: descrição + risco próprio (Mínimo/Médio/Crítico).
+  function editarFoto(i) {
+    const f = rascunho.fotos[i];
+    const url = fotoUrl(f);
+    let risco = fotoRisco(f);
+    const back = _abrirModal(`
+      <h3 class="modal-titulo">Foto ${fotoCoord(i)}</h3>
+      <img src="${url}" style="width:100%;max-height:200px;object-fit:cover;border-radius:8px;margin-bottom:10px">
+      <label class="field"><span>Descrição desta foto</span>
+        <textarea id="fe-desc" rows="2" placeholder="Ex.: Fissura na viga">${esc(fotoDesc(f))}</textarea>
+      </label>
+      <span class="field-label">Risco desta foto</span>
+      <div class="chips" id="fe-risco">
+        <button class="chip" data-r="">Nenhum</button>
+        ${Object.keys(GRAUS_RISCO)
+          .map((g) => `<button class="chip" data-r="${g}" style="--c:${GRAUS_RISCO[g].cor}">${GRAUS_RISCO[g].label}</button>`)
+          .join('')}
+      </div>
+      <div class="modal-acoes">
+        <button class="btn btn-danger-ghost" data-m="del">Excluir</button>
+        <button class="btn btn-primary" data-m="ok">Salvar</button>
+      </div>`);
+    const pinta = () =>
+      back.querySelectorAll('#fe-risco .chip').forEach((c) => c.classList.toggle('sel', (c.dataset.r || null) === risco));
+    pinta();
+    back.querySelectorAll('#fe-risco .chip').forEach((c) => {
+      c.onclick = () => { risco = c.dataset.r || null; pinta(); };
+    });
+    back.querySelector('[data-m="ok"]').onclick = () => {
+      rascunho.fotos[i] = { url, descricao: back.querySelector('#fe-desc').value.trim(), risco };
+      _fecharModal(back);
+      renderFotos();
+    };
+    back.querySelector('[data-m="del"]').onclick = () => {
+      rascunho.fotos.splice(i, 1);
+      _fecharModal(back);
+      renderFotos();
+    };
   }
 
   function renderMatriz(existente) {
@@ -1048,7 +1105,7 @@ const App = (() => {
             return `
             <div class="item-row" data-go="/v/${atual.id}/item/${it.id}">
               <div class="ir-num">${nums[it.id]}</div>
-              ${it.fotos[0] ? `<img class="ir-foto" src="${it.fotos[0]}">` : '<div class="ir-foto vazio">—</div>'}
+              ${it.fotos[0] ? `<img class="ir-foto" src="${fotoUrl(it.fotos[0])}">` : '<div class="ir-foto vazio">—</div>'}
               <div class="ir-info">
                 <div class="ir-sub">${esc(rotuloAreaSub(it))}</div>
                 <div class="ir-desc">${esc((it.descricao || '').slice(0, 70))}</div>
