@@ -16,9 +16,9 @@ const Auth = (() => {
     return sb;
   }
 
-  function cachePapel(id, nome, papel, ativo) {
+  function cachePapel(id, obj) {
     try {
-      localStorage.setItem('vs_perfil_' + id, JSON.stringify({ nome, papel, ativo: ativo !== false }));
+      localStorage.setItem('vs_perfil_' + id, JSON.stringify(obj));
     } catch (e) {}
   }
   function lerCache(id) {
@@ -33,26 +33,30 @@ const Auth = (() => {
     let papel = 'vistoriador';
     let nome = user.email;
     let ativo = true;
+    let empresaId = null;
+    let plataforma = false;
     try {
       const { data, error } = await client()
         .from('perfis')
-        .select('nome,papel,ativo')
+        .select('nome,papel,ativo,empresa_id,plataforma')
         .eq('id', user.id)
         .single();
       if (!error && data) {
         papel = data.papel || papel;
         nome = data.nome || nome;
         ativo = data.ativo !== false;
-        cachePapel(user.id, nome, papel, ativo);
+        empresaId = data.empresa_id || null;
+        plataforma = !!data.plataforma;
+        cachePapel(user.id, { nome, papel, ativo, empresaId, plataforma });
       } else {
         const c = lerCache(user.id);
-        if (c) { papel = c.papel || papel; nome = c.nome || nome; ativo = c.ativo !== false; }
+        if (c) { papel = c.papel || papel; nome = c.nome || nome; ativo = c.ativo !== false; empresaId = c.empresaId || null; plataforma = !!c.plataforma; }
       }
     } catch (e) {
       const c = lerCache(user.id);
-      if (c) { papel = c.papel || papel; nome = c.nome || nome; ativo = c.ativo !== false; }
+      if (c) { papel = c.papel || papel; nome = c.nome || nome; ativo = c.ativo !== false; empresaId = c.empresaId || null; plataforma = !!c.plataforma; }
     }
-    usuario = { id: user.id, email: user.email, nome, papel, ativo };
+    usuario = { id: user.id, email: user.email, nome, papel, ativo, empresaId, plataforma };
     return usuario;
   }
 
@@ -93,7 +97,8 @@ const Auth = (() => {
 
   function atual() { return usuario; }
   function ehAdmin() { return usuario && (usuario.papel === 'admin' || usuario.papel === 'dev'); }
+  function ehPlataforma() { return !!(usuario && usuario.plataforma); }
   function onMudanca(cb) { client().auth.onAuthStateChange((ev) => cb(ev)); }
 
-  return { client, carregarSessao, entrar, sair, atual, ehAdmin, onMudanca };
+  return { client, carregarSessao, entrar, sair, atual, ehAdmin, ehPlataforma, onMudanca };
 })();

@@ -89,7 +89,8 @@
       "Bash(git rev-list *)",
       "Bash(SUPABASE_ACCESS_TOKEN='sbp_31f06809c6f7fc972016429a8c1da52637e51e37' node teste-salvamento.js)",
       "Bash(SUPABASE_ACCESS_TOKEN='sbp_31f06809c6f7fc972016429a8c1da52637e51e37' node teste-grande.js)",
-      "Bash(node --check js/sync.js)"
+      "Bash(node --check js/sync.js)",
+      "Bash(SUPABASE_ACCESS_TOKEN='sbp_31f06809c6f7fc972016429a8c1da52637e51e37' node teste-multiempresa.js)"
     ],
     "additionalDirectories": [
       "\\tmp"

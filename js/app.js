@@ -4,7 +4,7 @@
  * ========================================================================= */
 
 const App = (() => {
-  const APP_VERSION = 'v20'; // marcador de versão (aparece no rodapé da home)
+  const APP_VERSION = 'v21'; // marcador de versão (aparece no rodapé da home)
   const root = () => document.getElementById('app');
   let atual = null; // vistoria carregada em memória
 
@@ -217,6 +217,7 @@ const App = (() => {
     if (partes[0] === 'local') return telaLocalForm(partes[1] || null);
     // Rotas de administração (somente admin/dev)
     if (partes[0] === 'config') return telaConfig();
+    if (partes[0] === 'empresas') return Auth.ehPlataforma() ? telaEmpresas() : telaHome();
     if (partes[0] === 'todas') return Auth.ehAdmin() ? telaTodas() : telaHome();
     if (partes[0] === 'usuarios') return Auth.ehAdmin() ? telaUsuarios() : telaHome();
 
@@ -343,6 +344,11 @@ const App = (() => {
             : ''
         }
         <button class="btn btn-primary btn-block btn-lg" data-go="/nova">+ Nova vistoria</button>
+        ${
+          Auth.ehPlataforma()
+            ? `<button class="btn btn-ghost btn-block" data-go="/empresas" style="margin-bottom:10px">🏢 Empresas (plataforma)</button>`
+            : ''
+        }
         ${
           Auth.ehAdmin()
             ? `<div class="admin-grid">
@@ -1661,6 +1667,80 @@ const App = (() => {
           }
         };
       });
+  }
+
+  /* --------------------- PLATAFORMA: EMPRESAS -------------------------- */
+  async function criarEmpresa(nomeEmpresa, nome, email, senha) {
+    const { data, error } = await Auth.client().functions.invoke('admin-usuarios', {
+      body: { acao: 'criar_empresa', nomeEmpresa, nome, email, senha },
+    });
+    if (error) {
+      let msg = error.message || 'Falha ao criar empresa';
+      try { const ctx = await error.context.json(); if (ctx && ctx.error) msg = ctx.error; } catch (e) {}
+      throw new Error(msg);
+    }
+    if (data && data.error) throw new Error(data.error);
+    return data;
+  }
+
+  async function telaEmpresas() {
+    root().innerHTML = `${barra('Empresas (plataforma)', '/')}<main class="container"><p class="muted center">Carregando...</p></main>`;
+    bindBack();
+    let empresas = [];
+    try {
+      const { data, error } = await Auth.client().from('empresas').select('*').order('nome');
+      if (error) throw error;
+      empresas = data || [];
+    } catch (e) {
+      root().querySelector('main').innerHTML = '<p class="muted center">Erro ao carregar empresas.</p>';
+      return;
+    }
+    const linhas = empresas
+      .map(
+        (e) => `
+      <div class="card user-row">
+        <div class="ur-info"><b>${esc(e.nome)}</b><div class="muted">criada em ${fmtData((e.criado_em || '').slice(0, 10))}</div></div>
+      </div>`
+      )
+      .join('');
+    root().querySelector('main').innerHTML = `
+      <p class="muted">Cada empresa é isolada (usuários, locais e vistorias próprios), no mesmo sistema. Você cria a empresa e o primeiro usuário dela (dono), e compartilha o login.</p>
+      <section class="card novo-user">
+        <h3>Nova empresa</h3>
+        ${campo('ne-empresa', 'Nome da empresa', '', 'text', 'Ex.: Transportadora XYZ')}
+        <p class="muted" style="margin:4px 0 10px">Dono da empresa (primeiro acesso):</p>
+        ${campo('ne-nome', 'Nome do dono', '', 'text', 'Ex.: Maria Souza')}
+        ${campo('ne-email', 'E-mail', '', 'email', 'maria@xyz.com')}
+        ${campo('ne-senha', 'Senha', '', 'text', 'mínimo 6 caracteres')}
+        <button class="btn btn-primary btn-block" id="ne-criar">Criar empresa</button>
+        <p class="login-erro" id="ne-erro"></p>
+      </section>
+      <h3 class="section-title">Empresas (${empresas.length})</h3>
+      ${linhas || '<p class="muted center">Nenhuma empresa ainda.</p>'}`;
+
+    document.getElementById('ne-criar').onclick = async () => {
+      const nomeEmpresa = document.getElementById('ne-empresa').value.trim();
+      const nome = document.getElementById('ne-nome').value.trim();
+      const email = document.getElementById('ne-email').value.trim();
+      const senha = document.getElementById('ne-senha').value;
+      const erro = document.getElementById('ne-erro');
+      erro.textContent = '';
+      if (!nomeEmpresa || !nome || !email || senha.length < 6)
+        return (erro.textContent = 'Preencha empresa, nome, e-mail e senha (mín. 6).');
+      const btn = document.getElementById('ne-criar');
+      btn.disabled = true;
+      btn.textContent = 'Criando...';
+      try {
+        await criarEmpresa(nomeEmpresa, nome, email, senha);
+        toast('Empresa criada');
+        telaEmpresas();
+      } catch (e) {
+        const m = (e && e.message) || '';
+        erro.textContent = /registered|already|exists/i.test(m) ? 'Este e-mail já está cadastrado.' : 'Erro: ' + m;
+        btn.disabled = false;
+        btn.textContent = 'Criar empresa';
+      }
+    };
   }
 
   /* --------------------------- CONFIGURAÇÕES --------------------------- */
