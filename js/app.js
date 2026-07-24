@@ -4,7 +4,7 @@
  * ========================================================================= */
 
 const App = (() => {
-  const APP_VERSION = 'v17'; // marcador de versão (aparece no rodapé da home)
+  const APP_VERSION = 'v18'; // marcador de versão (aparece no rodapé da home)
   const root = () => document.getElementById('app');
   let atual = null; // vistoria carregada em memória
 
@@ -334,6 +334,14 @@ const App = (() => {
         <div class="user-chip">
           <div><b>${esc(u.nome || u.email || '')}</b><span class="muted"> · ${papelLabel}</span></div>
         </div>
+        ${
+          Sync.temPendentes()
+            ? `<div class="sync-banner" id="sync-banner">
+                 <span>⚠ <b class="sb-count">${Sync.temPendentes()}</b> vistoria(s) aguardando envio à nuvem.</span>
+                 <button class="btn btn-sm" id="btn-sync">Sincronizar agora</button>
+               </div>`
+            : ''
+        }
         <button class="btn btn-primary btn-block btn-lg" data-go="/nova">+ Nova vistoria</button>
         ${
           Auth.ehAdmin()
@@ -353,9 +361,18 @@ const App = (() => {
         </div>
         <input type="file" id="file-importar" accept="application/json" hidden>
       </main>
-      <footer class="rodape muted center">Funciona offline · Dados salvos neste dispositivo · ${esc(APP_VERSION)}</footer>`;
+      <footer class="rodape muted center">Salvo no aparelho e sincronizado na nuvem · ${esc(APP_VERSION)}</footer>`;
 
     bindGo();
+    const bs = document.getElementById('btn-sync');
+    if (bs)
+      bs.onclick = async () => {
+        bs.disabled = true;
+        bs.textContent = 'Sincronizando...';
+        const r = await Sync.sincronizarPendentes();
+        toast(r && r.restantes ? 'Ainda há pendências — verifique a conexão' : 'Tudo sincronizado ✓');
+        telaHome();
+      };
     document.getElementById('btn-sair').onclick = async () => {
       if (!(await confirmar('Deseja sair da sua conta?', { titulo: 'Sair', okLabel: 'Sair', perigo: true }))) return;
       await Auth.sair();
@@ -1811,6 +1828,10 @@ const App = (() => {
   /* ------------------------------- INIT --------------------------------- */
   async function init() {
     registrarSW();
+    // Pede armazenamento persistente (reduz risco do navegador apagar dados offline).
+    try {
+      if (navigator.storage && navigator.storage.persist) navigator.storage.persist();
+    } catch (e) {}
     // Ao sair (em qualquer aba), volta para o login.
     try {
       Auth.onMudanca((ev) => {
@@ -1826,11 +1847,32 @@ const App = (() => {
     router();
     // Reenvia vistorias pendentes (feitas offline) quando houver conexão.
     if (Auth.atual()) {
-      try { Sync.sincronizarPendentes(); } catch (e) {}
-      window.addEventListener('online', () => {
-        try { Sync.sincronizarPendentes(); } catch (e) {}
-      });
+      const retomar = async () => {
+        try {
+          await Sync.sincronizarPendentes();
+        } catch (e) {}
+        atualizarBannerSync();
+      };
+      retomar();
+      window.addEventListener('online', retomar);
+      // reenvio automático periódico enquanto houver pendências
+      setInterval(() => {
+        if (navigator.onLine && Auth.atual() && Sync.temPendentes()) retomar();
+      }, 60000);
     }
+  }
+
+  // Atualiza o aviso de sincronização na tela inicial (se estiver visível).
+  function atualizarBannerSync() {
+    const el = document.getElementById('sync-banner');
+    if (!el) return;
+    const n = Sync.temPendentes();
+    if (!n) {
+      el.remove();
+      return;
+    }
+    const cnt = el.querySelector('.sb-count');
+    if (cnt) cnt.textContent = n;
   }
 
   return { init };

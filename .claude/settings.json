@@ -84,7 +84,12 @@
       "Bash(curl -s --max-time 20 https://cvyzjyopuptncgkosjvb.supabase.co/auth/v1/token?grant_type=password -H 'apikey: sb_publishable_MaVzuXbd7ae-w1wXOhCSKw_P5ZrkiR8' -H 'Content-Type: application/json' -d '{\"email\":\"rmcramos@serbom.com.br\",\"password\":\"alterar@#123\"}')",
       "Bash(npx --yes supabase@latest --version)",
       "Bash(SUPABASE_ACCESS_TOKEN='sbp_31f06809c6f7fc972016429a8c1da52637e51e37' npx --yes supabase@latest functions deploy admin-usuarios --project-ref cvyzjyopuptncgkosjvb --use-api)",
-      "Bash(SUPABASE_ACCESS_TOKEN=sbp_31f06809c6f7fc972016429a8c1da52637e51e37 node -e ' *)"
+      "Bash(SUPABASE_ACCESS_TOKEN=sbp_31f06809c6f7fc972016429a8c1da52637e51e37 node -e ' *)",
+      "Bash(git fetch *)",
+      "Bash(git rev-list *)",
+      "Bash(SUPABASE_ACCESS_TOKEN='sbp_31f06809c6f7fc972016429a8c1da52637e51e37' node teste-salvamento.js)",
+      "Bash(SUPABASE_ACCESS_TOKEN='sbp_31f06809c6f7fc972016429a8c1da52637e51e37' node teste-grande.js)",
+      "Bash(node --check js/sync.js)"
     ],
     "additionalDirectories": [
       "\\tmp"

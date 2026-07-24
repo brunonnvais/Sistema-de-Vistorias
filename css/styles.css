@@ -315,3 +315,11 @@ section.card { margin-bottom: 14px; }
 .modal-input { margin-bottom: 16px; }
 .modal-acoes { display: flex; gap: 10px; justify-content: flex-end; }
 .modal-acoes .btn { min-width: 92px; }
+
+/* --------------------------- AVISO DE SINCRONIZAÇÃO -------------------- */
+.sync-banner {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  background: #fff7ed; border: 1px solid #fed7aa; color: #9a3412;
+  border-radius: 10px; padding: 10px 12px; margin-bottom: 12px; font-size: .9rem;
+}
+.sync-banner .btn-sm { min-height: 34px; padding: 6px 12px; background: var(--amarelo); color: #fff; flex: 0 0 auto; }

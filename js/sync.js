@@ -55,11 +55,13 @@ const Sync = (() => {
   }
 
   async function sincronizarPendentes() {
-    if (!Auth.atual()) return;
-    for (const id of pend()) {
+    if (!Auth.atual()) return { restantes: pend().length };
+    for (const id of pend().slice()) {
       const v = await DB.obter(id);
       if (v) await push(v);
+      else marcarOk(id); // sumiu do banco: tira da fila
     }
+    return { restantes: pend().length };
   }
 
   function temPendentes() { return pend().length; }
