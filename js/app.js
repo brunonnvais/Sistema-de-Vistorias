@@ -4,7 +4,7 @@
  * ========================================================================= */
 
 const App = (() => {
-  const APP_VERSION = 'v18'; // marcador de versão (aparece no rodapé da home)
+  const APP_VERSION = 'v19'; // marcador de versão (aparece no rodapé da home)
   const root = () => document.getElementById('app');
   let atual = null; // vistoria carregada em memória
 
@@ -1825,9 +1825,69 @@ const App = (() => {
       .catch(() => {});
   }
 
+  /* --------------------- CONVITE DE INSTALAÇÃO (PWA) ------------------- */
+  let promptInstalar = null;
+
+  function ehStandalone() {
+    return (
+      window.matchMedia('(display-mode: standalone)').matches ||
+      window.navigator.standalone === true
+    );
+  }
+  function ehIOS() {
+    return /iphone|ipad|ipod/i.test(navigator.userAgent);
+  }
+
+  function mostrarBannerInstalar(tipo) {
+    if (ehStandalone()) return;
+    if (document.getElementById('install-banner')) return;
+    try { if (sessionStorage.getItem('vs_install_dismiss')) return; } catch (e) {}
+    const bar = document.createElement('div');
+    bar.id = 'install-banner';
+    bar.className = 'install-banner';
+    bar.innerHTML =
+      tipo === 'ios'
+        ? `<div class="ib-txt">📲 Instale o app: toque em <b>Compartilhar</b> e depois em <b>"Adicionar à Tela de Início"</b>.</div>
+           <button class="ib-x" id="ib-x" aria-label="Fechar">✕</button>`
+        : `<div class="ib-txt">📲 Instale o aplicativo neste dispositivo para usar como app.</div>
+           <div class="ib-acoes"><button class="btn btn-sm" id="ib-inst">Instalar</button>
+           <button class="ib-x" id="ib-x" aria-label="Fechar">✕</button></div>`;
+    document.body.appendChild(bar);
+    const fechar = () => {
+      bar.remove();
+      try { sessionStorage.setItem('vs_install_dismiss', '1'); } catch (e) {}
+    };
+    document.getElementById('ib-x').onclick = fechar;
+    const inst = document.getElementById('ib-inst');
+    if (inst)
+      inst.onclick = async () => {
+        if (!promptInstalar) return;
+        promptInstalar.prompt();
+        try { await promptInstalar.userChoice; } catch (e) {}
+        promptInstalar = null;
+        bar.remove();
+      };
+  }
+
+  function configurarInstalacao() {
+    if (ehStandalone()) return; // já instalado
+    window.addEventListener('beforeinstallprompt', (e) => {
+      e.preventDefault();
+      promptInstalar = e;
+      mostrarBannerInstalar('prompt');
+    });
+    window.addEventListener('appinstalled', () => {
+      const b = document.getElementById('install-banner');
+      if (b) b.remove();
+    });
+    // iOS/Safari não dispara beforeinstallprompt → mostra instruções.
+    if (ehIOS()) mostrarBannerInstalar('ios');
+  }
+
   /* ------------------------------- INIT --------------------------------- */
   async function init() {
     registrarSW();
+    configurarInstalacao();
     // Pede armazenamento persistente (reduz risco do navegador apagar dados offline).
     try {
       if (navigator.storage && navigator.storage.persist) navigator.storage.persist();
