@@ -776,17 +776,17 @@ const PDFLaudo = (() => {
           doc.setTextColor(...COR.branco);
           doc.text(coord, fx + 5.5, ry + 4.7, { align: 'center' });
 
-          // carimbo de risco (canto superior direito)
+          // marcador de criticidade: bolinha colorida (verde/amarelo/vermelho)
           if (foto.risco) {
             const c = corRisco(foto.risco);
-            const txt = abr[foto.risco] || '';
-            doc.setFontSize(6.5);
-            const w = doc.getTextWidth(txt) + 4;
+            const cx = fx + cellW - 4.2;
+            const cy = ry + 4.2;
+            doc.setFillColor(...COR.branco);
+            doc.circle(cx, cy, 3, 'F'); // anel branco p/ contraste em qualquer foto
+            doc.setDrawColor(...COR.branco);
+            doc.setLineWidth(0.4);
             doc.setFillColor(...c);
-            doc.roundedRect(fx + cellW - w - 1.5, ry + 1.5, w, 4.8, 1, 1, 'F');
-            doc.setTextColor(...COR.branco);
-            doc.setFont('helvetica', 'bold');
-            doc.text(txt, fx + cellW - w / 2 - 1.5, ry + 4.9, { align: 'center' });
+            doc.circle(cx, cy, 2.4, 'FD'); // bolinha na cor do risco
           }
         }
         ctx.setY(ry + alturaCel + gap);

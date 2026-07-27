@@ -108,7 +108,9 @@
       "Bash(git commit -m ' *)",
       "Bash(curl -s -X POST https://api.supabase.com/v1/projects/cvyzjyopuptncgkosjvb/database/query -H 'Authorization: Bearer sbp_31f06809c6f7fc972016429a8c1da52637e51e37' -H 'Content-Type: application/json' -d '{\"query\":\"alter table public.empresas add column if not exists logo text;\"}')",
       "Bash(npx supabase *)",
-      "Bash(SUPABASE_ACCESS_TOKEN=sbp_31f06809c6f7fc972016429a8c1da52637e51e37 supabase functions deploy admin-usuarios --project-ref cvyzjyopuptncgkosjvb --no-verify-jwt)"
+      "Bash(SUPABASE_ACCESS_TOKEN=sbp_31f06809c6f7fc972016429a8c1da52637e51e37 supabase functions deploy admin-usuarios --project-ref cvyzjyopuptncgkosjvb --no-verify-jwt)",
+      "Bash(curl -s \"https://vistoria-vs.vercel.app/js/app.js?t=$\\(date +%s\\)\")",
+      "Bash(curl -s \"https://vistoria-vs.vercel.app/sw.js?t=$\\(date +%s\\)\")"
     ],
     "additionalDirectories": [
       "\\tmp"
