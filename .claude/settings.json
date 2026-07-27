@@ -112,7 +112,8 @@
       "Bash(curl -s \"https://vistoria-vs.vercel.app/js/app.js?t=$\\(date +%s\\)\")",
       "Bash(curl -s \"https://vistoria-vs.vercel.app/sw.js?t=$\\(date +%s\\)\")",
       "Bash(python -c \"import json;json.load\\(open\\('manifest.json'\\)\\)\")",
-      "Bash(node --check sw.js)"
+      "Bash(node --check sw.js)",
+      "Bash(cat)"
     ],
     "additionalDirectories": [
       "\\tmp"

@@ -4,7 +4,7 @@
  * ========================================================================= */
 
 const App = (() => {
-  const APP_VERSION = 'v26'; // marcador de versão (aparece no rodapé da home)
+  const APP_VERSION = 'v27'; // marcador de versão (aparece no rodapé da home)
   const root = () => document.getElementById('app');
   let atual = null; // vistoria carregada em memória
 
@@ -393,11 +393,6 @@ const App = (() => {
         }
         <button class="btn btn-primary btn-block btn-lg" data-go="/nova">+ Nova vistoria</button>
         ${
-          Auth.ehPlataforma()
-            ? `<button class="btn btn-outline btn-block" data-go="/empresas" style="margin-bottom:10px">🏢 Plataforma · Minhas empresas</button>`
-            : ''
-        }
-        ${
           Auth.ehAdmin()
             ? `<div class="admin-grid">
                  <button class="card hub-tile" data-go="/todas">🗂️<span>Todas as vistorias</span></button>
@@ -442,6 +437,28 @@ const App = (() => {
     document.getElementById('btn-importar').onclick = () =>
       document.getElementById('file-importar').click();
     document.getElementById('file-importar').onchange = importarJSON;
+
+    // Acesso OCULTO ao painel de empresas (só dono da plataforma): segurar a
+    // marca "VS INSPECTA" por ~1s. Sem botão visível — seguro em apresentações.
+    if (Auth.ehPlataforma()) ativarAcessoOcultoPlataforma();
+  }
+
+  function ativarAcessoOcultoPlataforma() {
+    const alvo = root().querySelector('.topbar-user .marca');
+    if (!alvo) return;
+    alvo.style.cursor = 'default';
+    alvo.style.userSelect = 'none';
+    alvo.style.webkitUserSelect = 'none';
+    let timer = null;
+    const abrir = () => { limpar(); nav('/empresas'); };
+    const limpar = () => { if (timer) { clearTimeout(timer); timer = null; } };
+    const segurar = (e) => { limpar(); timer = setTimeout(abrir, 900); };
+    alvo.addEventListener('pointerdown', segurar);
+    alvo.addEventListener('pointerup', limpar);
+    alvo.addEventListener('pointerleave', limpar);
+    alvo.addEventListener('pointercancel', limpar);
+    // atalho no desktop: duplo clique também abre
+    alvo.addEventListener('dblclick', abrir);
   }
 
   /* --------------------- FORM VISTORIA (cabeçalho) ---------------------- */

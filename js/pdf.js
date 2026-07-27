@@ -26,6 +26,7 @@ const PDFLaudo = (() => {
     azulLogo: [26, 74, 138],
     azulClaro: [37, 99, 235],
     cianoLogo: [86, 179, 200],
+    ciano: [27, 140, 187],       // VS INSPECTA — azul-ciano
     cinza: [100, 110, 120],
     cinzaMed: [150, 158, 166],
     cinzaClaro: [235, 238, 242],
@@ -51,7 +52,7 @@ const PDFLaudo = (() => {
       : (r || '—');
 
   /* ---------------------- recursos (logo, planta, mapa) ------------- */
-  let IMG = { logo: null, planta: null, mapa: null };
+  let IMG = { logo: null, planta: null, mapa: null, simbolo: null };
 
   function carregarImagem(url) {
     return new Promise((resolve) => {
@@ -73,12 +74,13 @@ const PDFLaudo = (() => {
   }
 
   async function carregarAssets(v) {
-    const [logo, planta, mapa] = await Promise.all([
+    const [logo, planta, mapa, simbolo] = await Promise.all([
       carregarImagem('img/logo-vsa.png'),
       carregarImagem('img/planta.png'),
       carregarImagem('img/mapa.png'),
+      carregarImagem('img/vs-inspecta-simbolo.png'),
     ]);
-    IMG = { logo, planta, mapa };
+    IMG = { logo, planta, mapa, simbolo };
     // Se a vistoria tem um local com planta/mapa próprios, usa essas imagens.
     try {
       const local = v && v.localId && typeof DB !== 'undefined' ? await DB.obterLocal(v.localId) : null;
@@ -109,6 +111,37 @@ const PDFLaudo = (() => {
     const size = Math.min(maxW * 0.48, 30);
     desenharLogo(doc, cx - size / 2, topY, size, { bg: COR.azul, fg: COR.branco });
     return size;
+  }
+
+  // Marca VS INSPECTA (símbolo + wordmark) centralizada em cx; retorna o y final.
+  function desenharMarcaInspecta(doc, cx, topY, sym) {
+    let yy = topY;
+    if (IMG.simbolo && IMG.simbolo.data) {
+      try {
+        doc.addImage(IMG.simbolo.data, 'PNG', cx - sym / 2, yy, sym, sym, undefined, 'FAST');
+      } catch (e) {}
+    } else {
+      doc.setFillColor(...COR.azul);
+      doc.roundedRect(cx - sym / 2, yy, sym, sym, sym * 0.22, sym * 0.22, 'F');
+    }
+    yy += sym + 6;
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(20);
+    const vs = 'VS ';
+    const ins = 'INSPECTA';
+    const wVs = doc.getTextWidth(vs);
+    const wIns = doc.getTextWidth(ins);
+    const x0 = cx - (wVs + wIns) / 2;
+    doc.setTextColor(...COR.azul);
+    doc.text(vs, x0, yy, { baseline: 'alphabetic' });
+    doc.setTextColor(...COR.ciano);
+    doc.text(ins, x0 + wVs, yy);
+    yy += 5;
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(7.5);
+    doc.setTextColor(...COR.cinza);
+    doc.text('SISTEMA DE VISTORIAS PREDIAIS', cx, yy, { align: 'center', charSpace: 0.6 });
+    return yy;
   }
 
   async function gerar(v, helpers) {
@@ -216,7 +249,8 @@ const PDFLaudo = (() => {
     doc.rect(0, 0, A4.w, 6, 'F');
     doc.rect(0, A4.h - 6, A4.w, 6, 'F');
 
-    desenharMarca(doc, A4.w / 2, 70, 96);
+    // marca do sistema (VS INSPECTA) no topo
+    desenharMarcaInspecta(doc, A4.w / 2, 30, 26);
 
     const tipoInfo =
       (typeof TIPOS_VISTORIA !== 'undefined'
@@ -229,13 +263,29 @@ const PDFLaudo = (() => {
     doc.setTextColor(...COR.preto);
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(46);
-    doc.text('RELATÓRIO', A4.w / 2, 165, { align: 'center' });
+    doc.text('RELATÓRIO', A4.w / 2, 160, { align: 'center' });
     doc.setFont('helvetica', 'normal');
     doc.setFontSize(34);
-    doc.text('VISTORIA', A4.w / 2, 185, { align: 'center' });
+    doc.text('VISTORIA', A4.w / 2, 180, { align: 'center' });
     doc.setFontSize(20);
     doc.setTextColor(...COR.azulClaro);
-    doc.text(tipoLabelCurto, A4.w / 2, 200, { align: 'center' });
+    doc.text(tipoLabelCurto, A4.w / 2, 195, { align: 'center' });
+
+    // co-branding VSA no rodapé da capa (logo mantida no laudo)
+    (function coBrandingCapa() {
+      const cbY = 244;
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(8);
+      doc.setTextColor(...COR.cinzaMed);
+      doc.text('UMA SOLUÇÃO PARA', A4.w / 2, cbY, { align: 'center', charSpace: 0.5 });
+      const lw = 46;
+      desenharMarca(doc, A4.w / 2, cbY + 5, lw);
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(8.5);
+      doc.setTextColor(...COR.cinza);
+      doc.text('VS Empreendimentos · Grupo Serbom · Centro Logístico VSA Anhanguera',
+        A4.w / 2, cbY + 5 + lw / logoRatio() + 6, { align: 'center' });
+    })();
 
     /* ================ 2 · NOTA DE CONFIDENCIALIDADE ============= */
     novaPagina();
