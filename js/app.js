@@ -4,7 +4,7 @@
  * ========================================================================= */
 
 const App = (() => {
-  const APP_VERSION = 'v27'; // marcador de versão (aparece no rodapé da home)
+  const APP_VERSION = 'v28'; // marcador de versão (aparece no rodapé da home)
   const root = () => document.getElementById('app');
   let atual = null; // vistoria carregada em memória
 
@@ -44,6 +44,29 @@ const App = (() => {
   const fotoDesc = (f) => (typeof f === 'string' ? '' : (f && f.descricao) || '');
   // Coordenada da foto na grade (3 colunas): 1A, 1B, 1C, 2A...
   const fotoCoord = (i) => (Math.floor(i / 3) + 1) + String.fromCharCode(65 + (i % 3));
+
+  // Grupos de fotos: cada grupo tem UMA descrição e um risco; a bolinha da
+  // criticidade aparece em cada foto do grupo. Compatível com o formato antigo
+  // (item.fotos = lista plana) — cada foto antiga vira um grupo próprio.
+  function gruposDeItem(item) {
+    if (item && Array.isArray(item.gruposFoto)) {
+      return item.gruposFoto.map((g) => ({
+        fotos: (g.fotos || []).map(fotoUrl),
+        descricao: g.descricao || '',
+        risco: g.risco || null,
+      }));
+    }
+    return (item && item.fotos ? item.fotos : []).map((f) => ({
+      fotos: [fotoUrl(f)],
+      descricao: fotoDesc(f),
+      risco: fotoRisco(f),
+    }));
+  }
+  const contarFotos = (item) => gruposDeItem(item).reduce((n, g) => n + g.fotos.length, 0);
+  function primeiraFotoUrl(item) {
+    for (const g of gruposDeItem(item)) if (g.fotos[0]) return g.fotos[0];
+    return '';
+  }
 
   // Símbolo VS INSPECTA (check → S). Traço branco + "S" em degradê ciano.
   function simboloVS(size) {
@@ -763,6 +786,7 @@ const App = (() => {
   /* ----------------------- REGISTRAR / EDITAR ITEM ---------------------- */
   // Estado temporário do formulário de item.
   let rascunho = null;
+  let grupoAlvoFoto = null; // grupo destino ao adicionar fotos (null = novo grupo)
 
   function telaItem(itemId) {
     const existente = itemId
@@ -775,7 +799,7 @@ const App = (() => {
           sistema: '',
           area: '',
           subarea: '',
-          fotos: [],
+          gruposFoto: [],
           situacao: 'NaoConforme',
           descricao: '',
           grauRisco: 'Medio',
@@ -785,6 +809,9 @@ const App = (() => {
           categoria: null,
           criadoEm: new Date().toISOString(),
         };
+    // normaliza fotos (formato antigo) para grupos e remove a lista antiga
+    rascunho.gruposFoto = gruposDeItem(rascunho);
+    delete rascunho.fotos;
 
     root().innerHTML = `
       ${barra(existente ? 'Editar item' : 'Novo item', `/v/${atual.id}`)}
@@ -808,11 +835,10 @@ const App = (() => {
 
         <section class="bloco">
           <h3>4 · Fotos</h3>
-          <div class="fotos-row" id="fotos-row"></div>
-          <label class="btn btn-foto btn-block btn-lg">
-            📷 Tirar / adicionar foto
-            <input type="file" id="inp-foto" accept="image/*" capture="environment" multiple hidden>
-          </label>
+          <p class="muted" style="margin:-2px 0 10px">Agrupe fotos do mesmo ponto/problema. A descrição fica embaixo do grupo e a bolinha de risco aparece em cada foto.</p>
+          <div id="fotos-row"></div>
+          <input type="file" id="inp-foto" accept="image/*" capture="environment" multiple hidden>
+          <button type="button" class="btn btn-foto btn-block btn-lg" id="btn-novo-grupo">📷 Novo grupo de fotos</button>
         </section>
 
         <section class="bloco">
@@ -940,18 +966,28 @@ const App = (() => {
       blocoSub.hidden = true;
     }
 
-    // Fotos
+    // Fotos (agrupadas)
     renderFotos();
+    grupoAlvoFoto = null;
+    document.getElementById('btn-novo-grupo').onclick = () => {
+      grupoAlvoFoto = null; // novo grupo
+      document.getElementById('inp-foto').click();
+    };
     document.getElementById('inp-foto').onchange = async (e) => {
       if (!e.target.files.length) return;
       toast('Processando foto...');
       try {
         const urls = await ImageUtil.comprimirVarios(e.target.files);
-        rascunho.fotos.push(...urls.map((u) => ({ url: u, descricao: '', risco: null })));
+        if (grupoAlvoFoto == null || !rascunho.gruposFoto[grupoAlvoFoto]) {
+          rascunho.gruposFoto.push({ fotos: urls, descricao: '', risco: null });
+        } else {
+          rascunho.gruposFoto[grupoAlvoFoto].fotos.push(...urls);
+        }
         renderFotos();
       } catch (err) {
         toast('Erro ao processar foto');
       }
+      grupoAlvoFoto = null;
       e.target.value = '';
     };
 
@@ -1019,65 +1055,107 @@ const App = (() => {
   function renderFotos() {
     const row = document.getElementById('fotos-row');
     if (!row) return;
-    row.innerHTML = rascunho.fotos
-      .map((f, i) => {
-        const risco = fotoRisco(f);
-        const cor = risco ? GRAUS_RISCO[risco].cor : '';
-        return `<div class="foto-thumb" data-edit="${i}">
-            <img src="${fotoUrl(f)}">
-            <span class="foto-coord">${fotoCoord(i)}</span>
-            ${risco ? `<span class="foto-risco" style="background:${cor}"></span>` : ''}
-            <button class="foto-del" data-del="${i}">✕</button>
-          </div>`;
+    const grupos = rascunho.gruposFoto || [];
+    if (!grupos.length) {
+      row.innerHTML = '<p class="muted center" style="padding:6px 0">Nenhuma foto ainda. Toque em “Novo grupo de fotos”.</p>';
+      return;
+    }
+    row.innerHTML = grupos
+      .map((g, gi) => {
+        const cor = g.risco ? GRAUS_RISCO[g.risco].cor : '';
+        const thumbs = g.fotos
+          .map(
+            (u, fi) => `<div class="foto-thumb">
+              <img src="${u}">
+              <span class="foto-coord">${gi + 1}.${fi + 1}</span>
+              ${g.risco ? `<span class="foto-risco" style="background:${cor}"></span>` : ''}
+              <button class="foto-del" data-delfoto="${gi}:${fi}">✕</button>
+            </div>`
+          )
+          .join('');
+        const riscoTag = g.risco
+          ? `<span class="gf-risco" style="background:${cor}">${GRAUS_RISCO[g.risco].label}</span>`
+          : '<span class="muted" style="font-size:.8rem">sem risco</span>';
+        return `
+      <div class="grupo-foto">
+        <div class="gf-head">
+          <span class="gf-tag">Grupo ${gi + 1}</span>
+          ${riscoTag}
+          <button class="btn btn-danger-ghost btn-sm gf-del" data-delgrupo="${gi}">Excluir grupo</button>
+        </div>
+        <div class="fotos-row">
+          ${thumbs}
+          <button class="foto-add" data-addfoto="${gi}" title="Adicionar foto a este grupo">＋</button>
+        </div>
+        <button class="gf-legenda" data-editg="${gi}">
+          <span class="gfl-txt ${g.descricao ? '' : 'vazio'}">${g.descricao ? esc(g.descricao) : 'Toque para descrever este grupo e definir o risco…'}</span>
+          <span class="gfl-edit">✎</span>
+        </button>
+      </div>`;
       })
       .join('');
-    row.querySelectorAll('[data-del]').forEach((b) => {
+
+    row.querySelectorAll('[data-delfoto]').forEach((b) => {
       b.onclick = (e) => {
         e.stopPropagation();
-        rascunho.fotos.splice(Number(b.dataset.del), 1);
+        const [gi, fi] = b.dataset.delfoto.split(':').map(Number);
+        const g = rascunho.gruposFoto[gi];
+        if (!g) return;
+        g.fotos.splice(fi, 1);
+        if (!g.fotos.length) rascunho.gruposFoto.splice(gi, 1);
         renderFotos();
       };
     });
-    row.querySelectorAll('[data-edit]').forEach((d) => {
-      d.onclick = () => editarFoto(Number(d.dataset.edit));
+    row.querySelectorAll('[data-delgrupo]').forEach((b) => {
+      b.onclick = async () => {
+        if (!(await confirmar('Excluir este grupo de fotos?', { titulo: 'Excluir grupo', okLabel: 'Excluir', perigo: true }))) return;
+        rascunho.gruposFoto.splice(Number(b.dataset.delgrupo), 1);
+        renderFotos();
+      };
+    });
+    row.querySelectorAll('[data-addfoto]').forEach((b) => {
+      b.onclick = () => {
+        grupoAlvoFoto = Number(b.dataset.addfoto);
+        document.getElementById('inp-foto').click();
+      };
+    });
+    row.querySelectorAll('[data-editg]').forEach((b) => {
+      b.onclick = () => editarGrupo(Number(b.dataset.editg));
     });
   }
 
-  // Editor de uma foto: descrição + risco próprio (Mínimo/Médio/Crítico).
-  function editarFoto(i) {
-    const f = rascunho.fotos[i];
-    const url = fotoUrl(f);
-    let risco = fotoRisco(f);
+  // Editor de um GRUPO de fotos: descrição única + risco (bolinha em cada foto).
+  function editarGrupo(gi) {
+    const g = rascunho.gruposFoto[gi];
+    if (!g) return;
+    let risco = g.risco || null;
     const back = _abrirModal(`
-      <h3 class="modal-titulo">Foto ${fotoCoord(i)}</h3>
-      <img src="${url}" style="width:100%;max-height:200px;object-fit:cover;border-radius:8px;margin-bottom:10px">
-      <label class="field"><span>Descrição desta foto</span>
-        <textarea id="fe-desc" rows="2" placeholder="Ex.: Fissura na viga">${esc(fotoDesc(f))}</textarea>
+      <h3 class="modal-titulo">Grupo ${gi + 1} · ${g.fotos.length} foto(s)</h3>
+      <div class="gf-preview">${g.fotos.slice(0, 4).map((u) => `<img src="${u}">`).join('')}</div>
+      <label class="field"><span>Descrição do grupo</span>
+        <textarea id="ge-desc" rows="3" placeholder="Ex.: Trinca estrutural na viga principal (vista de 3 ângulos)">${esc(g.descricao || '')}</textarea>
       </label>
-      <span class="field-label">Risco desta foto</span>
-      <div class="chips" id="fe-risco">
+      <span class="field-label">Risco (bolinha em cada foto)</span>
+      <div class="chips" id="ge-risco">
         <button class="chip" data-r="">Nenhum</button>
         ${Object.keys(GRAUS_RISCO)
-          .map((g) => `<button class="chip" data-r="${g}" style="--c:${GRAUS_RISCO[g].cor}">${GRAUS_RISCO[g].label}</button>`)
+          .map((k) => `<button class="chip" data-r="${k}" style="--c:${GRAUS_RISCO[k].cor}">${GRAUS_RISCO[k].label}</button>`)
           .join('')}
       </div>
       <div class="modal-acoes">
-        <button class="btn btn-danger-ghost" data-m="del">Excluir</button>
+        <button class="btn btn-ghost" data-m="cancel">Cancelar</button>
         <button class="btn btn-primary" data-m="ok">Salvar</button>
       </div>`);
     const pinta = () =>
-      back.querySelectorAll('#fe-risco .chip').forEach((c) => c.classList.toggle('sel', (c.dataset.r || null) === risco));
+      back.querySelectorAll('#ge-risco .chip').forEach((c) => c.classList.toggle('sel', (c.dataset.r || null) === risco));
     pinta();
-    back.querySelectorAll('#fe-risco .chip').forEach((c) => {
+    back.querySelectorAll('#ge-risco .chip').forEach((c) => {
       c.onclick = () => { risco = c.dataset.r || null; pinta(); };
     });
+    back.querySelector('[data-m="cancel"]').onclick = () => _fecharModal(back);
     back.querySelector('[data-m="ok"]').onclick = () => {
-      rascunho.fotos[i] = { url, descricao: back.querySelector('#fe-desc').value.trim(), risco };
-      _fecharModal(back);
-      renderFotos();
-    };
-    back.querySelector('[data-m="del"]').onclick = () => {
-      rascunho.fotos.splice(i, 1);
+      g.descricao = back.querySelector('#ge-desc').value.trim();
+      g.risco = risco;
       _fecharModal(back);
       renderFotos();
     };
@@ -1136,7 +1214,7 @@ const App = (() => {
   async function salvarItem(proximo) {
     if (!rascunho.sistema) return toast('Selecione o sistema');
     if (!rascunho.area) return toast('Selecione a área');
-    if (!rascunho.descricao.trim() && rascunho.fotos.length === 0)
+    if (!rascunho.descricao.trim() && contarFotos(rascunho) === 0)
       return toast('Adicione uma foto ou descrição');
     const idx = atual.itens.findIndex((i) => i.id === rascunho.id);
     if (idx >= 0) atual.itens[idx] = rascunho;
@@ -1163,7 +1241,7 @@ const App = (() => {
             return `
             <div class="item-row" data-go="/v/${atual.id}/item/${it.id}">
               <div class="ir-num">${nums[it.id]}</div>
-              ${it.fotos[0] ? `<img class="ir-foto" src="${fotoUrl(it.fotos[0])}">` : '<div class="ir-foto vazio">—</div>'}
+              ${primeiraFotoUrl(it) ? `<img class="ir-foto" src="${primeiraFotoUrl(it)}">` : '<div class="ir-foto vazio">—</div>'}
               <div class="ir-info">
                 <div class="ir-sub">${esc(rotuloAreaSub(it))}</div>
                 <div class="ir-desc">${esc((it.descricao || '').slice(0, 70))}</div>

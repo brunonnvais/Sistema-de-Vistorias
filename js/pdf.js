@@ -736,8 +736,8 @@ const PDFLaudo = (() => {
     /* -------------------- card de item (foto) ---------------- */
     // Desenha o bloco de informações do item e, abaixo, TODAS as fotos em grade
     // (com quebra de página automática entre as linhas de fotos).
-    function desenharCardItem(doc, it, numero, fotos, ctx) {
-      fotos = (fotos || []).filter(Boolean);
+    function desenharCardItem(doc, it, numero, grupos, ctx) {
+      grupos = (grupos || []).filter((g) => g && g.fotos && g.fotos.length);
 
       // ---------- bloco de informações ----------
       doc.setFontSize(8.5);
@@ -780,8 +780,8 @@ const PDFLaudo = (() => {
 
       ctx.setY(yc + infoH + 3);
 
-      // ---------- grade com TODAS as fotos ----------
-      if (!fotos.length) {
+      // ---------- fotos agrupadas ----------
+      if (!grupos.length) {
         doc.setFontSize(8);
         doc.setTextColor(...COR.cinza);
         ctx.garantir(6);
@@ -789,99 +789,88 @@ const PDFLaudo = (() => {
         ctx.setY(ctx.getY() + 5);
         return;
       }
-      const cols = fotos.length === 1 ? 1 : fotos.length === 2 ? 2 : 3;
-      const gap = 4;
-      const cellW = cols === 1 ? 96 : (LARG - (cols - 1) * gap) / cols;
-      const cellH = cellW * 0.72;
-      const startX = cols === 1 ? M + (LARG - cellW) / 2 : M;
-      const linhas = Math.ceil(fotos.length / cols);
       const abr = { Critico: 'CRÍTICO', Medio: 'MÉDIO', Minimo: 'MÍNIMO' };
-      // Coordenada de cada foto (1A, 1B, 1C, 2A…) — igual no carimbo e na legenda geral.
-      const coordDe = (idx) => Math.floor(idx / 3) + 1 + String.fromCharCode(65 + (idx % 3));
-      const alturaCel = cellH + 3;
-      for (let r = 0; r < linhas; r++) {
-        ctx.garantir(alturaCel + gap);
-        const ry = ctx.getY();
-        for (let cslot = 0; cslot < cols; cslot++) {
-          const idx = r * cols + cslot;
-          if (idx >= fotos.length) break;
-          const fx = startX + cslot * (cellW + gap);
-          const foto = fotos[idx];
-          const coord = coordDe(idx);
-          try {
-            doc.addImage(foto.data, foto.fmt, fx, ry, cellW, cellH, undefined, 'FAST');
-          } catch (e) {
-            doc.setFillColor(...COR.cinzaClaro);
-            doc.rect(fx, ry, cellW, cellH, 'F');
-          }
-          doc.setDrawColor(...COR.cinzaClaro);
-          doc.setLineWidth(0.2);
-          doc.rect(fx, ry, cellW, cellH, 'S');
+      const gap = 4;
+      const umGrupo = grupos.length === 1;
 
-          // coordenada (canto superior esquerdo)
-          doc.setFillColor(...COR.azul);
-          doc.roundedRect(fx + 1.5, ry + 1.5, 8, 4.5, 1, 1, 'F');
-          doc.setFont('helvetica', 'bold');
-          doc.setFontSize(7);
-          doc.setTextColor(...COR.branco);
-          doc.text(coord, fx + 5.5, ry + 4.7, { align: 'center' });
+      grupos.forEach((g, gi) => {
+        const fotos = g.fotos;
+        const cols = fotos.length === 1 ? 1 : fotos.length === 2 ? 2 : 3;
+        const cellW = cols === 1 ? 96 : (LARG - (cols - 1) * gap) / cols;
+        const cellH = cellW * 0.72;
+        const startX = cols === 1 ? M + (LARG - cellW) / 2 : M;
+        const linhas = Math.ceil(fotos.length / cols);
 
-          // marcador de criticidade: bolinha colorida (verde/amarelo/vermelho)
-          if (foto.risco) {
-            const c = corRisco(foto.risco);
-            const cx = fx + cellW - 4.2;
-            const cy = ry + 4.2;
-            doc.setFillColor(...COR.branco);
-            doc.circle(cx, cy, 3, 'F'); // anel branco p/ contraste em qualquer foto
-            doc.setDrawColor(...COR.branco);
-            doc.setLineWidth(0.4);
-            doc.setFillColor(...c);
-            doc.circle(cx, cy, 2.4, 'FD'); // bolinha na cor do risco
+        for (let r = 0; r < linhas; r++) {
+          ctx.garantir(cellH + gap + 2);
+          const ry = ctx.getY();
+          for (let cslot = 0; cslot < cols; cslot++) {
+            const idx = r * cols + cslot;
+            if (idx >= fotos.length) break;
+            const fx = startX + cslot * (cellW + gap);
+            const foto = fotos[idx];
+            const coord = grupos.length > 1 ? gi + 1 + '.' + (idx + 1) : String(idx + 1);
+            try {
+              doc.addImage(foto.data, foto.fmt, fx, ry, cellW, cellH, undefined, 'FAST');
+            } catch (e) {
+              doc.setFillColor(...COR.cinzaClaro);
+              doc.rect(fx, ry, cellW, cellH, 'F');
+            }
+            doc.setDrawColor(...COR.cinzaClaro);
+            doc.setLineWidth(0.2);
+            doc.rect(fx, ry, cellW, cellH, 'S');
+
+            // coordenada (canto superior esquerdo)
+            const cw = 4 + coord.length * 2.6;
+            doc.setFillColor(...COR.azul);
+            doc.roundedRect(fx + 1.5, ry + 1.5, cw, 4.5, 1, 1, 'F');
+            doc.setFont('helvetica', 'bold');
+            doc.setFontSize(7);
+            doc.setTextColor(...COR.branco);
+            doc.text(coord, fx + 1.5 + cw / 2, ry + 4.7, { align: 'center' });
+
+            // marcador de criticidade: bolinha colorida (verde/amarelo/vermelho)
+            if (g.risco) {
+              const cc = corRisco(g.risco);
+              const cx = fx + cellW - 4.2;
+              const cy = ry + 4.2;
+              doc.setFillColor(...COR.branco);
+              doc.circle(cx, cy, 3, 'F'); // anel branco p/ contraste
+              doc.setDrawColor(...COR.branco);
+              doc.setLineWidth(0.4);
+              doc.setFillColor(...cc);
+              doc.circle(cx, cy, 2.4, 'FD'); // bolinha na cor do risco
+            }
           }
+          ctx.setY(ry + cellH + gap);
         }
-        ctx.setY(ry + alturaCel + gap);
-      }
 
-      // ---------- descrição consolidada por coordenada ----------
-      // Ex.: "1A · CRÍTICO — trinca na viga", "1B — infiltração no forro"…
-      const legendas = fotos
-        .map((f, idx) => ({
-          coord: coordDe(idx),
-          risco: f.risco,
-          desc: (f.descricao || '').trim(),
-        }))
-        .filter((l) => l.desc || l.risco);
-      if (legendas.length) {
-        ctx.setY(ctx.getY() + 1);
-        doc.setFont('helvetica', 'bold');
-        doc.setFontSize(8.5);
-        doc.setTextColor(...COR.azul);
-        ctx.garantir(6);
-        doc.text('Descrição das fotos', M + 3, ctx.getY() + 3);
-        ctx.setY(ctx.getY() + 6);
-
-        const rotW = 24; // largura reservada para "1A · CRÍTICO"
-        const textoX = M + 3 + rotW;
-        const textoW = LARG - 3 - rotW - 3;
-        legendas.forEach((l) => {
-          const rotulo = l.risco ? `${l.coord} · ${abr[l.risco]}` : l.coord;
-          const linhasTxt = doc.splitTextToSize(l.desc || '(sem descrição)', textoW);
-          const blocoH = Math.max(linhasTxt.length * 4.2, 4.2) + 1.5;
-          ctx.garantir(blocoH);
-          const ly = ctx.getY() + 3;
-          // rótulo colorido pelo risco
+        // ---------- legenda embaixo do grupo ----------
+        const desc = (g.descricao || '').trim();
+        if (desc || g.risco) {
+          const rotulo =
+            (umGrupo ? 'Descrição' : 'Grupo ' + (gi + 1)) + (g.risco ? ' · ' + abr[g.risco] : '');
+          ctx.garantir(6);
           doc.setFont('helvetica', 'bold');
-          doc.setFontSize(8);
-          doc.setTextColor(...(l.risco ? corRisco(l.risco) : COR.preto));
-          doc.text(rotulo, M + 3, ly);
-          // descrição
-          doc.setFont('helvetica', 'normal');
-          doc.setFontSize(8);
-          doc.setTextColor(...COR.preto);
-          linhasTxt.forEach((ln, i) => doc.text(ln, textoX, ly + i * 4.2));
-          ctx.setY(ly + linhasTxt.length * 4.2 - 3 + 2.5);
-        });
-      }
+          doc.setFontSize(8.5);
+          doc.setTextColor(...(g.risco ? corRisco(g.risco) : COR.azul));
+          doc.text(rotulo, M + 3, ctx.getY() + 3.5);
+          ctx.setY(ctx.getY() + 5.5);
+          if (desc) {
+            doc.setFont('helvetica', 'normal');
+            doc.setFontSize(8.5);
+            doc.setTextColor(...COR.preto);
+            doc.splitTextToSize(desc, LARG - 6).forEach((ln) => {
+              ctx.garantir(4.6);
+              doc.text(ln, M + 3, ctx.getY() + 3);
+              ctx.setY(ctx.getY() + 4.4);
+            });
+          }
+          ctx.setY(ctx.getY() + 3);
+        } else {
+          ctx.setY(ctx.getY() + 2);
+        }
+      });
       ctx.setY(ctx.getY() + 2);
     }
 
@@ -968,13 +957,34 @@ const PDFLaudo = (() => {
   const _risco = (f) => (typeof f === 'string' ? null : (f && f.risco) || null);
   const _desc = (f) => (typeof f === 'string' ? '' : (f && f.descricao) || '');
 
+  // Grupos de fotos do item (novo formato item.gruposFoto) com compatibilidade
+  // para o formato antigo (item.fotos lista plana → 1 grupo por foto).
+  function _grupos(item) {
+    if (item && Array.isArray(item.gruposFoto)) {
+      return item.gruposFoto.map((g) => ({
+        fotos: (g.fotos || []).map(_url),
+        descricao: g.descricao || '',
+        risco: g.risco || null,
+      }));
+    }
+    return (item && item.fotos ? item.fotos : []).map((f) => ({
+      fotos: [_url(f)],
+      descricao: _desc(f),
+      risco: _risco(f),
+    }));
+  }
+
   async function preCarregar(v) {
     const mapa = {};
     for (const it of v.itens) {
       mapa[it.id] = [];
-      for (const f of it.fotos || []) {
-        const r = await rasterizar(_url(f));
-        if (r) mapa[it.id].push({ ...r, risco: _risco(f), descricao: _desc(f) });
+      for (const g of _grupos(it)) {
+        const imgs = [];
+        for (const u of g.fotos) {
+          const r = await rasterizar(u);
+          if (r) imgs.push(r);
+        }
+        if (imgs.length) mapa[it.id].push({ fotos: imgs, descricao: g.descricao, risco: g.risco });
       }
     }
     return mapa;

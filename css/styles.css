@@ -381,3 +381,28 @@ section.card { margin-bottom: 14px; }
   position: absolute; bottom: 3px; left: 3px; width: 15px; height: 15px;
   border-radius: 50%; border: 2px solid #fff; box-shadow: 0 0 2px rgba(0,0,0,.4);
 }
+
+/* --------------------------- GRUPOS DE FOTOS -------------------------- */
+.grupo-foto {
+  border: 1px solid var(--linha); border-radius: 12px; padding: 10px;
+  margin-bottom: 12px; background: #fbfcfe;
+}
+.gf-head { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
+.gf-tag { font-weight: 800; color: var(--azul); font-size: .9rem; }
+.gf-risco { color: #fff; font-size: .72rem; font-weight: 700; padding: 2px 9px; border-radius: 999px; }
+.gf-head .gf-del { margin-left: auto; min-height: 32px; padding: 5px 10px; }
+.foto-add {
+  width: 84px; height: 84px; flex: 0 0 auto; border-radius: 10px;
+  border: 2px dashed var(--azul2); background: #eef3fb; color: var(--azul2);
+  font-size: 1.6rem; font-weight: 700; cursor: pointer; line-height: 1;
+}
+.gf-legenda {
+  display: flex; align-items: center; gap: 10px; width: 100%; text-align: left;
+  background: #fff; border: 1px solid var(--linha); border-radius: 10px;
+  padding: 10px 12px; cursor: pointer; font: inherit; color: inherit;
+}
+.gf-legenda .gfl-txt { flex: 1 1 auto; min-width: 0; font-size: .92rem; }
+.gf-legenda .gfl-txt.vazio { color: var(--muted); }
+.gf-legenda .gfl-edit { flex: 0 0 auto; color: var(--azul2); font-size: 1rem; }
+.gf-preview { display: flex; gap: 6px; margin-bottom: 12px; }
+.gf-preview img { width: 64px; height: 64px; object-fit: cover; border-radius: 8px; border: 1px solid var(--linha); }
