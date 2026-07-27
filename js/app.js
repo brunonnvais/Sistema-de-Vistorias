@@ -4,7 +4,7 @@
  * ========================================================================= */
 
 const App = (() => {
-  const APP_VERSION = 'v25'; // marcador de versão (aparece no rodapé da home)
+  const APP_VERSION = 'v26'; // marcador de versão (aparece no rodapé da home)
   const root = () => document.getElementById('app');
   let atual = null; // vistoria carregada em memória
 
@@ -44,6 +44,19 @@ const App = (() => {
   const fotoDesc = (f) => (typeof f === 'string' ? '' : (f && f.descricao) || '');
   // Coordenada da foto na grade (3 colunas): 1A, 1B, 1C, 2A...
   const fotoCoord = (i) => (Math.floor(i / 3) + 1) + String.fromCharCode(65 + (i % 3));
+
+  // Símbolo VS INSPECTA (check → S). Traço branco + "S" em degradê ciano.
+  function simboloVS(size) {
+    return `<svg viewBox="0 0 240 240" width="${size}" height="${size}" aria-hidden="true">
+      <defs><linearGradient id="vsSym" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#1B8CBB"/><stop offset="1" stop-color="#7EC6CC"/></linearGradient></defs>
+      <path d="M 58 142 L 96 176 L 150 72" fill="none" stroke="#FFFFFF" stroke-width="30" stroke-linecap="round" stroke-linejoin="round"/>
+      <path d="M 150 72 C 172 58 198 66 200 90 C 202 118 178 128 156 132 C 130 137 108 150 104 176" fill="none" stroke="url(#vsSym)" stroke-width="30" stroke-linecap="round" stroke-linejoin="round"/>
+    </svg>`;
+  }
+  // Marca completa (símbolo + "VS INSPECTA") para cabeçalhos.
+  function marcaVS() {
+    return `<span class="marca"><span class="sim">${simboloVS(22)}</span><span class="nome">VS <span class="ins">INSPECTA</span></span></span>`;
+  }
 
   function toast(msg) {
     let t = document.getElementById('toast');
@@ -281,8 +294,9 @@ const App = (() => {
     root().innerHTML = `
       <div class="login-wrap">
         <div class="login-card">
-          <div class="login-logo">VS</div>
-          <h1 class="login-titulo">Vistoria Predial VS</h1>
+          <div class="login-logo">${simboloVS(44)}</div>
+          <h1 class="login-titulo">VS <span class="ins">INSPECTA</span></h1>
+          <p class="login-sub">SISTEMA DE VISTORIAS PREDIAIS</p>
           <p class="muted center">Entre com sua conta para continuar</p>
           <label class="field"><span>E-mail</span>
             <input id="lg-email" type="email" autocomplete="username" placeholder="voce@empresa.com">
@@ -362,7 +376,7 @@ const App = (() => {
       u.papel === 'dev' ? 'Desenvolvedor' : u.papel === 'admin' ? 'Administrador' : 'Vistoriador';
     root().innerHTML = `
       <header class="topbar topbar-user">
-        <div class="brand">VS · Vistoria Predial</div>
+        ${marcaVS()}
         <button class="btn btn-ghost btn-sm" id="btn-sair">Sair</button>
       </header>
       <main class="container">

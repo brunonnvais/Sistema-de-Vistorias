@@ -3,11 +3,12 @@
  * offline. Estratégia NETWORK-FIRST: online sempre traz a versão mais nova;
  * offline (ou falha de rede) usa o cache. Assim atualizações chegam na hora.
  * ========================================================================= */
-const CACHE = 'vs-vistoria-v25';
+const CACHE = 'vs-vistoria-v26';
 const ASSETS = [
   './',
   './index.html',
   './manifest.json',
+  './favicon.svg',
   './css/styles.css',
   './img/logo-vsa.png',
   './img/planta.png',

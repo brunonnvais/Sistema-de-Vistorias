@@ -3,8 +3,11 @@
  * contraste para uso com luva/frio. Tudo pt-BR.
  * ========================================================================= */
 :root {
-  --azul: #0f2850;
-  --azul2: #2563eb;
+  /* Identidade VS INSPECTA */
+  --azul: #0B2A54;        /* azul-marinho profundo (topbar/login) */
+  --azul2: #1C4F9A;       /* azul institucional (ações/títulos) */
+  --ciano: #1B8CBB;       /* azul-ciano (destaques) */
+  --ciano-claro: #7EC6CC; /* ciano claro (símbolo/realces) */
   --bg: #f4f6f9;
   --card: #ffffff;
   --linha: #e2e8f0;
@@ -255,11 +258,18 @@ input:focus, textarea:focus { outline: none; border-color: var(--azul2); }
   box-shadow: 0 8px 30px rgba(15, 40, 80, .08);
 }
 .login-logo {
-  width: 64px; height: 64px; margin: 0 auto 14px; border-radius: 16px;
-  background: var(--azul); color: #fff; font-weight: 800; font-size: 26px;
-  display: flex; align-items: center; justify-content: center; letter-spacing: 1px;
+  width: 72px; height: 72px; margin: 0 auto 14px; border-radius: 20px;
+  background: var(--azul); box-shadow: 0 8px 22px rgba(11,42,84,.28);
+  display: flex; align-items: center; justify-content: center;
 }
-.login-titulo { text-align: center; font-size: 1.25rem; color: var(--azul); margin: 0 0 4px; }
+.login-titulo { text-align: center; font-size: 1.5rem; font-weight: 800; color: var(--azul); margin: 0 0 2px; letter-spacing: .01em; }
+.login-titulo .ins { color: var(--ciano); }
+.login-sub { text-align: center; font-size: .68rem; font-weight: 700; letter-spacing: .16em; color: var(--muted); margin: 0 0 4px; }
+/* marca (símbolo + texto) */
+.marca { display: inline-flex; align-items: center; gap: 9px; }
+.marca .sim { width: 34px; height: 34px; border-radius: 9px; background: var(--azul2); display: flex; align-items: center; justify-content: center; flex: 0 0 auto; }
+.marca .nome { font-weight: 800; font-size: 1.05rem; letter-spacing: .01em; }
+.marca .nome .ins { color: var(--ciano-claro); }
 .login-card .field { margin-top: 14px; }
 .login-card .btn { margin-top: 18px; }
 .login-erro { color: var(--vermelho); font-size: .88rem; text-align: center; min-height: 18px; margin: 10px 0 0; }

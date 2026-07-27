@@ -110,7 +110,9 @@
       "Bash(npx supabase *)",
       "Bash(SUPABASE_ACCESS_TOKEN=sbp_31f06809c6f7fc972016429a8c1da52637e51e37 supabase functions deploy admin-usuarios --project-ref cvyzjyopuptncgkosjvb --no-verify-jwt)",
       "Bash(curl -s \"https://vistoria-vs.vercel.app/js/app.js?t=$\\(date +%s\\)\")",
-      "Bash(curl -s \"https://vistoria-vs.vercel.app/sw.js?t=$\\(date +%s\\)\")"
+      "Bash(curl -s \"https://vistoria-vs.vercel.app/sw.js?t=$\\(date +%s\\)\")",
+      "Bash(python -c \"import json;json.load\\(open\\('manifest.json'\\)\\)\")",
+      "Bash(node --check sw.js)"
     ],
     "additionalDirectories": [
       "\\tmp"

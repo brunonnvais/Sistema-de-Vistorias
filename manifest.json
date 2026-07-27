@@ -1,14 +1,14 @@
 {
-  "name": "VS · Vistoria Predial",
-  "short_name": "VS Vistoria",
-  "description": "Sistema de vistoria predial em campo da VS Empreendimentos (Grupo Serbom). Offline-first.",
+  "name": "VS INSPECTA · Vistorias Prediais",
+  "short_name": "VS Inspecta",
+  "description": "VS INSPECTA — Sistema de Vistorias Prediais. Do campo ao relatório, com evidência e controle. Offline-first.",
   "lang": "pt-BR",
   "start_url": "./index.html",
   "scope": "./",
   "display": "standalone",
   "orientation": "portrait",
-  "background_color": "#0f2850",
-  "theme_color": "#0f2850",
+  "background_color": "#0B2A54",
+  "theme_color": "#0B2A54",
   "icons": [
     {
       "src": "icons/icon-192.png",
