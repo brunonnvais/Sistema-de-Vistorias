@@ -4,9 +4,28 @@
  * ========================================================================= */
 
 const App = (() => {
-  const APP_VERSION = 'v23'; // marcador de versão (aparece no rodapé da home)
+  const APP_VERSION = 'v24'; // marcador de versão (aparece no rodapé da home)
   const root = () => document.getElementById('app');
   let atual = null; // vistoria carregada em memória
+
+  /* ---- contexto multiempresa (dono da plataforma "entra" numa empresa) ---- */
+  let empresaAtiva = null; // { id, nome, logo }
+  function carregarEmpresaAtiva() {
+    try { empresaAtiva = JSON.parse(localStorage.getItem('vs_empresa_ativa') || 'null'); }
+    catch (e) { empresaAtiva = null; }
+  }
+  function entrarEmpresa(emp) {
+    empresaAtiva = { id: emp.id, nome: emp.nome, logo: emp.logo || null };
+    try { localStorage.setItem('vs_empresa_ativa', JSON.stringify(empresaAtiva)); } catch (e) {}
+  }
+  function sairEmpresa() {
+    empresaAtiva = null;
+    try { localStorage.removeItem('vs_empresa_ativa'); } catch (e) {}
+  }
+  // Empresa a ler/escrever: plataforma usa a empresa "entrada"; demais → null (RLS resolve).
+  function escopoEmpresaId() {
+    return Auth.ehPlataforma() ? (empresaAtiva && empresaAtiva.id) || null : null;
+  }
 
   /* ----------------------------- utilidades ----------------------------- */
   const esc = (s) =>
@@ -225,8 +244,16 @@ const App = (() => {
     // Rotas de administração (somente admin/dev)
     if (partes[0] === 'config') return telaConfig();
     if (partes[0] === 'empresas') return Auth.ehPlataforma() ? telaEmpresas() : telaHome();
-    if (partes[0] === 'todas') return Auth.ehAdmin() ? telaTodas() : telaHome();
-    if (partes[0] === 'usuarios') return Auth.ehAdmin() ? telaUsuarios() : telaHome();
+    if (partes[0] === 'todas') {
+      if (!Auth.ehAdmin()) return telaHome();
+      if (Auth.ehPlataforma() && !empresaAtiva) { toast('Escolha uma empresa para acessar'); return telaEmpresas(); }
+      return telaTodas();
+    }
+    if (partes[0] === 'usuarios') {
+      if (!Auth.ehAdmin()) return telaHome();
+      if (Auth.ehPlataforma() && !empresaAtiva) { toast('Escolha uma empresa para acessar'); return telaEmpresas(); }
+      return telaUsuarios();
+    }
 
     if (partes[0] === 'v') {
       const id = partes[1];
@@ -353,7 +380,7 @@ const App = (() => {
         <button class="btn btn-primary btn-block btn-lg" data-go="/nova">+ Nova vistoria</button>
         ${
           Auth.ehPlataforma()
-            ? `<button class="btn btn-ghost btn-block" data-go="/empresas" style="margin-bottom:10px">🏢 Empresas (plataforma)</button>`
+            ? `<button class="btn btn-outline btn-block" data-go="/empresas" style="margin-bottom:10px">🏢 Plataforma · Minhas empresas</button>`
             : ''
         }
         ${
@@ -1409,11 +1436,12 @@ const App = (() => {
   }
 
   async function telaTodas() {
-    root().innerHTML = `${barra('Todas as vistorias', '/')}<main class="container"><p class="muted center">Carregando...</p></main>`;
+    const emp = Auth.ehPlataforma() ? empresaAtiva : null;
+    root().innerHTML = `${barra(emp ? emp.nome : 'Todas as vistorias', emp ? '/empresas' : '/')}<main class="container"><p class="muted center">Carregando...</p></main>`;
     bindBack();
     let lista = [];
     try {
-      lista = await Sync.listarTodas();
+      lista = await Sync.listarTodas(escopoEmpresaId());
     } catch (e) {
       root().querySelector('main').innerHTML =
         '<p class="muted center">Não foi possível carregar (verifique a conexão).</p>';
@@ -1447,12 +1475,27 @@ const App = (() => {
         </div>`;
       })
       .join('');
+    const banner = emp
+      ? `<div class="emp-banner">
+           ${emp.logo ? `<img src="${esc(emp.logo)}" alt="">` : ''}
+           <div class="eb-txt"><b>${esc(emp.nome)}</b><span class="muted">Você está gerenciando esta empresa</span></div>
+           <button class="btn btn-ghost btn-sm" id="btn-sair-emp">Trocar</button>
+         </div>`
+      : '';
+    const btnUsuarios = emp
+      ? `<button class="btn btn-outline btn-block" data-go="/usuarios" style="margin:4px 0 12px">👥 Usuários desta empresa</button>`
+      : '';
     root().querySelector('main').innerHTML = `
+      ${banner}
+      ${btnUsuarios}
       <p class="muted">Selecione as vistorias de um mesmo cliente (feitas por departamentos diferentes) e gere um relatório único.</p>
       ${lista.length ? blocos : '<p class="muted center">Nenhuma vistoria na nuvem ainda.</p>'}
       <div class="acoes-fixas">
         <button class="btn btn-primary btn-lg" id="btn-consolidar">📄 Gerar relatório consolidado</button>
       </div>`;
+    bindGo();
+    const btnSairEmp = document.getElementById('btn-sair-emp');
+    if (btnSairEmp) btnSairEmp.onclick = () => { sairEmpresa(); nav('/empresas'); };
     document.getElementById('btn-consolidar').onclick = async () => {
       const marcadas = [...document.querySelectorAll('.chk-vist:checked')];
       const ids = marcadas.map((c) => c.value);
@@ -1519,10 +1562,10 @@ const App = (() => {
 
   /* --------------------------- ADMIN: USUÁRIOS ------------------------- */
   // Cria um usuário via Edge Function (nasce já confirmado; não derruba a sessão do admin).
-  async function criarUsuario(nome, email, senha, papel) {
-    const { data, error } = await Auth.client().functions.invoke('admin-usuarios', {
-      body: { acao: 'criar', nome, email, senha, papel },
-    });
+  async function criarUsuario(nome, email, senha, papel, empresaId) {
+    const body = { acao: 'criar', nome, email, senha, papel };
+    if (empresaId) body.empresa_id = empresaId; // plataforma cria dentro da empresa selecionada
+    const { data, error } = await Auth.client().functions.invoke('admin-usuarios', { body });
     if (error) {
       let msg = error.message || 'Falha ao criar usuário';
       try {
@@ -1553,11 +1596,15 @@ const App = (() => {
   }
 
   async function telaUsuarios() {
-    root().innerHTML = `${barra('Usuários', '/')}<main class="container"><p class="muted center">Carregando...</p></main>`;
+    const emp = Auth.ehPlataforma() ? empresaAtiva : null;
+    root().innerHTML = `${barra(emp ? 'Usuários · ' + emp.nome : 'Usuários', emp ? '/todas' : '/')}<main class="container"><p class="muted center">Carregando...</p></main>`;
     bindBack();
     let perfis = [];
     try {
-      const { data, error } = await Auth.client().from('perfis').select('*').order('nome');
+      let q = Auth.client().from('perfis').select('*').order('nome');
+      const escid = escopoEmpresaId();
+      if (escid) q = q.eq('empresa_id', escid);
+      const { data, error } = await q;
       if (error) throw error;
       perfis = data || [];
     } catch (e) {
@@ -1644,7 +1691,7 @@ const App = (() => {
       btn.disabled = true;
       btn.textContent = 'Criando...';
       try {
-        await criarUsuario(nome, email, senha, papel);
+        await criarUsuario(nome, email, senha, papel, escopoEmpresaId());
         toast('Usuário criado');
         telaUsuarios();
       } catch (e) {
@@ -1741,7 +1788,7 @@ const App = (() => {
   }
 
   async function telaEmpresas() {
-    root().innerHTML = `${barra('Empresas (plataforma)', '/')}<main class="container"><p class="muted center">Carregando...</p></main>`;
+    root().innerHTML = `${barra('Plataforma · Minhas empresas', '/')}<main class="container"><p class="muted center">Carregando...</p></main>`;
     bindBack();
     let empresas = [];
     try {
@@ -1752,17 +1799,33 @@ const App = (() => {
       root().querySelector('main').innerHTML = '<p class="muted center">Erro ao carregar empresas.</p>';
       return;
     }
-    const linhas = empresas
-      .map(
-        (e) => `
-      <div class="card user-row">
-        <div class="ur-info"><b>${esc(e.nome)}</b><div class="muted">criada em ${fmtData((e.criado_em || '').slice(0, 10))}</div></div>
-      </div>`
-      )
+    const cards = empresas
+      .map((e) => {
+        const iniciais = (e.nome || '?').trim().slice(0, 2).toUpperCase();
+        const logo = e.logo
+          ? `<img src="${esc(e.logo)}" class="emp-logo" alt="">`
+          : `<div class="emp-logo emp-logo-ph">${esc(iniciais)}</div>`;
+        const ativa = empresaAtiva && empresaAtiva.id === e.id;
+        return `
+      <div class="card emp-card${ativa ? ' emp-card-ativa' : ''}">
+        ${logo}
+        <div class="emp-info">
+          <b>${esc(e.nome)}</b>
+          <div class="muted">criada em ${fmtData((e.criado_em || '').slice(0, 10))}</div>
+        </div>
+        <div class="emp-acoes">
+          <button class="btn btn-primary btn-sm" data-entrar="${e.id}">Entrar ›</button>
+          <button class="btn btn-ghost btn-sm" data-logo="${e.id}">${e.logo ? 'Trocar logo' : 'Inserir logo'}</button>
+          <input type="file" accept="image/*" class="emp-file" data-file="${e.id}" hidden>
+        </div>
+      </div>`;
+      })
       .join('');
     root().querySelector('main').innerHTML = `
-      <p class="muted">Cada empresa é isolada (usuários, locais e vistorias próprios), no mesmo sistema. Você cria a empresa e o primeiro usuário dela (dono), e compartilha o login.</p>
-      <section class="card novo-user">
+      <p class="muted">Cada empresa é isolada (usuários, locais e vistorias próprios), no mesmo sistema. Insira a logo de cada uma e toque em <b>Entrar</b> para gerenciar as vistorias e os usuários daquela empresa.</p>
+      <h3 class="section-title">Empresas (${empresas.length})</h3>
+      <div class="emp-grid">${cards || '<p class="muted center">Nenhuma empresa ainda.</p>'}</div>
+      <section class="card novo-user" style="margin-top:18px">
         <h3>Nova empresa</h3>
         ${campo('ne-empresa', 'Nome da empresa', '', 'text', 'Ex.: Transportadora XYZ')}
         <p class="muted" style="margin:4px 0 10px">Dono da empresa (primeiro acesso):</p>
@@ -1771,9 +1834,45 @@ const App = (() => {
         ${campo('ne-senha', 'Senha', '', 'text', 'mínimo 6 caracteres')}
         <button class="btn btn-primary btn-block" id="ne-criar">Criar empresa</button>
         <p class="login-erro" id="ne-erro"></p>
-      </section>
-      <h3 class="section-title">Empresas (${empresas.length})</h3>
-      ${linhas || '<p class="muted center">Nenhuma empresa ainda.</p>'}`;
+      </section>`;
+
+    // Entrar na empresa (define o contexto ativo e abre o workspace dela)
+    root().querySelectorAll('[data-entrar]').forEach((b) => {
+      b.onclick = () => {
+        const emp = empresas.find((x) => x.id === b.dataset.entrar);
+        if (!emp) return;
+        entrarEmpresa(emp);
+        nav('/todas');
+      };
+    });
+    // Inserir/trocar logo
+    root().querySelectorAll('[data-logo]').forEach((b) => {
+      b.onclick = () => {
+        const inp = root().querySelector('.emp-file[data-file="' + b.dataset.logo + '"]');
+        if (inp) inp.click();
+      };
+    });
+    root().querySelectorAll('.emp-file').forEach((inp) => {
+      inp.onchange = async () => {
+        const f = inp.files && inp.files[0];
+        if (!f) return;
+        toast('Enviando logo...');
+        try {
+          const dataURL = await ImageUtil.comprimir(f, 400, 0.85);
+          const { error } = await Auth.client()
+            .from('empresas')
+            .update({ logo: dataURL })
+            .eq('id', inp.dataset.file);
+          if (error) throw error;
+          if (empresaAtiva && empresaAtiva.id === inp.dataset.file)
+            entrarEmpresa({ ...empresaAtiva, logo: dataURL });
+          toast('Logo atualizada');
+          telaEmpresas();
+        } catch (e) {
+          toast('Erro ao salvar a logo');
+        }
+      };
+    });
 
     document.getElementById('ne-criar').onclick = async () => {
       const nomeEmpresa = document.getElementById('ne-empresa').value.trim();
@@ -2055,6 +2154,7 @@ const App = (() => {
       });
     } catch (e) {}
     await Auth.carregarSessao();
+    carregarEmpresaAtiva();
     window.addEventListener('hashchange', router);
     ensureLocais();
     router();

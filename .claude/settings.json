@@ -105,7 +105,10 @@
       "Bash(powershell -Command 'Get-Process python -ErrorAction SilentlyContinue | Where-Object {$_.Path -like '\\\\''*Python*'\\\\''} | Stop-Process -Force -ErrorAction SilentlyContinue')",
       "Bash(sed -i \"s/const APP_VERSION = 'v21'/const APP_VERSION = 'v22'/\" js/app.js)",
       "Bash(sed -i \"s/vs-vistoria-v21/vs-vistoria-v22/\" sw.js)",
-      "Bash(git commit -m ' *)"
+      "Bash(git commit -m ' *)",
+      "Bash(curl -s -X POST https://api.supabase.com/v1/projects/cvyzjyopuptncgkosjvb/database/query -H 'Authorization: Bearer sbp_31f06809c6f7fc972016429a8c1da52637e51e37' -H 'Content-Type: application/json' -d '{\"query\":\"alter table public.empresas add column if not exists logo text;\"}')",
+      "Bash(npx supabase *)",
+      "Bash(SUPABASE_ACCESS_TOKEN=sbp_31f06809c6f7fc972016429a8c1da52637e51e37 supabase functions deploy admin-usuarios --project-ref cvyzjyopuptncgkosjvb --no-verify-jwt)"
     ],
     "additionalDirectories": [
       "\\tmp"

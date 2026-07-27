@@ -69,12 +69,12 @@ const Sync = (() => {
 
   /* -------- leitura (admin) -------- */
   // Metadados de todas as vistorias visíveis (RLS: dono vê as suas, admin vê todas).
-  async function listarTodas() {
+  async function listarTodas(empresaId) {
     const cols =
       'id,vistoriador_nome,cliente,empreendimento,tipo_vistoria,status,mes_ano_ref,periodo_inicio,periodo_fim,atualizado_em';
-    const { data, error } = await sb()
-      .from('vistorias')
-      .select(cols)
+    let q = sb().from('vistorias').select(cols);
+    if (empresaId) q = q.eq('empresa_id', empresaId); // plataforma: só a empresa selecionada
+    const { data, error } = await q
       .order('cliente', { ascending: true })
       .order('atualizado_em', { ascending: false });
     if (error) throw error;

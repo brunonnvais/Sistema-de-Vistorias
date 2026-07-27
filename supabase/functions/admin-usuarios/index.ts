@@ -76,9 +76,11 @@ Deno.serve(async (req) => {
       });
       if (error) return json({ error: error.message }, 400);
       const novoId = data.user?.id;
+      // Plataforma pode criar dentro da empresa selecionada; demais usam a própria empresa.
+      const alvoEmpresa = (plataforma && body.empresa_id) ? body.empresa_id : empresaId;
       if (novoId) {
         await admin.from('perfis').update({
-          nome, papel: novoPapel || 'vistoriador', criado_por: uid, empresa_id: empresaId,
+          nome, papel: novoPapel || 'vistoriador', criado_por: uid, empresa_id: alvoEmpresa,
         }).eq('id', novoId);
       }
       return json({ ok: true, id: novoId });
