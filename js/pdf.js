@@ -743,12 +743,12 @@ const PDFLaudo = (() => {
       const gap = 4;
       const cellW = cols === 1 ? 96 : (LARG - (cols - 1) * gap) / cols;
       const cellH = cellW * 0.72;
-      const capH = 9; // faixa de legenda sob cada foto
       const startX = cols === 1 ? M + (LARG - cellW) / 2 : M;
       const linhas = Math.ceil(fotos.length / cols);
       const abr = { Critico: 'CRÍTICO', Medio: 'MÉDIO', Minimo: 'MÍNIMO' };
-      const temLegenda = fotos.some((f) => f && (f.risco || (f.descricao && f.descricao.trim())));
-      const alturaCel = cellH + (temLegenda ? capH : 3);
+      // Coordenada de cada foto (1A, 1B, 1C, 2A…) — igual no carimbo e na legenda geral.
+      const coordDe = (idx) => Math.floor(idx / 3) + 1 + String.fromCharCode(65 + (idx % 3));
+      const alturaCel = cellH + 3;
       for (let r = 0; r < linhas; r++) {
         ctx.garantir(alturaCel + gap);
         const ry = ctx.getY();
@@ -757,7 +757,7 @@ const PDFLaudo = (() => {
           if (idx >= fotos.length) break;
           const fx = startX + cslot * (cellW + gap);
           const foto = fotos[idx];
-          const coord = Math.floor(idx / 3) + 1 + String.fromCharCode(65 + (idx % 3));
+          const coord = coordDe(idx);
           try {
             doc.addImage(foto.data, foto.fmt, fx, ry, cellW, cellH, undefined, 'FAST');
           } catch (e) {
@@ -788,27 +788,49 @@ const PDFLaudo = (() => {
             doc.setFont('helvetica', 'bold');
             doc.text(txt, fx + cellW - w / 2 - 1.5, ry + 4.9, { align: 'center' });
           }
-
-          // legenda sob a foto: coordenada + descrição
-          if (temLegenda) {
-            const desc = (foto.descricao || '').trim();
-            doc.setFontSize(6.6);
-            doc.setFont('helvetica', 'bold');
-            doc.setTextColor(...(foto.risco ? corRisco(foto.risco) : COR.preto));
-            doc.text(coord, fx, ry + cellH + 3.5);
-            const cw = doc.getTextWidth(coord + ' ');
-            doc.setFont('helvetica', 'normal');
-            doc.setTextColor(...COR.cinza);
-            if (desc) {
-              const w1 = Math.max(cellW - cw, 12);
-              const ls = doc.splitTextToSize(desc, w1);
-              if (ls[0]) doc.text(ls[0], fx + cw, ry + cellH + 3.5);
-              const ls2 = doc.splitTextToSize(desc, Math.max(cellW, 12));
-              if (ls2.length > 1) doc.text(ls2[1], fx, ry + cellH + 7);
-            }
-          }
         }
         ctx.setY(ry + alturaCel + gap);
+      }
+
+      // ---------- descrição consolidada por coordenada ----------
+      // Ex.: "1A · CRÍTICO — trinca na viga", "1B — infiltração no forro"…
+      const legendas = fotos
+        .map((f, idx) => ({
+          coord: coordDe(idx),
+          risco: f.risco,
+          desc: (f.descricao || '').trim(),
+        }))
+        .filter((l) => l.desc || l.risco);
+      if (legendas.length) {
+        ctx.setY(ctx.getY() + 1);
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(8.5);
+        doc.setTextColor(...COR.azul);
+        ctx.garantir(6);
+        doc.text('Descrição das fotos', M + 3, ctx.getY() + 3);
+        ctx.setY(ctx.getY() + 6);
+
+        const rotW = 24; // largura reservada para "1A · CRÍTICO"
+        const textoX = M + 3 + rotW;
+        const textoW = LARG - 3 - rotW - 3;
+        legendas.forEach((l) => {
+          const rotulo = l.risco ? `${l.coord} · ${abr[l.risco]}` : l.coord;
+          const linhasTxt = doc.splitTextToSize(l.desc || '(sem descrição)', textoW);
+          const blocoH = Math.max(linhasTxt.length * 4.2, 4.2) + 1.5;
+          ctx.garantir(blocoH);
+          const ly = ctx.getY() + 3;
+          // rótulo colorido pelo risco
+          doc.setFont('helvetica', 'bold');
+          doc.setFontSize(8);
+          doc.setTextColor(...(l.risco ? corRisco(l.risco) : COR.preto));
+          doc.text(rotulo, M + 3, ly);
+          // descrição
+          doc.setFont('helvetica', 'normal');
+          doc.setFontSize(8);
+          doc.setTextColor(...COR.preto);
+          linhasTxt.forEach((ln, i) => doc.text(ln, textoX, ly + i * 4.2));
+          ctx.setY(ly + linhasTxt.length * 4.2 - 3 + 2.5);
+        });
       }
       ctx.setY(ctx.getY() + 2);
     }
