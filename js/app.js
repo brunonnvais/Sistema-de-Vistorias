@@ -4,7 +4,7 @@
  * ========================================================================= */
 
 const App = (() => {
-  const APP_VERSION = 'v29'; // marcador de versão (aparece no rodapé da home)
+  const APP_VERSION = 'v28'; // marcador de versão (aparece no rodapé da home)
   const root = () => document.getElementById('app');
   let atual = null; // vistoria carregada em memória
 
@@ -1968,22 +1968,17 @@ const App = (() => {
         toast('Enviando logo...');
         try {
           const dataURL = await ImageUtil.comprimir(f, 400, 0.85);
-          // .select() confirma a gravação: se nada voltar, o update não afetou
-          // nenhuma linha (ex.: sem permissão) — então avisamos de verdade.
-          const { data, error } = await Auth.client()
+          const { error } = await Auth.client()
             .from('empresas')
             .update({ logo: dataURL })
-            .eq('id', inp.dataset.file)
-            .select('id');
+            .eq('id', inp.dataset.file);
           if (error) throw error;
-          if (!data || !data.length)
-            throw new Error('não foi possível gravar (sem permissão ou empresa não encontrada).');
           if (empresaAtiva && empresaAtiva.id === inp.dataset.file)
             entrarEmpresa({ ...empresaAtiva, logo: dataURL });
-          toast('Logo atualizada ✓');
+          toast('Logo atualizada');
           telaEmpresas();
         } catch (e) {
-          toast('Erro ao salvar a logo: ' + ((e && e.message) || 'desconhecido'));
+          toast('Erro ao salvar a logo');
         }
       };
     });
