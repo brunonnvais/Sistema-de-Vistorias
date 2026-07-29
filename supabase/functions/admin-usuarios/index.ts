@@ -79,9 +79,11 @@ Deno.serve(async (req) => {
       // Plataforma pode criar dentro da empresa selecionada; demais usam a própria empresa.
       const alvoEmpresa = (plataforma && body.empresa_id) ? body.empresa_id : empresaId;
       if (novoId) {
-        await admin.from('perfis').update({
+        const patch: Record<string, unknown> = {
           nome, papel: novoPapel || 'vistoriador', criado_por: uid, empresa_id: alvoEmpresa,
-        }).eq('id', novoId);
+        };
+        if (body.departamento_id) patch.departamento_id = body.departamento_id;
+        await admin.from('perfis').update(patch).eq('id', novoId);
       }
       return json({ ok: true, id: novoId });
     }

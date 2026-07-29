@@ -218,6 +218,15 @@ input:focus, textarea:focus { outline: none; border-color: var(--azul2); }
 /* entrada de foto incompleta (falta descrição/risco) */
 .grupo-foto.gf-incompleto { border-color: #e0a800; background: #fffdf5; }
 .gf-legenda .gfl-txt.vazio { color: #b8860b; font-weight: 600; }
+
+/* permissões por usuário */
+.perm-lista { display: flex; flex-direction: column; gap: 2px; margin-bottom: 6px; }
+.perm-item {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  padding: 11px 4px; border-bottom: 1px solid var(--linha); font-size: .95rem;
+}
+.perm-item:last-child { border-bottom: 0; }
+.perm-item input[type="checkbox"] { width: 24px; height: 24px; flex: 0 0 auto; }
 .tag { font-size: .68rem; font-weight: 700; color: #fff; background: var(--c); padding: 2px 8px; border-radius: 12px; }
 .tag-sit { font-size: .68rem; font-weight: 700; padding: 2px 8px; border-radius: 12px; }
 .tag-sit.ok { background: #dcfce7; color: #15803d; }

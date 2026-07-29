@@ -35,10 +35,12 @@ const Auth = (() => {
     let ativo = true;
     let empresaId = null;
     let plataforma = false;
+    let departamentoId = null;
+    let permissoes = null;
     try {
       const { data, error } = await client()
         .from('perfis')
-        .select('nome,papel,ativo,empresa_id,plataforma')
+        .select('nome,papel,ativo,empresa_id,plataforma,departamento_id,permissoes')
         .eq('id', user.id)
         .single();
       if (!error && data) {
@@ -47,17 +49,41 @@ const Auth = (() => {
         ativo = data.ativo !== false;
         empresaId = data.empresa_id || null;
         plataforma = !!data.plataforma;
-        cachePapel(user.id, { nome, papel, ativo, empresaId, plataforma });
+        departamentoId = data.departamento_id || null;
+        permissoes = data.permissoes || null;
+        cachePapel(user.id, { nome, papel, ativo, empresaId, plataforma, departamentoId, permissoes });
       } else {
         const c = lerCache(user.id);
-        if (c) { papel = c.papel || papel; nome = c.nome || nome; ativo = c.ativo !== false; empresaId = c.empresaId || null; plataforma = !!c.plataforma; }
+        if (c) { papel = c.papel || papel; nome = c.nome || nome; ativo = c.ativo !== false; empresaId = c.empresaId || null; plataforma = !!c.plataforma; departamentoId = c.departamentoId || null; permissoes = c.permissoes || null; }
       }
     } catch (e) {
       const c = lerCache(user.id);
-      if (c) { papel = c.papel || papel; nome = c.nome || nome; ativo = c.ativo !== false; empresaId = c.empresaId || null; plataforma = !!c.plataforma; }
+      if (c) { papel = c.papel || papel; nome = c.nome || nome; ativo = c.ativo !== false; empresaId = c.empresaId || null; plataforma = !!c.plataforma; departamentoId = c.departamentoId || null; permissoes = c.permissoes || null; }
     }
-    usuario = { id: user.id, email: user.email, nome, papel, ativo, empresaId, plataforma };
+    usuario = { id: user.id, email: user.email, nome, papel, ativo, empresaId, plataforma, departamentoId, permissoes };
     return usuario;
+  }
+
+  // Permissões padrão por papel (usadas quando o usuário não tem 'permissoes' definidas).
+  const ACOES = ['criar_vistorias', 'ver_departamento', 'ver_todos', 'gerenciar_usuarios', 'gerenciar_locais', 'finalizar_exportar'];
+  function permsPadrao(u) {
+    const gestor = !!(u && (u.plataforma || u.papel === 'dev' || u.papel === 'admin'));
+    return {
+      criar_vistorias: true,
+      ver_departamento: gestor,
+      ver_todos: gestor,
+      gerenciar_usuarios: gestor,
+      gerenciar_locais: gestor,
+      finalizar_exportar: true,
+    };
+  }
+  // Permissão efetiva: usa o valor explícito do usuário; senão o padrão do papel.
+  function pode(acao) {
+    if (!usuario) return false;
+    if (usuario.plataforma || usuario.papel === 'dev') return true; // dev/plataforma: tudo
+    const p = usuario.permissoes;
+    if (p && Object.prototype.hasOwnProperty.call(p, acao)) return !!p[acao];
+    return !!permsPadrao(usuario)[acao];
   }
 
   // Restaura a sessão (offline-friendly). Retorna o usuário ou null.
@@ -100,5 +126,5 @@ const Auth = (() => {
   function ehPlataforma() { return !!(usuario && usuario.plataforma); }
   function onMudanca(cb) { client().auth.onAuthStateChange((ev) => cb(ev)); }
 
-  return { client, carregarSessao, entrar, sair, atual, ehAdmin, ehPlataforma, onMudanca };
+  return { client, carregarSessao, entrar, sair, atual, ehAdmin, ehPlataforma, onMudanca, pode, permsPadrao, ACOES };
 })();

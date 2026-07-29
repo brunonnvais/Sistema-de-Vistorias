@@ -4,7 +4,7 @@
  * ========================================================================= */
 
 const App = (() => {
-  const APP_VERSION = 'v29'; // marcador de versão (aparece no rodapé da home)
+  const APP_VERSION = 'v30'; // marcador de versão (aparece no rodapé da home)
   const root = () => document.getElementById('app');
   let atual = null; // vistoria carregada em memória
 
@@ -281,14 +281,19 @@ const App = (() => {
     if (partes[0] === 'config') return telaConfig();
     if (partes[0] === 'empresas') return Auth.ehPlataforma() ? telaEmpresas() : telaHome();
     if (partes[0] === 'todas') {
-      if (!Auth.ehAdmin()) return telaHome();
+      if (!(Auth.pode('ver_todos') || Auth.pode('ver_departamento'))) return telaHome();
       if (Auth.ehPlataforma() && !empresaAtiva) { toast('Escolha uma empresa para acessar'); return telaEmpresas(); }
       return telaTodas();
     }
     if (partes[0] === 'usuarios') {
-      if (!Auth.ehAdmin()) return telaHome();
+      if (!Auth.pode('gerenciar_usuarios')) return telaHome();
       if (Auth.ehPlataforma() && !empresaAtiva) { toast('Escolha uma empresa para acessar'); return telaEmpresas(); }
       return telaUsuarios();
+    }
+    if (partes[0] === 'departamentos') {
+      if (!Auth.pode('gerenciar_usuarios')) return telaHome();
+      if (Auth.ehPlataforma() && !empresaAtiva) { toast('Escolha uma empresa para acessar'); return telaEmpresas(); }
+      return telaDepartamentos();
     }
 
     if (partes[0] === 'v') {
@@ -414,14 +419,22 @@ const App = (() => {
                </div>`
             : ''
         }
-        <button class="btn btn-primary btn-block btn-lg" data-go="/nova">+ Nova vistoria</button>
         ${
-          Auth.ehAdmin()
-            ? `<div class="admin-grid">
-                 <button class="card hub-tile" data-go="/todas">🗂️<span>Todas as vistorias</span></button>
-                 <button class="card hub-tile" data-go="/usuarios">👥<span>Usuários</span></button>
-               </div>`
+          Auth.pode('criar_vistorias')
+            ? `<button class="btn btn-primary btn-block btn-lg" data-go="/nova">+ Nova vistoria</button>`
             : ''
+        }
+        ${
+          (() => {
+            const tiles = [];
+            if (Auth.pode('ver_todos') || Auth.pode('ver_departamento'))
+              tiles.push(`<button class="card hub-tile" data-go="/todas">🗂️<span>Todas as vistorias</span></button>`);
+            if (Auth.pode('gerenciar_usuarios')) {
+              tiles.push(`<button class="card hub-tile" data-go="/usuarios">👥<span>Usuários</span></button>`);
+              tiles.push(`<button class="card hub-tile" data-go="/departamentos">🏢<span>Departamentos</span></button>`);
+            }
+            return tiles.length ? `<div class="admin-grid">${tiles.join('')}</div>` : '';
+          })()
         }
         <h2 class="section-title">Minhas vistorias</h2>
         ${lista.length ? cards : '<p class="muted center">Nenhuma vistoria ainda. Crie a primeira.</p>'}
@@ -756,25 +769,28 @@ const App = (() => {
           <button class="card hub-tile" data-go="/v/${atual.id}/consideracoes">📝<span>Considerações</span></button>
           <button class="card hub-tile" data-go="/v/${atual.id}/assinaturas">✍️<span>Assinaturas</span></button>
           <button class="card hub-tile" data-go="/v/${atual.id}/cabecalho">⚙️<span>Cabeçalho</span></button>
-          <button class="card hub-tile" id="tile-pdf">📄<span>Gerar PDF</span></button>
+          ${Auth.pode('finalizar_exportar') ? `<button class="card hub-tile" id="tile-pdf">📄<span>Gerar PDF</span></button>` : ''}
         </div>
 
         <div class="hub-actions">
-          <button class="btn btn-ghost" id="btn-export">Exportar JSON</button>
-          <button class="btn btn-ghost" id="btn-finalizar">
-            ${finalizada ? 'Reabrir vistoria' : 'Finalizar vistoria'}</button>
+          ${Auth.pode('finalizar_exportar') ? `<button class="btn btn-ghost" id="btn-export">Exportar JSON</button>` : ''}
+          ${Auth.pode('finalizar_exportar') ? `<button class="btn btn-ghost" id="btn-finalizar">${finalizada ? 'Reabrir vistoria' : 'Finalizar vistoria'}</button>` : ''}
           <button class="btn btn-danger-ghost" id="btn-excluir">Excluir</button>
         </div>
       </main>`;
     bindGo();
     bindBack();
-    document.getElementById('tile-pdf').onclick = () => gerarPDF();
-    document.getElementById('btn-export').onclick = exportarJSON;
-    document.getElementById('btn-finalizar').onclick = async () => {
-      atual.status = finalizada ? 'em_andamento' : 'finalizada';
-      await persistir();
-      router();
-    };
+    const tilePdf = document.getElementById('tile-pdf');
+    if (tilePdf) tilePdf.onclick = () => gerarPDF();
+    const btnExport = document.getElementById('btn-export');
+    if (btnExport) btnExport.onclick = exportarJSON;
+    const btnFinalizar = document.getElementById('btn-finalizar');
+    if (btnFinalizar)
+      btnFinalizar.onclick = async () => {
+        atual.status = finalizada ? 'em_andamento' : 'finalizada';
+        await persistir();
+        router();
+      };
     document.getElementById('btn-excluir').onclick = async () => {
       if (!(await confirmar('Excluir esta vistoria definitivamente?', { titulo: 'Excluir vistoria', okLabel: 'Excluir', perigo: true }))) return;
       await DB.excluir(atual.id);
@@ -1743,9 +1759,10 @@ const App = (() => {
 
   /* --------------------------- ADMIN: USUÁRIOS ------------------------- */
   // Cria um usuário via Edge Function (nasce já confirmado; não derruba a sessão do admin).
-  async function criarUsuario(nome, email, senha, papel, empresaId) {
+  async function criarUsuario(nome, email, senha, papel, empresaId, departamentoId) {
     const body = { acao: 'criar', nome, email, senha, papel };
     if (empresaId) body.empresa_id = empresaId; // plataforma cria dentro da empresa selecionada
+    if (departamentoId) body.departamento_id = departamentoId;
     const { data, error } = await Auth.client().functions.invoke('admin-usuarios', { body });
     if (error) {
       let msg = error.message || 'Falha ao criar usuário';
@@ -1792,6 +1809,18 @@ const App = (() => {
       root().querySelector('main').innerHTML = '<p class="muted center">Erro ao carregar usuários.</p>';
       return;
     }
+    let departamentos = [];
+    try {
+      let qd = Auth.client().from('departamentos').select('*').order('nome');
+      const escid2 = escopoEmpresaId();
+      if (escid2) qd = qd.eq('empresa_id', escid2);
+      const { data: dd } = await qd;
+      departamentos = dd || [];
+    } catch (e) {}
+    const deptNome = (id) => (departamentos.find((d) => d.id === id) || {}).nome || '';
+    const optsDept = (sel) =>
+      `<option value="">— sem departamento —</option>` +
+      departamentos.map((d) => `<option value="${d.id}" ${d.id === sel ? 'selected' : ''}>${esc(d.nome)}</option>`).join('');
     const papeis = [
       ['vistoriador', 'Vistoriador'],
       ['admin', 'Administrador'],
@@ -1827,14 +1856,19 @@ const App = (() => {
           souDev && podeGerenciar
             ? `<button class="btn btn-danger-ghost btn-sm" data-excluir="${p.id}">Excluir</button>`
             : '';
+        const dNome = deptNome(p.departamento_id);
+        const btnPerm = podeGerenciar
+          ? `<button class="btn btn-outline btn-sm" data-perm="${p.id}">⚙ Permissões</button>`
+          : '';
         return `
       <div class="card user-row ${inativo ? 'inativo' : ''}">
         <div class="ur-info">
           <b>${esc(p.nome || p.email || '')}</b>${inativo ? ' <span class="badge badge-danger">Desativado</span>' : ''}
-          <div class="muted">${esc(p.email || '')} · ${esc(labelPapel(p.papel))}</div>
+          <div class="muted">${esc(p.email || '')} · ${esc(labelPapel(p.papel))}${dNome ? ' · 🏢 ' + esc(dNome) : ''}</div>
         </div>
         <div class="ur-acoes">
           ${selectPapel}
+          ${btnPerm}
           ${btnAtivo}
           ${btnExcluir}
         </div>
@@ -1852,12 +1886,20 @@ const App = (() => {
             ${assignaveis.map(([v, l]) => `<option value="${v}">${l}</option>`).join('')}
           </select>
         </label>
+        <label class="field"><span>Departamento</span>
+          <select id="nu-dept">${optsDept('')}</select>
+        </label>
         <button class="btn btn-primary btn-block" id="nu-criar">Criar usuário</button>
+        <p class="muted" style="margin-top:6px">As permissões nascem conforme o papel; ajuste depois em <b>⚙ Permissões</b>.</p>
         <p class="login-erro" id="nu-erro"></p>
       </section>
 
+      <div class="admin-grid" style="margin-bottom:6px">
+        <button class="card hub-tile" data-go="/departamentos">🏢<span>Departamentos</span></button>
+      </div>
       <h3 class="section-title">Usuários (${perfis.length})</h3>
       ${linhas || '<p class="muted center">Nenhum usuário.</p>'}`;
+    bindGo();
 
     document.getElementById('nu-criar').onclick = async () => {
       const nome = document.getElementById('nu-nome').value.trim();
@@ -1872,7 +1914,8 @@ const App = (() => {
       btn.disabled = true;
       btn.textContent = 'Criando...';
       try {
-        await criarUsuario(nome, email, senha, papel, escopoEmpresaId());
+        const deptId = document.getElementById('nu-dept').value || null;
+        await criarUsuario(nome, email, senha, papel, escopoEmpresaId(), deptId);
         toast('Usuário criado');
         telaUsuarios();
       } catch (e) {
@@ -1952,6 +1995,167 @@ const App = (() => {
           }
         };
       });
+
+    root()
+      .querySelectorAll('[data-perm]')
+      .forEach((b) => {
+        b.onclick = () => {
+          const p = perfis.find((x) => x.id === b.dataset.perm);
+          if (p) editarPermissoes(p, departamentos, optsDept);
+        };
+      });
+  }
+
+  // Editor de permissões + departamento de um usuário.
+  function editarPermissoes(p, departamentos, optsDept) {
+    const rotulos = {
+      criar_vistorias: 'Criar / editar vistorias',
+      ver_departamento: 'Ver vistorias do departamento',
+      ver_todos: 'Ver vistorias de todos',
+      gerenciar_usuarios: 'Gerenciar usuários e departamentos',
+      gerenciar_locais: 'Gerenciar locais',
+      finalizar_exportar: 'Finalizar, gerar PDF e exportar',
+    };
+    // valor atual: explícito do usuário; senão o padrão do papel
+    const padrao = Auth.permsPadrao({ papel: p.papel, plataforma: p.plataforma });
+    const atualPerms = {};
+    Auth.ACOES.forEach((a) => {
+      atualPerms[a] = p.permissoes && Object.prototype.hasOwnProperty.call(p.permissoes, a) ? !!p.permissoes[a] : !!padrao[a];
+    });
+    const back = _abrirModal(`
+      <h3 class="modal-titulo">Permissões · ${esc(p.nome || p.email || '')}</h3>
+      <label class="field"><span>Departamento</span>
+        <select id="pm-dept">${optsDept(p.departamento_id || '')}</select>
+      </label>
+      <span class="field-label">O que este usuário pode fazer</span>
+      <div class="perm-lista">
+        ${Auth.ACOES.map(
+          (a) => `<label class="perm-item"><span>${rotulos[a]}</span>
+            <input type="checkbox" data-acao="${a}" ${atualPerms[a] ? 'checked' : ''}></label>`
+        ).join('')}
+      </div>
+      <p class="login-erro" id="pm-erro"></p>
+      <div class="modal-acoes">
+        <button class="btn btn-ghost" data-m="cancel">Cancelar</button>
+        <button class="btn btn-primary" data-m="ok">Salvar</button>
+      </div>`);
+    back.querySelector('[data-m="cancel"]').onclick = () => _fecharModal(back);
+    back.querySelector('[data-m="ok"]').onclick = async () => {
+      const permissoes = {};
+      back.querySelectorAll('[data-acao]').forEach((c) => (permissoes[c.dataset.acao] = c.checked));
+      const departamento_id = back.querySelector('#pm-dept').value || null;
+      const btn = back.querySelector('[data-m="ok"]');
+      btn.disabled = true;
+      try {
+        const { error } = await Auth.client()
+          .from('perfis')
+          .update({ permissoes, departamento_id })
+          .eq('id', p.id);
+        if (error) throw error;
+        _fecharModal(back);
+        toast('Permissões salvas');
+        telaUsuarios();
+      } catch (e) {
+        btn.disabled = false;
+        back.querySelector('#pm-erro').textContent = 'Erro ao salvar (sem permissão?).';
+      }
+    };
+  }
+
+  /* --------------------- ADMIN: DEPARTAMENTOS ------------------------- */
+  async function telaDepartamentos() {
+    const emp = Auth.ehPlataforma() ? empresaAtiva : null;
+    const empId = escopoEmpresaId() || (Auth.atual() && Auth.atual().empresaId) || null;
+    root().innerHTML = `${barra(emp ? 'Departamentos · ' + emp.nome : 'Departamentos', '/usuarios')}<main class="container"><p class="muted center">Carregando...</p></main>`;
+    bindBack();
+    let deptos = [];
+    let perfis = [];
+    try {
+      let qd = Auth.client().from('departamentos').select('*').order('nome');
+      if (escopoEmpresaId()) qd = qd.eq('empresa_id', escopoEmpresaId());
+      const { data, error } = await qd;
+      if (error) throw error;
+      deptos = data || [];
+      let qp = Auth.client().from('perfis').select('departamento_id');
+      if (escopoEmpresaId()) qp = qp.eq('empresa_id', escopoEmpresaId());
+      const { data: pp } = await qp;
+      perfis = pp || [];
+    } catch (e) {
+      root().querySelector('main').innerHTML = '<p class="muted center">Erro ao carregar departamentos.</p>';
+      return;
+    }
+    const conta = (id) => perfis.filter((p) => p.departamento_id === id).length;
+    const linhas = deptos
+      .map(
+        (d) => `
+      <div class="card user-row">
+        <div class="ur-info"><b>🏢 ${esc(d.nome)}</b><div class="muted">${conta(d.id)} usuário(s)</div></div>
+        <div class="ur-acoes">
+          <button class="btn btn-ghost btn-sm" data-ren="${d.id}">Renomear</button>
+          <button class="btn btn-danger-ghost btn-sm" data-del="${d.id}">Excluir</button>
+        </div>
+      </div>`
+      )
+      .join('');
+    root().querySelector('main').innerHTML = `
+      <p class="muted">Cadastre os departamentos da empresa (ex.: Elétrica, Civil, Incêndio). Depois, em <b>Usuários → ⚙ Permissões</b>, vincule cada usuário ao seu departamento.</p>
+      <section class="card novo-user">
+        <h3>Novo departamento</h3>
+        ${campo('nd-nome', 'Nome do departamento', '', 'text', 'Ex.: Elétrica')}
+        <button class="btn btn-primary btn-block" id="nd-criar">Criar departamento</button>
+        <p class="login-erro" id="nd-erro"></p>
+      </section>
+      <h3 class="section-title">Departamentos (${deptos.length})</h3>
+      ${linhas || '<p class="muted center">Nenhum departamento ainda.</p>'}`;
+
+    document.getElementById('nd-criar').onclick = async () => {
+      const nome = document.getElementById('nd-nome').value.trim();
+      const erro = document.getElementById('nd-erro');
+      erro.textContent = '';
+      if (!nome) return (erro.textContent = 'Informe o nome do departamento.');
+      if (!empId) return (erro.textContent = 'Empresa não identificada.');
+      const btn = document.getElementById('nd-criar');
+      btn.disabled = true;
+      try {
+        const { error } = await Auth.client().from('departamentos').insert({ nome, empresa_id: empId });
+        if (error) throw error;
+        toast('Departamento criado');
+        telaDepartamentos();
+      } catch (e) {
+        btn.disabled = false;
+        erro.textContent = 'Erro ao criar (sem permissão?).';
+      }
+    };
+    root().querySelectorAll('[data-ren]').forEach((b) => {
+      b.onclick = async () => {
+        const d = deptos.find((x) => x.id === b.dataset.ren);
+        const nome = await pedirTexto('Novo nome do departamento:', { titulo: 'Renomear', valor: d ? d.nome : '' });
+        if (!nome) return;
+        try {
+          const { error } = await Auth.client().from('departamentos').update({ nome }).eq('id', b.dataset.ren);
+          if (error) throw error;
+          toast('Renomeado');
+          telaDepartamentos();
+        } catch (e) {
+          toast('Erro ao renomear');
+        }
+      };
+    });
+    root().querySelectorAll('[data-del]').forEach((b) => {
+      b.onclick = async () => {
+        if (conta(b.dataset.del) > 0)
+          return toast('Há usuários neste departamento. Reatribua-os antes de excluir.');
+        if (!(await confirmar('Excluir este departamento?', { titulo: 'Excluir departamento', okLabel: 'Excluir', perigo: true }))) return;
+        try {
+          const { error } = await Auth.client().from('departamentos').delete().eq('id', b.dataset.del);
+          if (error) throw error;
+          toast('Departamento excluído');
+          telaDepartamentos();
+        } catch (e) {
+          toast('Erro ao excluir');
+        }
+      };
+    });
   }
 
   /* --------------------- PLATAFORMA: EMPRESAS -------------------------- */
