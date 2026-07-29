@@ -113,7 +113,15 @@
       "Bash(curl -s \"https://vistoria-vs.vercel.app/sw.js?t=$\\(date +%s\\)\")",
       "Bash(python -c \"import json;json.load\\(open\\('manifest.json'\\)\\)\")",
       "Bash(node --check sw.js)",
-      "Bash(cat)"
+      "Bash(cat)",
+      "Bash(curl -s -X POST https://api.supabase.com/v1/projects/cvyzjyopuptncgkosjvb/database/query -H 'Authorization: Bearer sbp_31f06809c6f7fc972016429a8c1da52637e51e37' -H 'Content-Type: application/json' -d '{\"query\":\"select nome, \\(logo is not null\\) as tem_logo, length\\(logo\\) as tam, left\\(coalesce\\(logo,'\\\\'''\\\\''\\),30\\) as inicio from public.empresas order by nome;\"}')",
+      "Bash(curl -s -X POST https://api.supabase.com/v1/projects/cvyzjyopuptncgkosjvb/database/query -H 'Authorization: Bearer sbp_31f06809c6f7fc972016429a8c1da52637e51e37' -H 'Content-Type: application/json' -d '{\"query\":\"select email, papel, plataforma, empresa_id from public.perfis order by plataforma desc, email;\"}')",
+      "Bash(curl -s -X POST https://api.supabase.com/v1/projects/cvyzjyopuptncgkosjvb/database/query -H 'Authorization: Bearer sbp_31f06809c6f7fc972016429a8c1da52637e51e37' -H 'Content-Type: application/json' -d '{\"query\":\"select polname, cmd, pg_get_expr\\(polqual, polrelid\\) as using_expr, pg_get_expr\\(polwithcheck, polrelid\\) as check_expr from pg_policy where polrelid = '\\\\''public.empresas'\\\\''::regclass;\"}')",
+      "Bash(curl -s -X POST https://api.supabase.com/v1/projects/cvyzjyopuptncgkosjvb/database/query -H 'Authorization: Bearer sbp_31f06809c6f7fc972016429a8c1da52637e51e37' -H 'Content-Type: application/json' -d '{\"query\":\"select polname, polcmd, pg_get_expr\\(polqual, polrelid\\) as using_expr, pg_get_expr\\(polwithcheck, polrelid\\) as check_expr from pg_policy where polrelid = '\\\\''public.empresas'\\\\''::regclass;\"}')",
+      "Bash(curl -s -X POST https://api.supabase.com/v1/projects/cvyzjyopuptncgkosjvb/database/query -H 'Authorization: Bearer sbp_31f06809c6f7fc972016429a8c1da52637e51e37' -H 'Content-Type: application/json' -d '{\"query\":\"update public.empresas set logo='\\\\''data:image/jpeg;base64,TESTE123'\\\\'' where nome like '\\\\''Serbom%'\\\\'' returning nome, length\\(logo\\) as tam;\"}')",
+      "Bash(git revert *)",
+      "Bash(git stash *)",
+      "Bash(python -c \"import json;json.load\\(open\\('.claude/settings.json'\\)\\);print\\('JSON valido'\\)\")"
     ],
     "additionalDirectories": [
       "\\tmp"

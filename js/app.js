@@ -4,7 +4,7 @@
  * ========================================================================= */
 
 const App = (() => {
-  const APP_VERSION = 'v28'; // marcador de versão (aparece no rodapé da home)
+  const APP_VERSION = 'v29'; // marcador de versão (aparece no rodapé da home)
   const root = () => document.getElementById('app');
   let atual = null; // vistoria carregada em memória
 
@@ -786,7 +786,9 @@ const App = (() => {
   /* ----------------------- REGISTRAR / EDITAR ITEM ---------------------- */
   // Estado temporário do formulário de item.
   let rascunho = null;
-  let grupoAlvoFoto = null; // grupo destino ao adicionar fotos (null = novo grupo)
+  let grupoAlvoFoto = null; // entrada destino ao adicionar fotos (null = nova entrada)
+  let fotoAddMode = 'individual'; // 'individual' (1 foto/entrada) | 'grupo' (mesma coisa)
+  let ctxNovoItem = null; // { sistema, area } p/ pré-preencher ao criar subárea numa área
 
   function telaItem(itemId) {
     const existente = itemId
@@ -812,6 +814,12 @@ const App = (() => {
     // normaliza fotos (formato antigo) para grupos e remove a lista antiga
     rascunho.gruposFoto = gruposDeItem(rascunho);
     delete rascunho.fotos;
+    // pré-preenche sistema+área quando veio de "+ Subárea nesta área"
+    if (!existente && ctxNovoItem) {
+      rascunho.sistema = ctxNovoItem.sistema || '';
+      rascunho.area = ctxNovoItem.area || '';
+      ctxNovoItem = null;
+    }
 
     root().innerHTML = `
       ${barra(existente ? 'Editar item' : 'Novo item', `/v/${atual.id}`)}
@@ -835,10 +843,13 @@ const App = (() => {
 
         <section class="bloco">
           <h3>4 · Fotos</h3>
-          <p class="muted" style="margin:-2px 0 10px">Agrupe fotos do mesmo ponto/problema. A descrição fica embaixo do grupo e a bolinha de risco aparece em cada foto.</p>
+          <p class="muted" style="margin:-2px 0 10px">Cada foto precisa de <b>descrição</b> e <b>criticidade</b>. Se forem várias fotos da <b>mesma coisa</b>, use “Mesma coisa” para uma descrição só.</p>
           <div id="fotos-row"></div>
           <input type="file" id="inp-foto" accept="image/*" capture="environment" multiple hidden>
-          <button type="button" class="btn btn-foto btn-block btn-lg" id="btn-novo-grupo">📷 Novo grupo de fotos</button>
+          <div class="row" style="gap:8px">
+            <button type="button" class="btn btn-foto btn-lg" id="btn-add-fotos">📷 Adicionar fotos</button>
+            <button type="button" class="btn btn-ghost btn-lg" id="btn-add-grupo">🔗 Mesma coisa</button>
+          </div>
         </section>
 
         <section class="bloco">
@@ -966,11 +977,17 @@ const App = (() => {
       blocoSub.hidden = true;
     }
 
-    // Fotos (agrupadas)
+    // Fotos (cada foto = uma entrada com descrição+risco; "mesma coisa" agrupa)
     renderFotos();
     grupoAlvoFoto = null;
-    document.getElementById('btn-novo-grupo').onclick = () => {
-      grupoAlvoFoto = null; // novo grupo
+    document.getElementById('btn-add-fotos').onclick = () => {
+      grupoAlvoFoto = null;
+      fotoAddMode = 'individual'; // cada foto vira uma entrada própria
+      document.getElementById('inp-foto').click();
+    };
+    document.getElementById('btn-add-grupo').onclick = () => {
+      grupoAlvoFoto = null;
+      fotoAddMode = 'grupo'; // fotos da mesma coisa → uma entrada só
       document.getElementById('inp-foto').click();
     };
     document.getElementById('inp-foto').onchange = async (e) => {
@@ -978,16 +995,22 @@ const App = (() => {
       toast('Processando foto...');
       try {
         const urls = await ImageUtil.comprimirVarios(e.target.files);
-        if (grupoAlvoFoto == null || !rascunho.gruposFoto[grupoAlvoFoto]) {
-          rascunho.gruposFoto.push({ fotos: urls, descricao: '', risco: null });
+        if (grupoAlvoFoto != null && rascunho.gruposFoto[grupoAlvoFoto]) {
+          rascunho.gruposFoto[grupoAlvoFoto].fotos.push(...urls); // + nesta entrada
+        } else if (fotoAddMode === 'grupo') {
+          rascunho.gruposFoto.push({ fotos: urls, descricao: '', risco: null }); // mesma coisa
         } else {
-          rascunho.gruposFoto[grupoAlvoFoto].fotos.push(...urls);
+          urls.forEach((u) => rascunho.gruposFoto.push({ fotos: [u], descricao: '', risco: null })); // individuais
         }
+        // abre o editor da entrada recém-criada quando for uma só (agiliza preencher)
         renderFotos();
+        if (grupoAlvoFoto == null && (fotoAddMode === 'grupo' || urls.length === 1))
+          editarGrupo(rascunho.gruposFoto.length - 1);
       } catch (err) {
         toast('Erro ao processar foto');
       }
       grupoAlvoFoto = null;
+      fotoAddMode = 'individual';
       e.target.value = '';
     };
 
@@ -1057,38 +1080,44 @@ const App = (() => {
     if (!row) return;
     const grupos = rascunho.gruposFoto || [];
     if (!grupos.length) {
-      row.innerHTML = '<p class="muted center" style="padding:6px 0">Nenhuma foto ainda. Toque em “Novo grupo de fotos”.</p>';
+      row.innerHTML = '<p class="muted center" style="padding:6px 0">Nenhuma foto ainda. Toque em “Adicionar fotos”.</p>';
       return;
     }
     row.innerHTML = grupos
       .map((g, gi) => {
         const cor = g.risco ? GRAUS_RISCO[g.risco].cor : '';
+        const multi = g.fotos.length > 1;
         const thumbs = g.fotos
           .map(
             (u, fi) => `<div class="foto-thumb">
               <img src="${u}">
-              <span class="foto-coord">${gi + 1}.${fi + 1}</span>
+              ${multi ? `<span class="foto-coord">${fi + 1}</span>` : ''}
               ${g.risco ? `<span class="foto-risco" style="background:${cor}"></span>` : ''}
               <button class="foto-del" data-delfoto="${gi}:${fi}">✕</button>
             </div>`
           )
           .join('');
+        const rotulo = multi ? `Grupo · ${g.fotos.length} fotos (mesma coisa)` : `Foto ${gi + 1}`;
         const riscoTag = g.risco
           ? `<span class="gf-risco" style="background:${cor}">${GRAUS_RISCO[g.risco].label}</span>`
-          : '<span class="muted" style="font-size:.8rem">sem risco</span>';
+          : '';
+        const completo = g.descricao && g.descricao.trim() && g.risco;
+        const legendaTxt = completo
+          ? esc(g.descricao)
+          : '⚠ Toque para descrever e definir a criticidade (obrigatório)';
         return `
-      <div class="grupo-foto">
+      <div class="grupo-foto${completo ? '' : ' gf-incompleto'}">
         <div class="gf-head">
-          <span class="gf-tag">Grupo ${gi + 1}</span>
+          <span class="gf-tag">${rotulo}</span>
           ${riscoTag}
-          <button class="btn btn-danger-ghost btn-sm gf-del" data-delgrupo="${gi}">Excluir grupo</button>
+          <button class="btn btn-danger-ghost btn-sm gf-del" data-delgrupo="${gi}">Excluir</button>
         </div>
         <div class="fotos-row">
           ${thumbs}
-          <button class="foto-add" data-addfoto="${gi}" title="Adicionar foto a este grupo">＋</button>
+          <button class="foto-add" data-addfoto="${gi}" title="Adicionar foto (mesma coisa)">＋</button>
         </div>
         <button class="gf-legenda" data-editg="${gi}">
-          <span class="gfl-txt ${g.descricao ? '' : 'vazio'}">${g.descricao ? esc(g.descricao) : 'Toque para descrever este grupo e definir o risco…'}</span>
+          <span class="gfl-txt ${completo ? '' : 'vazio'}">${legendaTxt}</span>
           <span class="gfl-edit">✎</span>
         </button>
       </div>`;
@@ -1124,37 +1153,47 @@ const App = (() => {
     });
   }
 
-  // Editor de um GRUPO de fotos: descrição única + risco (bolinha em cada foto).
+  // Editor de uma ENTRADA de foto(s): descrição + criticidade OBRIGATÓRIAS.
   function editarGrupo(gi) {
     const g = rascunho.gruposFoto[gi];
     if (!g) return;
     let risco = g.risco || null;
+    const multi = g.fotos.length > 1;
     const back = _abrirModal(`
-      <h3 class="modal-titulo">Grupo ${gi + 1} · ${g.fotos.length} foto(s)</h3>
+      <h3 class="modal-titulo">${multi ? 'Grupo · ' + g.fotos.length + ' fotos (mesma coisa)' : 'Descrição da foto'}</h3>
       <div class="gf-preview">${g.fotos.slice(0, 4).map((u) => `<img src="${u}">`).join('')}</div>
-      <label class="field"><span>Descrição do grupo</span>
-        <textarea id="ge-desc" rows="3" placeholder="Ex.: Trinca estrutural na viga principal (vista de 3 ângulos)">${esc(g.descricao || '')}</textarea>
+      <label class="field"><span>Descrição ${multi ? 'do grupo' : 'da foto'} *</span>
+        <textarea id="ge-desc" rows="3" placeholder="Ex.: Trinca estrutural na viga">${esc(g.descricao || '')}</textarea>
       </label>
-      <span class="field-label">Risco (bolinha em cada foto)</span>
+      <span class="field-label">Criticidade * (bolinha em cada foto)</span>
       <div class="chips" id="ge-risco">
-        <button class="chip" data-r="">Nenhum</button>
         ${Object.keys(GRAUS_RISCO)
           .map((k) => `<button class="chip" data-r="${k}" style="--c:${GRAUS_RISCO[k].cor}">${GRAUS_RISCO[k].label}</button>`)
           .join('')}
       </div>
+      <p class="login-erro" id="ge-erro"></p>
       <div class="modal-acoes">
-        <button class="btn btn-ghost" data-m="cancel">Cancelar</button>
+        <button class="btn btn-danger-ghost" data-m="del">Excluir</button>
         <button class="btn btn-primary" data-m="ok">Salvar</button>
       </div>`);
     const pinta = () =>
-      back.querySelectorAll('#ge-risco .chip').forEach((c) => c.classList.toggle('sel', (c.dataset.r || null) === risco));
+      back.querySelectorAll('#ge-risco .chip').forEach((c) => c.classList.toggle('sel', c.dataset.r === risco));
     pinta();
     back.querySelectorAll('#ge-risco .chip').forEach((c) => {
-      c.onclick = () => { risco = c.dataset.r || null; pinta(); };
+      c.onclick = () => { risco = c.dataset.r; pinta(); };
     });
-    back.querySelector('[data-m="cancel"]').onclick = () => _fecharModal(back);
+    back.querySelector('[data-m="del"]').onclick = () => {
+      rascunho.gruposFoto.splice(gi, 1);
+      _fecharModal(back);
+      renderFotos();
+    };
     back.querySelector('[data-m="ok"]').onclick = () => {
-      g.descricao = back.querySelector('#ge-desc').value.trim();
+      const d = back.querySelector('#ge-desc').value.trim();
+      if (!d || !risco) {
+        back.querySelector('#ge-erro').textContent = 'Descrição e criticidade são obrigatórias.';
+        return;
+      }
+      g.descricao = d;
       g.risco = risco;
       _fecharModal(back);
       renderFotos();
@@ -1216,6 +1255,21 @@ const App = (() => {
     if (!rascunho.area) return toast('Selecione a área');
     if (!rascunho.descricao.trim() && contarFotos(rascunho) === 0)
       return toast('Adicione uma foto ou descrição');
+    // Toda foto/grupo precisa de descrição + criticidade.
+    const incompleta = (rascunho.gruposFoto || []).findIndex(
+      (g) => !(g.descricao && g.descricao.trim()) || !g.risco
+    );
+    if (incompleta >= 0) {
+      renderFotos();
+      return toast(`Foto ${incompleta + 1}: falta descrição ou criticidade`);
+    }
+    // Deriva o risco do item pela maior criticidade das fotos (para resumo/PDF).
+    const ordem = { Minimo: 1, Medio: 2, Critico: 3 };
+    let maior = null;
+    (rascunho.gruposFoto || []).forEach((g) => {
+      if (g.risco && (!maior || ordem[g.risco] > ordem[maior])) maior = g.risco;
+    });
+    if (maior) rascunho.grauRisco = maior;
     const idx = atual.itens.findIndex((i) => i.id === rascunho.id);
     if (idx >= 0) atual.itens[idx] = rascunho;
     else atual.itens.push(rascunho);
@@ -1225,46 +1279,64 @@ const App = (() => {
     else nav('/v/' + atual.id);
   }
 
-  /* ---------------------------- LISTA DE ITENS -------------------------- */
+  /* ---------------------- ÁREAS → SUBÁREAS → FOTOS --------------------- */
   function telaListaItens() {
-    const nums = numerarItens(atual);
-    const porSistema = {};
+    // árvore: sistema → área → [subáreas/itens]
+    const arvore = {};
     atual.itens.forEach((it) => {
-      (porSistema[it.sistema] = porSistema[it.sistema] || []).push(it);
+      const s = it.sistema;
+      const a = it.area || '(sem área)';
+      arvore[s] = arvore[s] || {};
+      (arvore[s][a] = arvore[s][a] || []).push(it);
     });
     const blocos = Object.keys(SISTEMAS)
-      .filter((s) => porSistema[s])
+      .filter((s) => arvore[s])
       .map((s) => {
-        const linhas = porSistema[s]
-          .map((it) => {
-            const g = GRAUS_RISCO[it.grauRisco];
-            return `
-            <div class="item-row" data-go="/v/${atual.id}/item/${it.id}">
-              <div class="ir-num">${nums[it.id]}</div>
-              ${primeiraFotoUrl(it) ? `<img class="ir-foto" src="${primeiraFotoUrl(it)}">` : '<div class="ir-foto vazio">—</div>'}
-              <div class="ir-info">
-                <div class="ir-sub">${esc(rotuloAreaSub(it))}</div>
-                <div class="ir-desc">${esc((it.descricao || '').slice(0, 70))}</div>
-              </div>
-              <div class="ir-tags">
+        const areas = Object.keys(arvore[s])
+          .map((a) => {
+            const linhas = arvore[s][a]
+              .map((it) => {
+                const g = GRAUS_RISCO[it.grauRisco];
+                const nf = contarFotos(it);
+                return `
+              <div class="sub-row" data-go="/v/${atual.id}/item/${it.id}">
+                ${primeiraFotoUrl(it) ? `<img class="ir-foto" src="${primeiraFotoUrl(it)}">` : '<div class="ir-foto vazio">—</div>'}
+                <div class="ir-info">
+                  <div class="ir-sub">${esc(it.subarea || '(sem subárea)')}</div>
+                  <div class="ir-desc">${nf} foto(s)${it.situacao === 'Conforme' ? ' · Conforme' : ''}</div>
+                </div>
                 <span class="tag" style="--c:${g.cor}">${g.label}</span>
-                <span class="tag-sit ${it.situacao === 'Conforme' ? 'ok' : 'nc'}">${it.situacao === 'Conforme' ? 'C' : 'NC'}</span>
-              </div>
+              </div>`;
+              })
+              .join('');
+            return `
+            <div class="area-bloco">
+              <div class="area-titulo">📁 ${esc(a)}</div>
+              ${linhas}
+              <button class="btn btn-ghost btn-sm sub-add" data-sistema="${esc(s)}" data-area="${esc(a)}">+ Subárea nesta área</button>
             </div>`;
           })
           .join('');
-        return `<h3 class="sis-titulo" style="--c:${SISTEMAS[s].cor}">${esc(SISTEMAS[s].label)}</h3>${linhas}`;
+        return `<h3 class="sis-titulo" style="--c:${SISTEMAS[s].cor}">${esc(SISTEMAS[s].label)}</h3>${areas}`;
       })
       .join('');
 
     root().innerHTML = `
-      ${barra('Itens registrados', `/v/${atual.id}`)}
+      ${barra('Áreas e subáreas', `/v/${atual.id}`)}
       <main class="container">
-        ${atual.itens.length ? blocos : '<p class="muted center">Nenhum item ainda.</p>'}
-        <button class="btn btn-primary btn-block btn-lg" data-go="/v/${atual.id}/item">+ Registrar item</button>
+        <p class="muted">Toque numa <b>subárea</b> para ver/adicionar as fotos dela. As fotos ficam presas à subárea — não misturam.</p>
+        ${atual.itens.length ? blocos : '<p class="muted center">Nenhuma área ainda.</p>'}
+        <button class="btn btn-primary btn-block btn-lg" data-go="/v/${atual.id}/item">+ Nova área / subárea</button>
       </main>`;
     bindGo();
     bindBack();
+    root().querySelectorAll('.sub-add').forEach((b) => {
+      b.onclick = (e) => {
+        e.stopPropagation();
+        ctxNovoItem = { sistema: b.dataset.sistema, area: b.dataset.area };
+        nav('/v/' + atual.id + '/item');
+      };
+    });
   }
 
   /* ------------------------------ DASHBOARD ----------------------------- */
