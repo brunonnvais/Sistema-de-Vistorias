@@ -4,7 +4,7 @@
  * ========================================================================= */
 
 const App = (() => {
-  const APP_VERSION = 'v32'; // marcador de versão (aparece no rodapé da home)
+  const APP_VERSION = 'v33'; // marcador de versão (aparece no rodapé da home)
   const root = () => document.getElementById('app');
   let atual = null; // vistoria carregada em memória
 
@@ -815,27 +815,77 @@ const App = (() => {
   let fotoAddMode = 'individual'; // 'individual' (1 foto/entrada) | 'grupo' (mesma coisa)
   let ctxNovoItem = null; // { sistema, area } p/ pré-preencher ao criar subárea numa área
 
+  function itemVazio(sistema, area, subarea) {
+    return {
+      id: uid(),
+      sistema: sistema || '',
+      area: area || '',
+      subarea: subarea || '',
+      gruposFoto: [],
+      situacao: 'NaoConforme',
+      descricao: '',
+      grauRisco: 'Medio',
+      probabilidade: null,
+      severidade: null,
+      responsabilidade: 'VS',
+      categoria: null,
+      criadoEm: new Date().toISOString(),
+    };
+  }
+
+  // Grava o rascunho atual em atual.itens (deriva o risco pela maior criticidade das fotos).
+  function salvarRascunhoAtual() {
+    const ordem = { Minimo: 1, Medio: 2, Critico: 3 };
+    let maior = null;
+    (rascunho.gruposFoto || []).forEach((g) => {
+      if (g.risco && (!maior || ordem[g.risco] > ordem[maior])) maior = g.risco;
+    });
+    if (maior) rascunho.grauRisco = maior;
+    const idx = atual.itens.findIndex((i) => i.id === rascunho.id);
+    if (idx >= 0) atual.itens[idx] = JSON.parse(JSON.stringify(rascunho));
+    else atual.itens.push(JSON.parse(JSON.stringify(rascunho)));
+  }
+
+  // Salva a subárea atual (se tiver fotos completas) antes de trocar de local.
+  // Retorna false se houver foto incompleta (bloqueia a troca).
+  async function guardarSubareaAtual() {
+    if (rascunho.subarea && contarFotos(rascunho) > 0) {
+      const incompleta = (rascunho.gruposFoto || []).some((g) => !(g.descricao && g.descricao.trim()) || !g.risco);
+      if (incompleta) {
+        toast('Complete a descrição e a criticidade das fotos antes de trocar.');
+        return false;
+      }
+      salvarRascunhoAtual();
+      await persistir();
+    }
+    return true;
+  }
+
+  // Troca a subárea SEM misturar fotos: salva a subárea atual e carrega as fotos
+  // da subárea escolhida (ou começa vazia).
+  async function trocarSubarea(nova) {
+    if (nova === rascunho.subarea) { rascunho.subarea = ''; return renderItemForm(null); }
+    // ainda sem subárea definida: apenas rotula as fotos atuais
+    if (!rascunho.subarea) { rascunho.subarea = nova; return renderItemForm(null); }
+    if (!(await guardarSubareaAtual())) return;
+    const alvo = atual.itens.find(
+      (i) => i.id !== rascunho.id && i.sistema === rascunho.sistema && i.area === rascunho.area && i.subarea === nova
+    );
+    if (alvo) {
+      rascunho = JSON.parse(JSON.stringify(alvo));
+      rascunho.gruposFoto = gruposDeItem(rascunho);
+      delete rascunho.fotos;
+    } else {
+      rascunho = itemVazio(rascunho.sistema, rascunho.area, nova);
+    }
+    renderItemForm(alvo || null);
+  }
+
   function telaItem(itemId) {
     const existente = itemId
       ? atual.itens.find((i) => i.id === itemId)
       : null;
-    rascunho = existente
-      ? JSON.parse(JSON.stringify(existente))
-      : {
-          id: uid(),
-          sistema: '',
-          area: '',
-          subarea: '',
-          gruposFoto: [],
-          situacao: 'NaoConforme',
-          descricao: '',
-          grauRisco: 'Medio',
-          probabilidade: null,
-          severidade: null,
-          responsabilidade: 'VS',
-          categoria: null,
-          criadoEm: new Date().toISOString(),
-        };
+    rascunho = existente ? JSON.parse(JSON.stringify(existente)) : itemVazio();
     // normaliza fotos (formato antigo) para grupos e remove a lista antiga
     rascunho.gruposFoto = gruposDeItem(rascunho);
     delete rascunho.fotos;
@@ -919,11 +969,11 @@ const App = (() => {
         data-sis="${s}" style="--c:${SISTEMAS[s].cor}">${esc(SISTEMAS[s].label)}</button>`
     ).join('');
     gs.querySelectorAll('[data-sis]').forEach((b) => {
-      b.onclick = () => {
-        rascunho.sistema = b.dataset.sis;
-        rascunho.area = '';
-        rascunho.subarea = '';
-        renderItemForm(existente);
+      b.onclick = async () => {
+        if (b.dataset.sis === rascunho.sistema) return;
+        if (!(await guardarSubareaAtual())) return; // não mistura fotos entre locais
+        rascunho = itemVazio(b.dataset.sis, '', '');
+        renderItemForm(null);
       };
     });
 
@@ -939,23 +989,24 @@ const App = (() => {
         )
         .join('');
       contA.querySelectorAll('[data-area]').forEach((b) => {
-        b.onclick = () => {
-          rascunho.area = b.dataset.area;
-          rascunho.subarea = '';
-          renderItemForm(existente);
+        b.onclick = async () => {
+          if (b.dataset.area === rascunho.area) return;
+          if (!(await guardarSubareaAtual())) return; // não mistura fotos entre áreas
+          rascunho = itemVazio(rascunho.sistema, b.dataset.area, '');
+          renderItemForm(null);
         };
       });
       document.getElementById('add-area').onclick = async () => {
         const nome = await pedirTexto('Nome da nova área:', { titulo: 'Nova área', placeholder: 'Ex.: Subestação' });
         if (!nome) return;
+        if (!(await guardarSubareaAtual())) return;
         const sis = rascunho.sistema;
         atual.areasCustom = atual.areasCustom || {};
         atual.areasCustom[sis] = atual.areasCustom[sis] || [];
         if (!areasDe(atual, sis).includes(nome)) atual.areasCustom[sis].push(nome);
-        rascunho.area = nome;
-        rascunho.subarea = '';
-        persistir();
-        renderItemForm(existente);
+        rascunho = itemVazio(sis, nome, '');
+        await persistir();
+        renderItemForm(null);
       };
     } else {
       blocoArea.hidden = true;
@@ -976,10 +1027,7 @@ const App = (() => {
             .join('')
         : '<span class="muted">Nenhuma subárea nesta área. Crie uma se precisar detalhar.</span>';
       cont.querySelectorAll('[data-sub]').forEach((b) => {
-        b.onclick = () => {
-          rascunho.subarea = rascunho.subarea === b.dataset.sub ? '' : b.dataset.sub;
-          renderItemForm(existente);
-        };
+        b.onclick = () => trocarSubarea(b.dataset.sub);
       });
       document.getElementById('add-subarea').onclick = async () => {
         const nome = await pedirTexto('Nome da nova subárea:', {
@@ -994,9 +1042,8 @@ const App = (() => {
         if (Array.isArray(atual.subareasCustom[sis])) atual.subareasCustom[sis] = {};
         atual.subareasCustom[sis][ar] = atual.subareasCustom[sis][ar] || [];
         if (!atual.subareasCustom[sis][ar].includes(nome)) atual.subareasCustom[sis][ar].push(nome);
-        rascunho.subarea = nome;
-        persistir();
-        renderItemForm(existente);
+        await persistir();
+        trocarSubarea(nome); // abre a nova subárea sem herdar as fotos da anterior
       };
     } else {
       blocoSub.hidden = true;
