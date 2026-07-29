@@ -65,13 +65,14 @@ const Auth = (() => {
   }
 
   // Permissões padrão por papel (usadas quando o usuário não tem 'permissoes' definidas).
-  const ACOES = ['criar_vistorias', 'ver_departamento', 'ver_todos', 'gerenciar_usuarios', 'gerenciar_locais', 'finalizar_exportar'];
+  const ACOES = ['criar_vistorias', 'ver_departamento', 'ver_todos', 'gestor_departamento', 'gerenciar_usuarios', 'gerenciar_locais', 'finalizar_exportar'];
   function permsPadrao(u) {
     const gestor = !!(u && (u.plataforma || u.papel === 'dev' || u.papel === 'admin'));
     return {
       criar_vistorias: true,
       ver_departamento: gestor,
       ver_todos: gestor,
+      gestor_departamento: false, // opt-in: cria usuários só do próprio departamento
       gerenciar_usuarios: gestor,
       gerenciar_locais: gestor,
       finalizar_exportar: true,

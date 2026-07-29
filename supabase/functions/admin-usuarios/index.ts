@@ -32,12 +32,14 @@ Deno.serve(async (req) => {
     const admin = createClient(url, serviceKey);
     const { data: perfil } = await admin
       .from('perfis')
-      .select('papel, empresa_id, plataforma')
+      .select('papel, empresa_id, plataforma, departamento_id, permissoes')
       .eq('id', uid)
       .single();
     const papel = perfil?.papel;
     const empresaId = perfil?.empresa_id;
     const plataforma = !!perfil?.plataforma;
+    const departamentoId = perfil?.departamento_id ?? null;
+    const ehGestor = !!(perfil?.permissoes && perfil.permissoes.gestor_departamento);
 
     const body = await req.json().catch(() => ({}));
     const acao = body?.acao;
@@ -65,24 +67,28 @@ Deno.serve(async (req) => {
 
     // ---- criar usuário na mesma empresa ----
     if (acao === 'criar') {
-      if (!(plataforma || papel === 'admin' || papel === 'dev')) return json({ error: 'Sem permissão' }, 403);
+      const gestorPuro = ehGestor && !(plataforma || papel === 'admin' || papel === 'dev');
+      if (!(plataforma || papel === 'admin' || papel === 'dev' || ehGestor)) return json({ error: 'Sem permissão' }, 403);
+      if (gestorPuro && !departamentoId) return json({ error: 'Gestor sem departamento definido' }, 400);
       const { email, senha, nome, papel: novoPapel } = body;
       if (!email || !senha) return json({ error: 'email e senha obrigatórios' }, 400);
-      if (papel === 'admin' && (novoPapel || 'vistoriador') !== 'vistoriador') {
-        return json({ error: 'Administrador só pode criar vistoriadores' }, 403);
+      // admin e gestor só criam vistoriadores
+      if ((papel === 'admin' || gestorPuro) && (novoPapel || 'vistoriador') !== 'vistoriador') {
+        return json({ error: 'Sem permissão para criar este papel' }, 403);
       }
       const { data, error } = await admin.auth.admin.createUser({
         email, password: senha, email_confirm: true, user_metadata: { nome },
       });
       if (error) return json({ error: error.message }, 400);
       const novoId = data.user?.id;
-      // Plataforma pode criar dentro da empresa selecionada; demais usam a própria empresa.
-      const alvoEmpresa = (plataforma && body.empresa_id) ? body.empresa_id : empresaId;
+      // Plataforma pode escolher a empresa; gestor herda empresa+departamento próprios.
+      const alvoEmpresa = gestorPuro ? empresaId : ((plataforma && body.empresa_id) ? body.empresa_id : empresaId);
+      const alvoDepto = gestorPuro ? departamentoId : (body.departamento_id || null);
       if (novoId) {
         const patch: Record<string, unknown> = {
-          nome, papel: novoPapel || 'vistoriador', criado_por: uid, empresa_id: alvoEmpresa,
+          nome, papel: gestorPuro ? 'vistoriador' : (novoPapel || 'vistoriador'), criado_por: uid, empresa_id: alvoEmpresa,
         };
-        if (body.departamento_id) patch.departamento_id = body.departamento_id;
+        if (alvoDepto) patch.departamento_id = alvoDepto;
         await admin.from('perfis').update(patch).eq('id', novoId);
       }
       return json({ ok: true, id: novoId });

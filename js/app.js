@@ -4,7 +4,7 @@
  * ========================================================================= */
 
 const App = (() => {
-  const APP_VERSION = 'v31'; // marcador de versão (aparece no rodapé da home)
+  const APP_VERSION = 'v32'; // marcador de versão (aparece no rodapé da home)
   const root = () => document.getElementById('app');
   let atual = null; // vistoria carregada em memória
 
@@ -296,8 +296,10 @@ const App = (() => {
       return telaDepartamentos();
     }
     if (partes[0] === 'departamento') {
-      if (!Auth.pode('gerenciar_usuarios')) return telaHome();
-      if (Auth.ehPlataforma() && !empresaAtiva) { toast('Escolha uma empresa para acessar'); return telaEmpresas(); }
+      const u = Auth.atual() || {};
+      const gestorProprio = Auth.pode('gestor_departamento') && partes[1] && partes[1] === u.departamentoId;
+      if (!Auth.pode('gerenciar_usuarios') && !gestorProprio) return telaHome();
+      if (Auth.pode('gerenciar_usuarios') && Auth.ehPlataforma() && !empresaAtiva) { toast('Escolha uma empresa para acessar'); return telaEmpresas(); }
       return telaDepartamento(partes[1]);
     }
 
@@ -437,6 +439,8 @@ const App = (() => {
             if (Auth.pode('gerenciar_usuarios')) {
               tiles.push(`<button class="card hub-tile" data-go="/usuarios">👥<span>Usuários</span></button>`);
               tiles.push(`<button class="card hub-tile" data-go="/departamentos">🏢<span>Departamentos</span></button>`);
+            } else if (Auth.pode('gestor_departamento') && u.departamentoId) {
+              tiles.push(`<button class="card hub-tile" data-go="/departamento/${u.departamentoId}">🏢<span>Meu departamento</span></button>`);
             }
             return tiles.length ? `<div class="admin-grid">${tiles.join('')}</div>` : '';
           })()
@@ -2017,7 +2021,8 @@ const App = (() => {
       criar_vistorias: 'Criar / editar vistorias',
       ver_departamento: 'Ver vistorias do departamento',
       ver_todos: 'Ver vistorias de todos',
-      gerenciar_usuarios: 'Gerenciar usuários e departamentos',
+      gestor_departamento: 'Gestor do departamento (criar usuários do próprio departamento)',
+      gerenciar_usuarios: 'Gerenciar usuários e departamentos (todos)',
       gerenciar_locais: 'Gerenciar locais',
       finalizar_exportar: 'Finalizar, gerar PDF e exportar',
     };
@@ -2193,16 +2198,18 @@ const App = (() => {
     const meu = Auth.atual() || {};
     const souDev = meu.papel === 'dev' || meu.plataforma;
     const meuNivel = meu.plataforma ? 9 : NIVEL[meu.papel] || 1;
+    // dev/plataforma cria qualquer papel; admin e gestor criam vistoriadores.
     const assignaveis = [['vistoriador', 'Vistoriador'], ['admin', 'Administrador'], ['dev', 'Desenvolvedor']]
-      .filter(([v]) => souDev || NIVEL[v] < meuNivel);
+      .filter(([v]) => souDev || v === 'vistoriador');
 
+    const gerencia = Auth.pode('gerenciar_usuarios'); // gestão total (mover/remover)
     const dentro = perfis.filter((p) => p.departamento_id === id);
     const fora = perfis.filter((p) => p.departamento_id !== id);
 
     const rowDentro = (p) => `
       <div class="card user-row">
         <div class="ur-info"><b>${esc(p.nome || p.email || '')}</b><div class="muted">${esc(p.email || '')} · ${labelPapel(p.papel)}</div></div>
-        <div class="ur-acoes"><button class="btn btn-ghost btn-sm" data-remover="${p.id}">Remover</button></div>
+        ${gerencia ? `<div class="ur-acoes"><button class="btn btn-ghost btn-sm" data-remover="${p.id}">Remover</button></div>` : ''}
       </div>`;
     const rowFora = (p) => `
       <div class="card user-row">
@@ -2228,8 +2235,8 @@ const App = (() => {
       <h3 class="section-title">Usuários no departamento (${dentro.length})</h3>
       ${dentro.map(rowDentro).join('') || '<p class="muted center">Nenhum usuário aqui ainda.</p>'}
 
-      <h3 class="section-title">Mover para este departamento</h3>
-      ${fora.length ? fora.map(rowFora).join('') : '<p class="muted center">Todos os usuários já estão neste departamento.</p>'}`;
+      ${gerencia ? `<h3 class="section-title">Mover para este departamento</h3>
+      ${fora.length ? fora.map(rowFora).join('') : '<p class="muted center">Todos os usuários já estão neste departamento.</p>'}` : ''}`;
 
     // criar aqui
     document.getElementById('du-criar').onclick = async () => {
