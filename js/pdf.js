@@ -271,6 +271,29 @@ const PDFLaudo = (() => {
     doc.setTextColor(...COR.azulClaro);
     doc.text(tipoLabelCurto, A4.w / 2, 195, { align: 'center' });
 
+    // cliente / empreendimento (para saber de quem é o laudo)
+    (function clienteCapa() {
+      const cli = (v.cliente || '').trim();
+      const emp = (v.empreendimento || '').trim();
+      if (!cli && !emp) return;
+      let cy = 212;
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(9);
+      doc.setTextColor(...COR.cinzaMed);
+      doc.text('CLIENTE', A4.w / 2, cy, { align: 'center', charSpace: 1.2 });
+      cy += 8;
+      doc.setFontSize(18);
+      doc.setTextColor(...COR.azul);
+      doc.text(cli || emp, A4.w / 2, cy, { align: 'center', maxWidth: LARG });
+      if (cli && emp) {
+        cy += 7;
+        doc.setFont('helvetica', 'normal');
+        doc.setFontSize(11);
+        doc.setTextColor(...COR.cinza);
+        doc.text(emp, A4.w / 2, cy, { align: 'center', maxWidth: LARG });
+      }
+    })();
+
     // co-branding VSA no rodapé da capa (logo mantida no laudo)
     (function coBrandingCapa() {
       const cbY = 244;
@@ -771,8 +794,6 @@ const PDFLaudo = (() => {
       const sitCor = it.situacao === 'Conforme' ? COR.verde : COR.vermelho;
       doc.setTextColor(...sitCor);
       doc.text(it.situacao === 'Conforme' ? 'CONFORME' : 'NÃO CONFORME', M + 3, yc + 12.5);
-      doc.setTextColor(...COR.cinza);
-      doc.text(`Responsável: ${labelResp(it.responsabilidade)}`, M + 48, yc + 12.5);
 
       doc.setTextColor(...COR.preto);
       doc.setFontSize(8.5);
@@ -847,9 +868,11 @@ const PDFLaudo = (() => {
 
         // ---------- legenda embaixo do grupo ----------
         const desc = (g.descricao || '').trim();
-        if (desc || g.risco) {
+        if (desc || g.risco || g.responsabilidade) {
           const rotulo =
-            (umGrupo ? 'Descrição' : 'Grupo ' + (gi + 1)) + (g.risco ? ' · ' + abr[g.risco] : '');
+            (umGrupo ? 'Descrição' : 'Grupo ' + (gi + 1)) +
+            (g.risco ? ' · ' + abr[g.risco] : '') +
+            (g.responsabilidade ? ' · Resp.: ' + labelResp(g.responsabilidade) : '');
           ctx.garantir(6);
           doc.setFont('helvetica', 'bold');
           doc.setFontSize(8.5);
@@ -965,12 +988,14 @@ const PDFLaudo = (() => {
         fotos: (g.fotos || []).map(_url),
         descricao: g.descricao || '',
         risco: g.risco || null,
+        responsabilidade: g.responsabilidade || null,
       }));
     }
     return (item && item.fotos ? item.fotos : []).map((f) => ({
       fotos: [_url(f)],
       descricao: _desc(f),
       risco: _risco(f),
+      responsabilidade: (item && item.responsabilidade) || null,
     }));
   }
 
@@ -984,7 +1009,7 @@ const PDFLaudo = (() => {
           const r = await rasterizar(u);
           if (r) imgs.push(r);
         }
-        if (imgs.length) mapa[it.id].push({ fotos: imgs, descricao: g.descricao, risco: g.risco });
+        if (imgs.length) mapa[it.id].push({ fotos: imgs, descricao: g.descricao, risco: g.risco, responsabilidade: g.responsabilidade });
       }
     }
     return mapa;

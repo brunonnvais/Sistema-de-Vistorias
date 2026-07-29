@@ -4,7 +4,7 @@
  * ========================================================================= */
 
 const App = (() => {
-  const APP_VERSION = 'v34'; // marcador de versão (aparece no rodapé da home)
+  const APP_VERSION = 'v35'; // marcador de versão (aparece no rodapé da home)
   const root = () => document.getElementById('app');
   let atual = null; // vistoria carregada em memória
 
@@ -943,11 +943,6 @@ const App = (() => {
           <div id="matriz-box" hidden></div>
         </section>
 
-        <section class="bloco">
-          <h3>8 · Responsabilidade</h3>
-          <div class="chips" id="sel-resp"></div>
-        </section>
-
         <div class="acoes-fixas">
           <button class="btn btn-primary btn-lg" id="salvar-prox">Salvar e próximo</button>
           <button class="btn btn-ok btn-lg" id="salvar-voltar">Salvar e voltar</button>
@@ -1116,19 +1111,6 @@ const App = (() => {
       renderMatriz(existente);
     }
 
-    // Responsabilidade
-    const rp = document.getElementById('sel-resp');
-    rp.innerHTML = RESPONSABILIDADES.map(
-      (r) =>
-        `<button class="chip ${rascunho.responsabilidade === r.v ? 'sel' : ''}" data-rp="${r.v}">${esc(r.label)}</button>`
-    ).join('');
-    rp.querySelectorAll('[data-rp]').forEach((b) => {
-      b.onclick = () => {
-        rascunho.responsabilidade = b.dataset.rp;
-        renderItemForm(existente);
-      };
-    });
-
     // Ações salvar
     document.getElementById('salvar-prox').onclick = () => salvarItem(true);
     document.getElementById('salvar-voltar').onclick = () => salvarItem(false);
@@ -1169,6 +1151,7 @@ const App = (() => {
         <div class="gf-head">
           <span class="gf-tag">${rotulo}</span>
           ${riscoTag}
+          ${g.responsabilidade ? `<span class="gf-resp">${esc((RESPONSABILIDADES.find((r) => r.v === g.responsabilidade) || {}).label || g.responsabilidade)}</span>` : ''}
           <button class="btn btn-danger-ghost btn-sm gf-del" data-delgrupo="${gi}">Excluir</button>
         </div>
         <div class="fotos-row">
@@ -1212,11 +1195,12 @@ const App = (() => {
     });
   }
 
-  // Editor de uma ENTRADA de foto(s): descrição + criticidade OBRIGATÓRIAS.
+  // Editor de uma ENTRADA de foto(s): descrição + criticidade OBRIGATÓRIAS + responsabilidade.
   function editarGrupo(gi) {
     const g = rascunho.gruposFoto[gi];
     if (!g) return;
     let risco = g.risco || null;
+    let resp = g.responsabilidade || null;
     const multi = g.fotos.length > 1;
     const back = _abrirModal(`
       <h3 class="modal-titulo">${multi ? 'Grupo · ' + g.fotos.length + ' fotos (mesma coisa)' : 'Descrição da foto'}</h3>
@@ -1230,16 +1214,25 @@ const App = (() => {
           .map((k) => `<button class="chip" data-r="${k}" style="--c:${GRAUS_RISCO[k].cor}">${GRAUS_RISCO[k].label}</button>`)
           .join('')}
       </div>
+      <span class="field-label">Responsabilidade</span>
+      <div class="chips" id="ge-resp">
+        ${RESPONSABILIDADES.map((r) => `<button class="chip" data-rp="${r.v}">${esc(r.label)}</button>`).join('')}
+      </div>
       <p class="login-erro" id="ge-erro"></p>
       <div class="modal-acoes">
         <button class="btn btn-danger-ghost" data-m="del">Excluir</button>
         <button class="btn btn-primary" data-m="ok">Salvar</button>
       </div>`);
-    const pinta = () =>
+    const pinta = () => {
       back.querySelectorAll('#ge-risco .chip').forEach((c) => c.classList.toggle('sel', c.dataset.r === risco));
+      back.querySelectorAll('#ge-resp .chip').forEach((c) => c.classList.toggle('sel', c.dataset.rp === resp));
+    };
     pinta();
     back.querySelectorAll('#ge-risco .chip').forEach((c) => {
       c.onclick = () => { risco = c.dataset.r; pinta(); };
+    });
+    back.querySelectorAll('#ge-resp .chip').forEach((c) => {
+      c.onclick = () => { resp = resp === c.dataset.rp ? null : c.dataset.rp; pinta(); };
     });
     back.querySelector('[data-m="del"]').onclick = () => {
       rascunho.gruposFoto.splice(gi, 1);
@@ -1254,6 +1247,7 @@ const App = (() => {
       }
       g.descricao = d;
       g.risco = risco;
+      g.responsabilidade = resp;
       _fecharModal(back);
       renderFotos();
     };

@@ -411,6 +411,7 @@ section.card { margin-bottom: 14px; }
 .gf-head { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
 .gf-tag { font-weight: 800; color: var(--azul); font-size: .9rem; }
 .gf-risco { color: #fff; font-size: .72rem; font-weight: 700; padding: 2px 9px; border-radius: 999px; }
+.gf-resp { background: #eef3fb; color: var(--azul2); font-size: .72rem; font-weight: 700; padding: 2px 9px; border-radius: 999px; border: 1px solid #d7e3f5; }
 .gf-head .gf-del { margin-left: auto; min-height: 32px; padding: 5px 10px; }
 .foto-add {
   width: 84px; height: 84px; flex: 0 0 auto; border-radius: 10px;
