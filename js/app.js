@@ -4,7 +4,7 @@
  * ========================================================================= */
 
 const App = (() => {
-  const APP_VERSION = 'v33'; // marcador de versão (aparece no rodapé da home)
+  const APP_VERSION = 'v34'; // marcador de versão (aparece no rodapé da home)
   const root = () => document.getElementById('app');
   let atual = null; // vistoria carregada em memória
 
@@ -811,8 +811,7 @@ const App = (() => {
   /* ----------------------- REGISTRAR / EDITAR ITEM ---------------------- */
   // Estado temporário do formulário de item.
   let rascunho = null;
-  let grupoAlvoFoto = null; // entrada destino ao adicionar fotos (null = nova entrada)
-  let fotoAddMode = 'individual'; // 'individual' (1 foto/entrada) | 'grupo' (mesma coisa)
+  let grupoAlvoFoto = null; // entrada destino ao adicionar fotos (null = nova entrada por foto)
   let ctxNovoItem = null; // { sistema, area } p/ pré-preencher ao criar subárea numa área
 
   function itemVazio(sistema, area, subarea) {
@@ -918,13 +917,10 @@ const App = (() => {
 
         <section class="bloco">
           <h3>4 · Fotos</h3>
-          <p class="muted" style="margin:-2px 0 10px">Cada foto precisa de <b>descrição</b> e <b>criticidade</b>. Se forem várias fotos da <b>mesma coisa</b>, use “Mesma coisa” para uma descrição só.</p>
+          <p class="muted" style="margin:-2px 0 10px">Cada foto precisa de <b>descrição</b> e <b>criticidade</b>. Para juntar várias fotos da <b>mesma coisa</b> numa descrição só, use o <b>＋</b> dentro da foto.</p>
           <div id="fotos-row"></div>
           <input type="file" id="inp-foto" accept="image/*" capture="environment" multiple hidden>
-          <div class="row" style="gap:8px">
-            <button type="button" class="btn btn-foto btn-lg" id="btn-add-fotos">📷 Adicionar fotos</button>
-            <button type="button" class="btn btn-ghost btn-lg" id="btn-add-grupo">🔗 Mesma coisa</button>
-          </div>
+          <button type="button" class="btn btn-foto btn-block btn-lg" id="btn-add-fotos">📷 Adicionar fotos</button>
         </section>
 
         <section class="bloco">
@@ -1053,13 +1049,7 @@ const App = (() => {
     renderFotos();
     grupoAlvoFoto = null;
     document.getElementById('btn-add-fotos').onclick = () => {
-      grupoAlvoFoto = null;
-      fotoAddMode = 'individual'; // cada foto vira uma entrada própria
-      document.getElementById('inp-foto').click();
-    };
-    document.getElementById('btn-add-grupo').onclick = () => {
-      grupoAlvoFoto = null;
-      fotoAddMode = 'grupo'; // fotos da mesma coisa → uma entrada só
+      grupoAlvoFoto = null; // nova(s) entrada(s), uma por foto
       document.getElementById('inp-foto').click();
     };
     document.getElementById('inp-foto').onchange = async (e) => {
@@ -1068,21 +1058,18 @@ const App = (() => {
       try {
         const urls = await ImageUtil.comprimirVarios(e.target.files);
         if (grupoAlvoFoto != null && rascunho.gruposFoto[grupoAlvoFoto]) {
-          rascunho.gruposFoto[grupoAlvoFoto].fotos.push(...urls); // + nesta entrada
-        } else if (fotoAddMode === 'grupo') {
-          rascunho.gruposFoto.push({ fotos: urls, descricao: '', risco: null }); // mesma coisa
+          rascunho.gruposFoto[grupoAlvoFoto].fotos.push(...urls); // + na mesma entrada (mesma coisa)
         } else {
-          urls.forEach((u) => rascunho.gruposFoto.push({ fotos: [u], descricao: '', risco: null })); // individuais
+          urls.forEach((u) => rascunho.gruposFoto.push({ fotos: [u], descricao: '', risco: null })); // 1 entrada por foto
         }
-        // abre o editor da entrada recém-criada quando for uma só (agiliza preencher)
         renderFotos();
-        if (grupoAlvoFoto == null && (fotoAddMode === 'grupo' || urls.length === 1))
+        // abre o editor quando adicionou uma única foto nova (agiliza preencher)
+        if (grupoAlvoFoto == null && urls.length === 1)
           editarGrupo(rascunho.gruposFoto.length - 1);
       } catch (err) {
         toast('Erro ao processar foto');
       }
       grupoAlvoFoto = null;
-      fotoAddMode = 'individual';
       e.target.value = '';
     };
 
