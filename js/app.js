@@ -4,7 +4,7 @@
  * ========================================================================= */
 
 const App = (() => {
-  const APP_VERSION = 'v30'; // marcador de versão (aparece no rodapé da home)
+  const APP_VERSION = 'v31'; // marcador de versão (aparece no rodapé da home)
   const root = () => document.getElementById('app');
   let atual = null; // vistoria carregada em memória
 
@@ -294,6 +294,11 @@ const App = (() => {
       if (!Auth.pode('gerenciar_usuarios')) return telaHome();
       if (Auth.ehPlataforma() && !empresaAtiva) { toast('Escolha uma empresa para acessar'); return telaEmpresas(); }
       return telaDepartamentos();
+    }
+    if (partes[0] === 'departamento') {
+      if (!Auth.pode('gerenciar_usuarios')) return telaHome();
+      if (Auth.ehPlataforma() && !empresaAtiva) { toast('Escolha uma empresa para acessar'); return telaEmpresas(); }
+      return telaDepartamento(partes[1]);
     }
 
     if (partes[0] === 'v') {
@@ -2091,6 +2096,7 @@ const App = (() => {
       <div class="card user-row">
         <div class="ur-info"><b>🏢 ${esc(d.nome)}</b><div class="muted">${conta(d.id)} usuário(s)</div></div>
         <div class="ur-acoes">
+          <button class="btn btn-primary btn-sm" data-abrir="${d.id}">Abrir ›</button>
           <button class="btn btn-ghost btn-sm" data-ren="${d.id}">Renomear</button>
           <button class="btn btn-danger-ghost btn-sm" data-del="${d.id}">Excluir</button>
         </div>
@@ -2126,6 +2132,9 @@ const App = (() => {
         erro.textContent = 'Erro ao criar (sem permissão?).';
       }
     };
+    root().querySelectorAll('[data-abrir]').forEach((b) => {
+      b.onclick = () => nav('/departamento/' + b.dataset.abrir);
+    });
     root().querySelectorAll('[data-ren]').forEach((b) => {
       b.onclick = async () => {
         const d = deptos.find((x) => x.id === b.dataset.ren);
@@ -2156,6 +2165,109 @@ const App = (() => {
         }
       };
     });
+  }
+
+  // Detalhe do departamento: usuários dentro, mover para dentro/fora e criar aqui.
+  async function telaDepartamento(id) {
+    root().innerHTML = `${barra('Departamento', '/departamentos')}<main class="container"><p class="muted center">Carregando...</p></main>`;
+    bindBack();
+    let dept = null;
+    let perfis = [];
+    try {
+      const { data: dd, error: e1 } = await Auth.client().from('departamentos').select('*').eq('id', id).single();
+      if (e1) throw e1;
+      dept = dd;
+      let qp = Auth.client().from('perfis').select('*').order('nome');
+      if (escopoEmpresaId()) qp = qp.eq('empresa_id', escopoEmpresaId());
+      const { data: pp, error: e2 } = await qp;
+      if (e2) throw e2;
+      perfis = pp || [];
+    } catch (e) {
+      root().querySelector('main').innerHTML = '<p class="muted center">Erro ao carregar o departamento.</p>';
+      return;
+    }
+    if (!dept) { toast('Departamento não encontrado'); return nav('/departamentos'); }
+
+    const NIVEL = { vistoriador: 1, admin: 2, dev: 3 };
+    const labelPapel = (v) => (v === 'dev' ? 'Desenvolvedor' : v === 'admin' ? 'Administrador' : 'Vistoriador');
+    const meu = Auth.atual() || {};
+    const souDev = meu.papel === 'dev' || meu.plataforma;
+    const meuNivel = meu.plataforma ? 9 : NIVEL[meu.papel] || 1;
+    const assignaveis = [['vistoriador', 'Vistoriador'], ['admin', 'Administrador'], ['dev', 'Desenvolvedor']]
+      .filter(([v]) => souDev || NIVEL[v] < meuNivel);
+
+    const dentro = perfis.filter((p) => p.departamento_id === id);
+    const fora = perfis.filter((p) => p.departamento_id !== id);
+
+    const rowDentro = (p) => `
+      <div class="card user-row">
+        <div class="ur-info"><b>${esc(p.nome || p.email || '')}</b><div class="muted">${esc(p.email || '')} · ${labelPapel(p.papel)}</div></div>
+        <div class="ur-acoes"><button class="btn btn-ghost btn-sm" data-remover="${p.id}">Remover</button></div>
+      </div>`;
+    const rowFora = (p) => `
+      <div class="card user-row">
+        <div class="ur-info"><b>${esc(p.nome || p.email || '')}</b><div class="muted">${esc(p.email || '')} · ${labelPapel(p.papel)}${p.departamento_id ? ' · já em outro depto' : ''}</div></div>
+        <div class="ur-acoes"><button class="btn btn-primary btn-sm" data-mover="${p.id}">Mover para cá</button></div>
+      </div>`;
+
+    root().querySelector('main').innerHTML = `
+      <h2 class="section-title" style="margin-top:6px">🏢 ${esc(dept.nome)}</h2>
+
+      <section class="card novo-user">
+        <h3>Criar usuário neste departamento</h3>
+        ${campo('du-nome', 'Nome', '', 'text', 'Ex.: João da Silva')}
+        ${campo('du-email', 'E-mail', '', 'email', 'joao@empresa.com')}
+        ${campo('du-senha', 'Senha', '', 'text', 'mínimo 6 caracteres')}
+        <label class="field"><span>Papel</span>
+          <select id="du-papel">${assignaveis.map(([v, l]) => `<option value="${v}">${l}</option>`).join('')}</select>
+        </label>
+        <button class="btn btn-primary btn-block" id="du-criar">Criar aqui</button>
+        <p class="login-erro" id="du-erro"></p>
+      </section>
+
+      <h3 class="section-title">Usuários no departamento (${dentro.length})</h3>
+      ${dentro.map(rowDentro).join('') || '<p class="muted center">Nenhum usuário aqui ainda.</p>'}
+
+      <h3 class="section-title">Mover para este departamento</h3>
+      ${fora.length ? fora.map(rowFora).join('') : '<p class="muted center">Todos os usuários já estão neste departamento.</p>'}`;
+
+    // criar aqui
+    document.getElementById('du-criar').onclick = async () => {
+      const nome = document.getElementById('du-nome').value.trim();
+      const email = document.getElementById('du-email').value.trim();
+      const senha = document.getElementById('du-senha').value;
+      const papel = document.getElementById('du-papel').value;
+      const erro = document.getElementById('du-erro');
+      erro.textContent = '';
+      if (!nome || !email || senha.length < 6)
+        return (erro.textContent = 'Preencha nome, e-mail e senha (mín. 6 caracteres).');
+      const btn = document.getElementById('du-criar');
+      btn.disabled = true;
+      btn.textContent = 'Criando...';
+      try {
+        await criarUsuario(nome, email, senha, papel, escopoEmpresaId(), id);
+        toast('Usuário criado no departamento');
+        telaDepartamento(id);
+      } catch (e) {
+        const m = (e && e.message) || '';
+        erro.textContent = /registered|already|exists/i.test(m) ? 'Este e-mail já está cadastrado.' : 'Erro: ' + m;
+        btn.disabled = false;
+        btn.textContent = 'Criar aqui';
+      }
+    };
+
+    const mover = async (userId, destino) => {
+      try {
+        const { error } = await Auth.client().from('perfis').update({ departamento_id: destino }).eq('id', userId);
+        if (error) throw error;
+        toast(destino ? 'Usuário movido para cá' : 'Usuário removido do departamento');
+        telaDepartamento(id);
+      } catch (e) {
+        toast('Erro ao mover (sem permissão?)');
+      }
+    };
+    root().querySelectorAll('[data-mover]').forEach((b) => (b.onclick = () => mover(b.dataset.mover, id)));
+    root().querySelectorAll('[data-remover]').forEach((b) => (b.onclick = () => mover(b.dataset.remover, null)));
   }
 
   /* --------------------- PLATAFORMA: EMPRESAS -------------------------- */
