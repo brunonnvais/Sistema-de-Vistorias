@@ -140,8 +140,15 @@ const PDFLaudo = (() => {
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(7.5);
     doc.setTextColor(...COR.cinza);
-    doc.text('SISTEMA DE VISTORIAS PREDIAIS', cx, yy, { align: 'center', charSpace: 0.6 });
+    textoCS(doc, 'SISTEMA DE VISTORIAS PREDIAIS', cx, yy, 0.6);
     return yy;
+  }
+
+  // Texto centralizado com espaçamento entre letras (charSpace), centrado de
+  // verdade — jsPDF não considera o charSpace no align:'center'.
+  function textoCS(doc, txt, cx, y, cs) {
+    const w = doc.getTextWidth(txt) + cs * Math.max(txt.length - 1, 0);
+    doc.text(txt, cx - w / 2, y, { charSpace: cs, baseline: 'alphabetic' });
   }
 
   async function gerar(v, helpers) {
@@ -250,7 +257,7 @@ const PDFLaudo = (() => {
     doc.rect(0, A4.h - 6, A4.w, 6, 'F');
 
     // marca do sistema (VS INSPECTA) no topo
-    desenharMarcaInspecta(doc, A4.w / 2, 30, 26);
+    desenharMarcaInspecta(doc, A4.w / 2, 48, 28);
 
     const tipoInfo =
       (typeof TIPOS_VISTORIA !== 'undefined'
@@ -263,24 +270,24 @@ const PDFLaudo = (() => {
     doc.setTextColor(...COR.preto);
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(46);
-    doc.text('RELATÓRIO', A4.w / 2, 160, { align: 'center' });
+    doc.text('RELATÓRIO', A4.w / 2, 138, { align: 'center' });
     doc.setFont('helvetica', 'normal');
     doc.setFontSize(34);
-    doc.text('VISTORIA', A4.w / 2, 180, { align: 'center' });
+    doc.text('VISTORIA', A4.w / 2, 158, { align: 'center' });
     doc.setFontSize(20);
     doc.setTextColor(...COR.azulClaro);
-    doc.text(tipoLabelCurto, A4.w / 2, 195, { align: 'center' });
+    doc.text(tipoLabelCurto, A4.w / 2, 172, { align: 'center' });
 
     // cliente / empreendimento (para saber de quem é o laudo)
     (function clienteCapa() {
       const cli = (v.cliente || '').trim();
       const emp = (v.empreendimento || '').trim();
       if (!cli && !emp) return;
-      let cy = 212;
+      let cy = 196;
       doc.setFont('helvetica', 'bold');
       doc.setFontSize(9);
       doc.setTextColor(...COR.cinzaMed);
-      doc.text('CLIENTE', A4.w / 2, cy, { align: 'center', charSpace: 1.2 });
+      textoCS(doc, 'CLIENTE', A4.w / 2, cy, 1.2);
       cy += 8;
       doc.setFontSize(18);
       doc.setTextColor(...COR.azul);
@@ -296,11 +303,11 @@ const PDFLaudo = (() => {
 
     // co-branding VSA no rodapé da capa (logo mantida no laudo)
     (function coBrandingCapa() {
-      const cbY = 244;
+      const cbY = 242;
       doc.setFont('helvetica', 'bold');
       doc.setFontSize(8);
       doc.setTextColor(...COR.cinzaMed);
-      doc.text('UMA SOLUÇÃO PARA', A4.w / 2, cbY, { align: 'center', charSpace: 0.5 });
+      textoCS(doc, 'UMA SOLUÇÃO PARA', A4.w / 2, cbY, 0.5);
       const lw = 46;
       desenharMarca(doc, A4.w / 2, cbY + 5, lw);
       doc.setFont('helvetica', 'normal');
