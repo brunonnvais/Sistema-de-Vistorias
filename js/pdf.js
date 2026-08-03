@@ -303,18 +303,14 @@ const PDFLaudo = (() => {
 
     // co-branding VSA no rodapé da capa (logo mantida no laudo)
     (function coBrandingCapa() {
-      const cbY = 242;
-      doc.setFont('helvetica', 'bold');
-      doc.setFontSize(8);
-      doc.setTextColor(...COR.cinzaMed);
-      textoCS(doc, 'UMA SOLUÇÃO PARA', A4.w / 2, cbY, 0.5);
+      const cbY = 246;
       const lw = 46;
-      desenharMarca(doc, A4.w / 2, cbY + 5, lw);
+      desenharMarca(doc, A4.w / 2, cbY, lw);
       doc.setFont('helvetica', 'normal');
       doc.setFontSize(8.5);
       doc.setTextColor(...COR.cinza);
       doc.text('VS Empreendimentos · Grupo Serbom · Centro Logístico VSA Anhanguera',
-        A4.w / 2, cbY + 5 + lw / logoRatio() + 6, { align: 'center' });
+        A4.w / 2, cbY + lw / logoRatio() + 6, { align: 'center' });
     })();
 
     /* ================ 2 · NOTA DE CONFIDENCIALIDADE ============= */
