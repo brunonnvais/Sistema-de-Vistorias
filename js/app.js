@@ -4,7 +4,7 @@
  * ========================================================================= */
 
 const App = (() => {
-  const APP_VERSION = 'v37'; // marcador de versão (aparece no rodapé da home)
+  const APP_VERSION = 'v38'; // marcador de versão (aparece no rodapé da home)
   const root = () => document.getElementById('app');
   let atual = null; // vistoria carregada em memória
 
@@ -318,6 +318,7 @@ const App = (() => {
       if (sub === 'item') return telaItem(null);
       if (sub === 'itens') return telaListaItens();
       if (sub === 'dashboard') return telaDashboard();
+      if (sub === 'historico') return telaHistorico();
       if (sub === 'consideracoes') return telaConsideracoes();
       if (sub === 'assinaturas') return telaAssinaturas();
     }
@@ -549,6 +550,14 @@ const App = (() => {
             ).join('')}
           </select>
         </label>
+        <label class="field">
+          <span>Movimento</span>
+          <select id="f-mov">
+            ${[['', '— não se aplica —'], ['entrada', 'Entrada'], ['saida', 'Saída']]
+              .map(([mv, lb]) => `<option value="${mv}" ${(v.movimento || '') === mv ? 'selected' : ''}>${esc(lb)}</option>`)
+              .join('')}
+          </select>
+        </label>
         ${campo('f-emp', 'Empreendimento', empVal, 'text', 'Ex.: Swift | G3')}
         ${campo('f-loc', 'Localização / endereço', locVal)}
         ${campo('f-tipo', 'Tipo do imóvel', tipoImovelVal, 'text', 'Ex.: Logístico')}
@@ -583,11 +592,13 @@ const App = (() => {
       const fim = get('f-fim');
       const ref = mesAnoDe(ini) || mesAnoDe(fim);
       const tipoVistoria = document.getElementById('f-tipovist').value;
+      const movimento = document.getElementById('f-mov').value;
       const localId = locSel.value || null;
       if (editando) {
         Object.assign(atual, {
           localId,
           tipoVistoria,
+          movimento,
           empreendimento: emp,
           localizacao: get('f-loc'),
           tipoImovel: get('f-tipo'),
@@ -605,6 +616,7 @@ const App = (() => {
         id: uid(),
         localId,
         tipoVistoria,
+        movimento,
         empreendimento: emp,
         localizacao: get('f-loc'),
         tipoImovel: get('f-tipo'),
@@ -777,11 +789,13 @@ const App = (() => {
           <button class="card hub-tile" data-go="/v/${atual.id}/dashboard">📊<span>Resumo</span></button>
           <button class="card hub-tile" data-go="/v/${atual.id}/consideracoes">📝<span>Considerações</span></button>
           <button class="card hub-tile" data-go="/v/${atual.id}/assinaturas">✍️<span>Assinaturas</span></button>
+          <button class="card hub-tile" data-go="/v/${atual.id}/historico">📅<span>Histórico</span></button>
           <button class="card hub-tile" data-go="/v/${atual.id}/cabecalho">⚙️<span>Cabeçalho</span></button>
           ${Auth.pode('finalizar_exportar') ? `<button class="card hub-tile" id="tile-pdf">📄<span>Gerar PDF</span></button>` : ''}
         </div>
 
         <div class="hub-actions">
+          ${Auth.pode('finalizar_exportar') ? `<button class="btn btn-ghost" id="btn-excel">📊 Excel (considerações)</button>` : ''}
           ${Auth.pode('finalizar_exportar') ? `<button class="btn btn-ghost" id="btn-export">Exportar JSON</button>` : ''}
           ${Auth.pode('finalizar_exportar') ? `<button class="btn btn-ghost" id="btn-finalizar">${finalizada ? 'Reabrir vistoria' : 'Finalizar vistoria'}</button>` : ''}
           <button class="btn btn-danger-ghost" id="btn-excluir">Excluir</button>
@@ -791,6 +805,8 @@ const App = (() => {
     bindBack();
     const tilePdf = document.getElementById('tile-pdf');
     if (tilePdf) tilePdf.onclick = () => gerarPDF();
+    const btnExcel = document.getElementById('btn-excel');
+    if (btnExcel) btnExcel.onclick = () => exportarExcel(atual);
     const btnExport = document.getElementById('btn-export');
     if (btnExport) btnExport.onclick = exportarJSON;
     const btnFinalizar = document.getElementById('btn-finalizar');
@@ -2532,6 +2548,93 @@ const App = (() => {
   }
 
   /* --------------------------- EXPORT / IMPORT -------------------------- */
+  // Exporta as considerações/não conformidades em planilha (CSV, abre no Excel).
+  function exportarExcel(v) {
+    const q = (s) => '"' + String(s == null ? '' : s).replace(/"/g, '""') + '"';
+    const nums = numerarItens(v);
+    const linhas = [];
+    linhas.push(['Empreendimento', v.empreendimento || '']);
+    linhas.push(['Cliente', v.cliente || '']);
+    linhas.push(['Referência', v.mesAnoRef || '']);
+    linhas.push(['Movimento', v.movimento === 'entrada' ? 'Entrada' : v.movimento === 'saida' ? 'Saída' : '']);
+    linhas.push([]);
+    linhas.push(['Item', 'Sistema', 'Área', 'Subárea', 'Situação', 'Criticidade', 'Responsabilidade', 'Descrição']);
+    (v.itens || []).forEach((it) => {
+      const sis = (SISTEMAS[it.sistema] && SISTEMAS[it.sistema].label) || it.sistema || '';
+      const sit = it.situacao === 'Conforme' ? 'Conforme' : 'Não conforme';
+      const grupos = gruposDeItem(it);
+      if (!grupos.length) {
+        linhas.push([nums[it.id] || '', sis, it.area || '', it.subarea || '', sit, '', '', it.descricao || '']);
+      } else {
+        grupos.forEach((g) => {
+          linhas.push([
+            nums[it.id] || '', sis, it.area || '', it.subarea || '', sit,
+            g.risco ? GRAUS_RISCO[g.risco].label : '',
+            g.responsabilidade ? ((RESPONSABILIDADES.find((r) => r.v === g.responsabilidade) || {}).label || g.responsabilidade) : '',
+            g.descricao || '',
+          ]);
+        });
+      }
+    });
+    const cons = (v.consideracoesFinais && v.consideracoesFinais.trim()) || sugerirConsideracoes(v);
+    linhas.push([]);
+    linhas.push(['Considerações finais']);
+    (cons || '').split('\n').forEach((l) => linhas.push([l]));
+    const csv = '﻿' + linhas.map((r) => r.map(q).join(';')).join('\r\n');
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    const nome = (v.empreendimento || 'vistoria').replace(/[^\w]+/g, '_').toLowerCase();
+    a.href = url;
+    a.download = `consideracoes_${nome}_${(v.mesAnoRef || '').replace('/', '-')}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+    toast('Planilha (Excel) exportada');
+  }
+
+  // Histórico: vistorias anteriores do mesmo cliente/empreendimento (nuvem).
+  async function telaHistorico() {
+    root().innerHTML = `${barra('Histórico', `/v/${atual.id}`)}<main class="container"><p class="muted center">Carregando...</p></main>`;
+    bindBack();
+    let lista = [];
+    try {
+      lista = await Sync.listarTodas(escopoEmpresaId());
+    } catch (e) {
+      root().querySelector('main').innerHTML = '<p class="muted center">Não foi possível carregar (verifique a conexão).</p>';
+      return;
+    }
+    const norm = (s) => (s || '').trim().toLowerCase();
+    const cli = norm(atual.cliente);
+    const emp = norm(atual.empreendimento);
+    const rel = lista
+      .filter((x) => x.id !== atual.id && ((cli && norm(x.cliente) === cli) || (emp && norm(x.empreendimento) === emp)))
+      .sort((a, b) => (b.atualizado_em || '').localeCompare(a.atualizado_em || ''));
+    const quando = (x) =>
+      x.periodo_inicio ? fmtData(x.periodo_inicio) : x.mes_ano_ref || (x.atualizado_em || '').slice(0, 10);
+    const linhas = rel
+      .map(
+        (x, i) => `
+      <div class="card user-row">
+        <div class="ur-info">
+          <b>${esc(x.empreendimento || '—')}</b>${i === 0 ? ' <span class="badge badge-ok">mais recente</span>' : ''}
+          <div class="muted">${esc(rotuloTipoVist(x.tipo_vistoria))} · ${esc(quando(x))} · ${esc(x.vistoriador_nome || '—')} · ${x.status === 'finalizada' ? 'Finalizada' : 'Em andamento'}</div>
+        </div>
+        <div class="ur-acoes"><button class="btn btn-ghost btn-sm" data-pdf="${x.id}">📄 PDF</button></div>
+      </div>`
+      )
+      .join('');
+    root().querySelector('main').innerHTML = `
+      <p class="muted">Vistorias anteriores de <b>${esc(atual.cliente || atual.empreendimento || 'este local')}</b>. A mais recente indica quando foi a última.</p>
+      ${rel.length ? linhas : '<p class="muted center">Nenhuma vistoria anterior encontrada.</p>'}`;
+    root().querySelectorAll('[data-pdf]').forEach((b) => {
+      b.onclick = async () => {
+        b.disabled = true;
+        await gerarConsolidado([b.dataset.pdf]);
+        b.disabled = false;
+      };
+    });
+  }
+
   function exportarJSON() {
     const blob = new Blob([JSON.stringify(atual, null, 2)], {
       type: 'application/json',

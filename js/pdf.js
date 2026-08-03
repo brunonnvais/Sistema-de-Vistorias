@@ -277,6 +277,13 @@ const PDFLaudo = (() => {
     doc.setFontSize(20);
     doc.setTextColor(...COR.azulClaro);
     doc.text(tipoLabelCurto, A4.w / 2, 172, { align: 'center' });
+    const movLabelCapa = v.movimento === 'entrada' ? 'ENTRADA' : v.movimento === 'saida' ? 'SAÍDA' : '';
+    if (movLabelCapa) {
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(11);
+      doc.setTextColor(...COR.cinza);
+      textoCS(doc, 'VISTORIA DE ' + movLabelCapa, A4.w / 2, 182, 0.8);
+    }
 
     // cliente / empreendimento (para saber de quem é o laudo)
     (function clienteCapa() {
@@ -431,6 +438,8 @@ const PDFLaudo = (() => {
         ry += 4;
       };
       campo('TIPO DO IMÓVEL', v.tipoImovel || PADRAO_VS.tipoImovel);
+      if (v.movimento === 'entrada' || v.movimento === 'saida')
+        campo('MOVIMENTO', v.movimento === 'entrada' ? 'Entrada' : 'Saída');
       const dataVist =
         v.periodoInicio || v.periodoFim
           ? `${fmt(v.periodoInicio)}${v.periodoFim ? ' a ' + fmt(v.periodoFim) : ''}`
