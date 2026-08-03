@@ -159,6 +159,7 @@ const PDFLaudo = (() => {
     await carregarAssets(v);
 
     let y = TOPO;
+    const paginaItem = {}; // itemId -> página do PDF onde o item aparece
 
     /* --------------------------- helpers de layout ------------------ */
     function fmt(iso) {
@@ -585,6 +586,49 @@ const PDFLaudo = (() => {
       }
     }
 
+    /* =============== RESUMO DE NÃO CONFORMIDADES =============== */
+    const naoConf = [];
+    for (const s of ordem) {
+      v.itens.filter((i) => i.sistema === s && i.situacao !== 'Conforme').forEach((i) => naoConf.push(i));
+    }
+    if (naoConf.length) {
+      novaPagina();
+      tituloCentral('RESUMO DE NÃO CONFORMIDADES', 'Item e a página onde aparece no relatório.');
+      naoConf.forEach((it) => {
+        garantir(7);
+        const num = nums[it.id] || '';
+        const areaSub = it.area && it.subarea ? it.area + ' — ' + it.subarea : it.area || it.subarea || '';
+        const pg = paginaItem[it.id] ? 'PG-' + paginaItem[it.id] : '';
+        const c = corRisco(it.grauRisco);
+        const tag = labelRisco(it.grauRisco).toUpperCase();
+        // número (esquerda)
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(9.5);
+        doc.setTextColor(...COR.azul);
+        doc.text(num, M, y);
+        const numW = doc.getTextWidth(num) + 3;
+        // bloco direito: RISCO · PG-X
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(8);
+        const dir = pg ? tag + ' · ' + pg : tag;
+        const dirW = doc.getTextWidth(dir);
+        doc.setTextColor(...c);
+        doc.text(dir, A4.w - M, y, { align: 'right' });
+        // área — subárea (centro, truncado p/ caber)
+        doc.setFont('helvetica', 'normal');
+        doc.setFontSize(9.5);
+        doc.setTextColor(...COR.preto);
+        const maxW = LARG - numW - dirW - 6;
+        const txt = doc.splitTextToSize(areaSub || '—', Math.max(maxW, 20))[0] || '';
+        doc.text(txt, M + numW, y);
+        y += 4.6;
+        doc.setDrawColor(...COR.cinzaClaro);
+        doc.setLineWidth(0.2);
+        doc.line(M, y, A4.w - M, y);
+        y += 3.2;
+      });
+    }
+
     /* ================== CONSIDERAÇÕES FINAIS =================== */
     novaPagina();
     tituloCentral('CONSIDERAÇÕES FINAIS', '');
@@ -781,6 +825,7 @@ const PDFLaudo = (() => {
       const infoH = 20 + nDesc * 4;
       ctx.garantir(infoH + 6);
       let yc = ctx.getY();
+      paginaItem[it.id] = doc.getNumberOfPages(); // página onde este item aparece
 
       doc.setDrawColor(...COR.cinzaClaro);
       doc.setLineWidth(0.3);
