@@ -4,7 +4,7 @@
  * ========================================================================= */
 
 const App = (() => {
-  const APP_VERSION = 'v48'; // marcador de versão (aparece no rodapé da home)
+  const APP_VERSION = 'v49'; // marcador de versão (aparece no rodapé da home)
   const root = () => document.getElementById('app');
   let atual = null; // vistoria carregada em memória
 
@@ -343,7 +343,7 @@ const App = (() => {
         if (sub === 'amb' && partes[3]) return telaAmbiente(partes[3]);
         if (sub === 'amb') return telaAmbientes();
         if (sub === 'resumo') return telaResumoImovel();
-        if (sub === 'assinaturas') return telaAssinaturas();
+        if (sub === 'assinaturas') return telaAssinaturasImovel();
         return telaHubImovel();
       }
       if (!sub) return atual.ehCorretiva ? telaCorretivaHub() : telaHub();
@@ -1424,6 +1424,43 @@ const App = (() => {
       const col = (pref) => { const o = {}; CONC_CAMPOS.forEach(([k]) => (o[k] = document.getElementById(pref + '_' + k).value.trim())); return o; };
       atual.resumo = { chavesTexto: document.getElementById('rs-chaves').value, energia: col('en'), agua: col('ag'), gas: col('gs') };
       await persistir(); toast('Resumo salvo'); nav('/v/' + atual.id);
+    };
+  }
+
+  function telaAssinaturasImovel() {
+    atual.assinaturas = atual.assinaturas || {};
+    const a = atual.assinaturas;
+    const blocos = [['locadora', 'Locadora'], ['locataria', 'Locatária'], ['vistoriador', 'Vistoriador'], ['testemunha1', 'Testemunha 1'], ['testemunha2', 'Testemunha 2']];
+    root().innerHTML = `${barra('Assinaturas', `/v/${atual.id}`)}
+      <main class="container">
+        <p class="ciencia">As partes declaram estar cientes e assinam o presente Termo de Vistoria.</p>
+        ${blocos.map(([k, t]) => {
+          const s = a[k] || {};
+          return `
+          <h3 class="section-title">${t}</h3>
+          ${campo('as-' + k + '-nome', 'Nome', s.nome || (k === 'vistoriador' ? atual.vistoriador : ''))}
+          ${campo('as-' + k + '-doc', 'CPF/documento (opcional)', s.documento)}
+          <span class="field-label">Assinatura</span>
+          <div class="sign-wrap"><canvas id="cv-${k}" class="sign-canvas"></canvas></div>
+          <button class="btn btn-ghost btn-sm" data-limpar="${k}">Limpar</button>
+          ${s.imagemAssinatura ? `<div class="sign-prev"><span class="muted">Salva:</span><img src="${s.imagemAssinatura}"></div>` : ''}`;
+        }).join('')}
+        <button class="btn btn-primary btn-block btn-lg" id="as-salvar">Salvar assinaturas</button>
+      </main>`;
+    bindBack();
+    const pads = {};
+    blocos.forEach(([k]) => { pads[k] = SignaturePad(document.getElementById('cv-' + k)); });
+    root().querySelectorAll('[data-limpar]').forEach((b) => (b.onclick = () => pads[b.dataset.limpar].limpar()));
+    document.getElementById('as-salvar').onclick = async () => {
+      const agora = new Date().toISOString();
+      const g = (id) => document.getElementById(id).value.trim();
+      blocos.forEach(([k]) => {
+        const prev = a[k] || {};
+        a[k] = { nome: g('as-' + k + '-nome'), documento: g('as-' + k + '-doc'), imagemAssinatura: pads[k].getDataURL() || prev.imagemAssinatura || null, dataHora: agora };
+      });
+      await persistir();
+      toast('Assinaturas salvas');
+      nav('/v/' + atual.id);
     };
   }
 

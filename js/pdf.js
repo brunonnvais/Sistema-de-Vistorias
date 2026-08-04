@@ -1326,5 +1326,192 @@ const PDFLaudo = (() => {
     doc.save(`corretiva_${nome}_${(v.mesAnoRef || '').replace('/', '-')}.pdf`);
   }
 
-  return { gerar, gerarCorretiva };
+  /* ===================== TERMO DE VISTORIA (IMÓVEL/VRI) ============= */
+  async function gerarImovel(v, helpers) {
+    const { jsPDF } = window.jspdf;
+    const doc = new jsPDF({ unit: 'mm', format: 'a4', compress: true });
+    await carregarAssets(v, helpers && helpers.empresaLogo);
+    const empNome = (helpers && helpers.empresaNome) || 'VRI';
+    let y = TOPO;
+    const fmt = (iso) => { if (!iso) return '—'; const d = new Date(iso + 'T00:00:00'); return isNaN(d) ? iso : d.toLocaleDateString('pt-BR'); };
+    const corEstadoPdf = (e) => e === 'Novo' ? COR.verde : e === 'Bom' ? [34, 160, 107] : e === 'Regular' ? COR.amarelo : e === 'Ruim' ? COR.vermelho : COR.cinzaMed;
+    function cabecalho() {
+      if (IMG.logo && IMG.logo.data) { const lw = 22; try { desenharMarca(doc, A4.w - M - lw / 2, 6, lw); } catch (e) {} }
+      doc.setFont('helvetica', 'bold'); doc.setFontSize(9); doc.setTextColor(...COR.azul);
+      doc.text((empNome || '').toUpperCase(), M, 12);
+      doc.setFont('helvetica', 'normal'); doc.setFontSize(7.5); doc.setTextColor(...COR.cinza);
+      doc.text('Termo de Vistoria de Imóvel', M, 16.5);
+      doc.setDrawColor(...COR.cinzaClaro); doc.setLineWidth(0.3); doc.line(M, 22, A4.w - M, 22);
+    }
+    function novaPagina() { doc.addPage(); y = TOPO; cabecalho(); }
+    function garantir(h) { if (y + h > BASE) novaPagina(); }
+    async function rast(u) { return await rasterizar(_url(u)); }
+    function campoLinha(label, valor) {
+      const vlines = doc.splitTextToSize(valor || '—', LARG - 47);
+      const h = Math.max(vlines.length * 4.4, 5) + 2;
+      garantir(h + 2);
+      doc.setFont('helvetica', 'bold'); doc.setFontSize(9); doc.setTextColor(...COR.azul);
+      doc.text(label, M, y + 4);
+      doc.setFont('helvetica', 'normal'); doc.setTextColor(...COR.preto);
+      vlines.forEach((ln, i) => doc.text(ln, M + 47, y + 4 + i * 4.4));
+      y += h;
+      doc.setDrawColor(...COR.cinzaClaro); doc.setLineWidth(0.2); doc.line(M, y, A4.w - M, y); y += 2;
+    }
+    function titulo(txt, sub) {
+      doc.setFont('helvetica', 'bold'); doc.setFontSize(16); doc.setTextColor(...COR.azul);
+      garantir(12); doc.text(txt, M, y + 4); y += 9;
+      if (sub) { doc.setFont('helvetica', 'normal'); doc.setFontSize(9); doc.setTextColor(...COR.cinza); doc.text(sub, M, y); y += 6; }
+    }
+
+    /* pré-carrega fotos por ambiente */
+    const fotosPorAmb = {};
+    for (const amb of v.ambientes || []) {
+      const arr = [];
+      for (const it of amb.itens || []) {
+        for (const u of it.fotos || []) { const r = await rast(u); if (r) arr.push({ img: r, cap: it.nome }); }
+      }
+      fotosPorAmb[amb.id] = arr;
+    }
+
+    /* ---- página 1: cabeçalho do imóvel ---- */
+    cabecalho();
+    const tipoT = v.tipoTermo === 'final' ? 'FINAL' : 'INICIAL';
+    doc.setFont('helvetica', 'bold'); doc.setFontSize(18); doc.setTextColor(...COR.preto);
+    doc.text('TERMO DE VISTORIA ' + tipoT, M, y + 5); y += 14;
+    [['Endereço', v.endereco], ['Tipologia', v.tipologia], ['Área construída', v.areaConstruida],
+     ['Locadora', v.locadora], ['Locatária', v.locataria], ['Fiadora', v.fiadora],
+     ['Tipo de locação', v.tipoLocacao], ['Data da vistoria', fmt(v.dataVistoria)],
+     ['Início do contrato', fmt(v.contratoInicio)], ['Final do contrato', fmt(v.contratoFim)]]
+      .forEach(([l, val]) => campoLinha(l, val));
+    y += 3;
+    titulo('Parâmetros de avaliação', 'Condição / estado do imóvel');
+    [['Novo', 'Nunca foi utilizado / imóvel novo'], ['Bom', 'Apresenta pouco desgaste'],
+     ['Regular', 'Apresenta sinais de desgastes aparentes'], ['Ruim', 'Apresenta grandes sinais de deterioração']]
+      .forEach(([e, d]) => {
+        garantir(7);
+        doc.setFillColor(...corEstadoPdf(e)); doc.circle(M + 2, y + 2, 1.8, 'F');
+        doc.setFont('helvetica', 'bold'); doc.setFontSize(9); doc.setTextColor(...COR.preto); doc.text(e, M + 6, y + 3.2);
+        doc.setFont('helvetica', 'normal'); doc.setTextColor(...COR.cinza); doc.text('— ' + d, M + 24, y + 3.2);
+        y += 6.5;
+      });
+
+    /* ---- resumo ---- */
+    const r = v.resumo || {};
+    novaPagina();
+    titulo('Resumo de vistoria');
+    doc.setFont('helvetica', 'bold'); doc.setFontSize(10); doc.setTextColor(...COR.azul);
+    garantir(6); doc.text('Chaves', M, y + 3); y += 6;
+    doc.setFont('helvetica', 'normal'); doc.setFontSize(9); doc.setTextColor(...COR.preto);
+    (r.chavesTexto || '').split('\n').map((s) => s.trim()).filter(Boolean).forEach((l) => { garantir(5); doc.text('• ' + l, M + 2, y + 3); y += 5; });
+    if (!(r.chavesTexto || '').trim()) { garantir(5); doc.setTextColor(...COR.cinza); doc.text('—', M + 2, y + 3); y += 5; }
+    y += 2;
+    const concLabels = { concessionaria: 'Concessionária', codigo: 'Código do cliente', relogio: 'Nº do relógio', leitura: 'Leitura atual', situacao: 'Situação', titularidade: 'Titularidade', documento: 'CPF/CNPJ', classificacao: 'Classificação', debitos: 'Débitos' };
+    const blocoConc = (tit, obj) => {
+      obj = obj || {};
+      doc.setFont('helvetica', 'bold'); doc.setFontSize(10); doc.setTextColor(...COR.azul);
+      garantir(6); doc.text(tit, M, y + 3); y += 5.5;
+      Object.keys(concLabels).forEach((k) => {
+        garantir(4.6);
+        doc.setFont('helvetica', 'bold'); doc.setFontSize(8); doc.setTextColor(...COR.cinza); doc.text(concLabels[k], M + 2, y + 3);
+        doc.setFont('helvetica', 'normal'); doc.setTextColor(...COR.preto); doc.text(obj[k] || '—', M + 42, y + 3);
+        y += 4.4;
+      });
+      y += 3;
+    };
+    blocoConc('Padrão de energia', r.energia);
+    blocoConc('Padrão de água', r.agua);
+    blocoConc('Padrão de gás', r.gas);
+
+    /* ---- ambientes ---- */
+    const cItem = 44, cE = 11, cDesc = LARG - cItem - cE * 4;
+    (v.ambientes || []).forEach((amb) => {
+      novaPagina();
+      titulo(amb.nome || 'Ambiente');
+      // cabeçalho da tabela
+      garantir(8);
+      doc.setFillColor(...COR.azul); doc.rect(M, y, LARG, 7, 'F');
+      doc.setFont('helvetica', 'bold'); doc.setFontSize(7.5); doc.setTextColor(...COR.branco);
+      doc.text('Item', M + 2, y + 4.7);
+      ['Novo', 'Bom', 'Reg.', 'Ruim'].forEach((h, i) => doc.text(h, M + cItem + cE * i + cE / 2, y + 4.7, { align: 'center' }));
+      doc.text('Descrição', M + cItem + cE * 4 + 2, y + 4.7);
+      y += 7;
+      (amb.itens || []).forEach((it) => {
+        const dl = doc.splitTextToSize(it.descricao || '', cDesc - 3);
+        const nl = doc.splitTextToSize(it.nome || '', cItem - 3);
+        const rowH = Math.max(dl.length * 4, nl.length * 4, 8) + 1;
+        garantir(rowH);
+        doc.setDrawColor(...COR.cinzaMed); doc.setLineWidth(0.15);
+        doc.rect(M, y, cItem, rowH);
+        for (let i = 0; i < 4; i++) doc.rect(M + cItem + cE * i, y, cE, rowH);
+        doc.rect(M + cItem + cE * 4, y, cDesc, rowH);
+        doc.setFont('helvetica', 'normal'); doc.setFontSize(7.5); doc.setTextColor(...COR.preto);
+        nl.forEach((ln, i) => doc.text(ln, M + 2, y + 4.3 + i * 3.6));
+        const est = ['Novo', 'Bom', 'Regular', 'Ruim'].indexOf(it.estado);
+        if (est >= 0) { doc.setFont('helvetica', 'bold'); doc.setTextColor(...corEstadoPdf(it.estado)); doc.text('X', M + cItem + cE * est + cE / 2, y + rowH / 2 + 1.5, { align: 'center' }); doc.setTextColor(...COR.preto); }
+        doc.setFont('helvetica', 'normal'); dl.forEach((ln, i) => doc.text(ln, M + cItem + cE * 4 + 2, y + 4.3 + i * 4));
+        y += rowH;
+      });
+      y += 4;
+      // fotos do ambiente
+      const fotos = fotosPorAmb[amb.id] || [];
+      if (fotos.length) {
+        const cols = 3, gap = 4, cw = (LARG - (cols - 1) * gap) / cols, ch = cw * 0.72;
+        const linhas = Math.ceil(fotos.length / cols);
+        for (let rr = 0; rr < linhas; rr++) {
+          garantir(ch + 8);
+          const ry = y;
+          for (let c = 0; c < cols; c++) {
+            const idx = rr * cols + c; if (idx >= fotos.length) break;
+            const fx = M + c * (cw + gap); const f = fotos[idx];
+            try { doc.addImage(f.img.data, f.img.fmt, fx, ry, cw, ch, undefined, 'FAST'); } catch (e) { doc.setFillColor(...COR.cinzaClaro); doc.rect(fx, ry, cw, ch, 'F'); }
+            doc.setDrawColor(...COR.cinzaClaro); doc.setLineWidth(0.2); doc.rect(fx, ry, cw, ch, 'S');
+            doc.setFont('helvetica', 'normal'); doc.setFontSize(6.5); doc.setTextColor(...COR.cinza);
+            doc.text(doc.splitTextToSize(f.cap || '', cw)[0] || '', fx, ry + ch + 3.3);
+          }
+          y = ry + ch + 6;
+        }
+      }
+    });
+
+    /* ---- assinaturas ---- */
+    novaPagina();
+    titulo('Assinaturas');
+    doc.setFont('helvetica', 'normal'); doc.setFontSize(9); doc.setTextColor(...COR.preto);
+    doc.splitTextToSize('As partes declaram estar cientes do conteúdo deste Termo de Vistoria e o assinam para todos os fins de direito.', LARG).forEach((ln) => { garantir(5); doc.text(ln, M, y + 3); y += 5; });
+    y += 4;
+    const a = v.assinaturas || {};
+    const assDraw = (x, yy, papel, ass) => {
+      ass = ass || {};
+      if (ass.imagemAssinatura) { try { doc.addImage(ass.imagemAssinatura, 'PNG', x + 2, yy, 70, 24); } catch (e) {} }
+      doc.setDrawColor(...COR.cinza); doc.setLineWidth(0.4); doc.line(x, yy + 27, x + 82, yy + 27);
+      doc.setFont('helvetica', 'bold'); doc.setFontSize(9); doc.setTextColor(...COR.preto);
+      doc.text(ass.nome || '__________________________', x, yy + 32);
+      doc.setFont('helvetica', 'normal'); doc.setFontSize(8); doc.setTextColor(...COR.cinza);
+      doc.text(papel, x, yy + 37);
+      if (ass.documento) doc.text('Doc.: ' + ass.documento, x, yy + 41);
+    };
+    const pares = [['locadora', 'Locadora'], ['locataria', 'Locatária'], ['vistoriador', 'Vistoriador'], ['testemunha1', 'Testemunha 1'], ['testemunha2', 'Testemunha 2']];
+    const colW = (LARG - 10) / 2;
+    for (let i = 0; i < pares.length; i += 2) {
+      garantir(46);
+      assDraw(M, y, pares[i][1], a[pares[i][0]]);
+      if (pares[i + 1]) assDraw(M + colW + 10, y, pares[i + 1][1], a[pares[i + 1][0]]);
+      y += 46;
+    }
+
+    /* ---- rodapés ---- */
+    const total = doc.getNumberOfPages();
+    for (let i = 1; i <= total; i++) {
+      doc.setPage(i);
+      doc.setDrawColor(...COR.cinzaClaro); doc.setLineWidth(0.3); doc.line(M, 286, A4.w - M, 286);
+      doc.setFont('helvetica', 'normal'); doc.setFontSize(7); doc.setTextColor(...COR.cinzaMed);
+      doc.text(`Página ${i} de ${total}`, A4.w - M, 291, { align: 'right' });
+      doc.setTextColor(...COR.cinza);
+      doc.text(empNome || '', M, 291);
+    }
+    const nome = (v.endereco || v.empreendimento || 'termo').replace(/[^\w]+/g, '_').toLowerCase().slice(0, 40);
+    doc.save(`termo_vistoria_${nome}.pdf`);
+  }
+
+  return { gerar, gerarCorretiva, gerarImovel };
 })();
