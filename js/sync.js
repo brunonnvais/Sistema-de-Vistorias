@@ -12,7 +12,7 @@ const Sync = (() => {
     return {
       id: v.id,
       vistoriador_id: u.id,
-      empresa_id: u.empresaId || null,
+      empresa_id: v.empresaId || u.empresaId || null,
       vistoriador_nome: v.vistoriador || u.nome || null,
       cliente: v.cliente || null,
       empreendimento: v.empreendimento || null,

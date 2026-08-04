@@ -4,7 +4,7 @@
  * ========================================================================= */
 
 const App = (() => {
-  const APP_VERSION = 'v49'; // marcador de versão (aparece no rodapé da home)
+  const APP_VERSION = 'v50'; // marcador de versão (aparece no rodapé da home)
   const root = () => document.getElementById('app');
   let atual = null; // vistoria carregada em memória
 
@@ -15,7 +15,7 @@ const App = (() => {
     catch (e) { empresaAtiva = null; }
   }
   function entrarEmpresa(emp) {
-    empresaAtiva = { id: emp.id, nome: emp.nome, logo: emp.logo || null };
+    empresaAtiva = { id: emp.id, nome: emp.nome, logo: emp.logo || null, modo: emp.modo || 'predial' };
     try { localStorage.setItem('vs_empresa_ativa', JSON.stringify(empresaAtiva)); } catch (e) {}
   }
   function sairEmpresa() {
@@ -33,6 +33,10 @@ const App = (() => {
     return u.empresaModo || 'predial';
   }
   const modoImovel = () => empresaModoAtual() === 'imovel';
+  // Empresa que deve receber a vistoria criada (não misturar entre empresas).
+  function empresaAlvoId() {
+    return escopoEmpresaId() || (Auth.atual() && Auth.atual().empresaId) || null;
+  }
 
   /* ----------------------------- utilidades ----------------------------- */
   const esc = (s) =>
@@ -694,6 +698,7 @@ const App = (() => {
       }
       const nova = {
         id: uid(),
+        empresaId: empresaAlvoId(),
         localId,
         tipoVistoria,
         movimento,
@@ -996,6 +1001,7 @@ const App = (() => {
       id: uid(),
       ehCorretiva: true,
       origemId: origem.id,
+      empresaId: origem.empresaId || empresaAlvoId(),
       empreendimento: origem.empreendimento,
       cliente: origem.cliente,
       localId: origem.localId,
@@ -1232,7 +1238,7 @@ const App = (() => {
       };
       if (editando) { Object.assign(atual, campos); await persistir(); toast('Cabeçalho atualizado'); return nav('/v/' + atual.id); }
       const nova = {
-        id: uid(), modo: 'imovel', ...campos, status: 'em_andamento',
+        id: uid(), modo: 'imovel', empresaId: empresaAlvoId(), ...campos, status: 'em_andamento',
         ambientes: [], resumo: { chavesTexto: '', energia: {}, agua: {}, gas: {} },
         assinaturas: { locadora: null, locataria: null, vistoriador: null, testemunha1: null, testemunha2: null },
         criadoEm: new Date().toISOString(),
@@ -1620,6 +1626,7 @@ const App = (() => {
     const hoje = new Date().toISOString().slice(0, 10);
     const nova = {
       id: uid(),
+      empresaId: empresaAlvoId(),
       empreendimento: d.empreendimento || d.cliente || 'Vistoria',
       cliente: d.cliente || '',
       localizacao: d.localizacao || '',
