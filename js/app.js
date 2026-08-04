@@ -4,7 +4,7 @@
  * ========================================================================= */
 
 const App = (() => {
-  const APP_VERSION = 'v47'; // marcador de versão (aparece no rodapé da home)
+  const APP_VERSION = 'v48'; // marcador de versão (aparece no rodapé da home)
   const root = () => document.getElementById('app');
   let atual = null; // vistoria carregada em memória
 
@@ -26,6 +26,13 @@ const App = (() => {
   function escopoEmpresaId() {
     return Auth.ehPlataforma() ? (empresaAtiva && empresaAtiva.id) || null : null;
   }
+  // Modo da empresa atual: 'predial' (Serbom) ou 'imovel' (VRI). Nada se mistura.
+  function empresaModoAtual() {
+    if (Auth.ehPlataforma() && empresaAtiva) return empresaAtiva.modo || 'predial';
+    const u = Auth.atual() || {};
+    return u.empresaModo || 'predial';
+  }
+  const modoImovel = () => empresaModoAtual() === 'imovel';
 
   /* ----------------------------- utilidades ----------------------------- */
   const esc = (s) =>
@@ -274,7 +281,7 @@ const App = (() => {
     if (!Auth.atual()) return telaLogin();
 
     if (partes.length === 0) return telaHome();
-    if (partes[0] === 'nova') return telaFormVistoria();
+    if (partes[0] === 'nova') return modoImovel() ? telaFormImovel() : telaFormVistoria();
     if (partes[0] === 'locais') return telaLocais();
     if (partes[0] === 'local') return telaLocalForm(partes[1] || null);
     // Rotas de administração (somente admin/dev)
@@ -328,6 +335,17 @@ const App = (() => {
       }
       atual.subareasCustom = atual.subareasCustom || {};
       const sub = partes[2];
+      // MODO IMÓVEL (VRI): fluxo próprio, isolado do predial
+      if (atual.modo === 'imovel') {
+        if (!sub) return telaHubImovel();
+        if (sub === 'cabecalho') return telaFormImovel(atual);
+        if (sub === 'amb' && partes[3] && partes[4] === 'item') return telaItemImovel(partes[3], partes[5] || null);
+        if (sub === 'amb' && partes[3]) return telaAmbiente(partes[3]);
+        if (sub === 'amb') return telaAmbientes();
+        if (sub === 'resumo') return telaResumoImovel();
+        if (sub === 'assinaturas') return telaAssinaturas();
+        return telaHubImovel();
+      }
       if (!sub) return atual.ehCorretiva ? telaCorretivaHub() : telaHub();
       if (sub === 'corr' && partes[3]) return telaCorretivaItem(partes[3]);
       if (sub === 'cabecalho') return telaFormVistoria(atual);
@@ -437,6 +455,16 @@ const App = (() => {
           </div>
           <div class="muted">${esc(v.cliente || '')} · Ref. ${esc(v.mesAnoRef || '')}</div>
           <div class="vist-card-stats"><span>☁ na nuvem — toque para abrir</span></div>
+        </button>`;
+        }
+        if (v.modo === 'imovel') {
+          return `
+        <button class="card vist-card" data-go="/v/${v.id}">
+          <div class="vist-card-top">
+            <strong>${esc(v.endereco || v.empreendimento || 'Imóvel')}</strong>${badge}
+          </div>
+          <div class="muted">${esc(v.locataria || v.cliente || '')} · ${v.tipoTermo === 'final' ? 'Vistoria Final' : 'Vistoria Inicial'}</div>
+          <div class="vist-card-stats"><span>${(v.ambientes || []).length} ambientes</span></div>
         </button>`;
         }
         const st = estatisticas(v);
@@ -1154,6 +1182,258 @@ const App = (() => {
     toast('Gerando PDF...');
     try {
       await PDFLaudo.gerarCorretiva(atual, { CORR_LABEL, ...brandingEmpresa() });
+    } catch (e) {
+      console.error(e);
+      toast('Erro ao gerar PDF: ' + ((e && e.message) || ''));
+    }
+  }
+
+  /* ======================= MODO IMÓVEL (VRI) ========================= */
+  const ESTADOS_IMOVEL = [['Novo', '#16a34a'], ['Bom', '#22a06b'], ['Regular', '#d97706'], ['Ruim', '#dc2626']];
+  const corEstado = (e) => (ESTADOS_IMOVEL.find((x) => x[0] === e) || [, '#9aa5b1'])[1];
+  const ITENS_SUG = ['Piso', 'Rodapé', 'Parede', 'Pintura', 'Teto / forro', 'Porta', 'Fechadura', 'Janela', 'Vidro', 'Tomada', 'Interruptor', 'Luminária', 'Lâmpada', 'Pia', 'Torneira', 'Vaso sanitário', 'Box', 'Chuveiro', 'Armário', 'Bancada', 'Telhado', 'Muro', 'Portão', 'Grade'];
+  const CONC_CAMPOS = [['concessionaria', 'Concessionária'], ['codigo', 'Código do cliente'], ['relogio', 'Nº do relógio'], ['leitura', 'Leitura atual'], ['situacao', 'Situação'], ['titularidade', 'Titularidade'], ['documento', 'CPF/CNPJ'], ['classificacao', 'Classificação'], ['debitos', 'Débitos']];
+
+  async function telaFormImovel(v) {
+    const editando = !!v;
+    v = v || {};
+    root().innerHTML = `${barra(editando ? 'Editar cabeçalho' : 'Nova vistoria de imóvel', editando ? `/v/${v.id}` : '/')}
+      <main class="container">
+        <label class="field"><span>Tipo</span>
+          <select id="im-tipo">
+            <option value="inicial" ${(v.tipoTermo || 'inicial') === 'inicial' ? 'selected' : ''}>Vistoria Inicial (entrada)</option>
+            <option value="final" ${v.tipoTermo === 'final' ? 'selected' : ''}>Vistoria Final (saída)</option>
+          </select>
+        </label>
+        ${campo('im-end', 'Endereço', v.endereco, 'text', 'Rua, nº - bairro, cidade/UF')}
+        ${campo('im-tipologia', 'Tipologia', v.tipologia, 'text', 'Ex.: Casa residencial')}
+        ${campo('im-area', 'Área construída', v.areaConstruida, 'text', 'Ex.: 106,60 m²')}
+        ${campo('im-locacao', 'Tipo de locação', v.tipoLocacao, 'text', 'Ex.: Residencial')}
+        ${campo('im-locadora', 'Locadora', v.locadora)}
+        ${campo('im-locataria', 'Locatária', v.locataria)}
+        ${campo('im-fiadora', 'Fiadora', v.fiadora, 'text', 'Não se aplica')}
+        <div class="row">${campo('im-cini', 'Início do contrato', v.contratoInicio, 'date')}${campo('im-cfim', 'Final do contrato', v.contratoFim, 'date')}</div>
+        ${campo('im-data', 'Data da vistoria', v.dataVistoria, 'date')}
+        ${campo('im-vist', 'Vistoriador', editando ? v.vistoriador : (v.vistoriador || (Auth.atual() && Auth.atual().nome) || ''))}
+        <button class="btn btn-primary btn-block btn-lg" id="im-salvar">${editando ? 'Salvar alterações' : 'Criar e iniciar'}</button>
+      </main>`;
+    bindBack();
+    document.getElementById('im-salvar').onclick = async () => {
+      const g = (id) => document.getElementById(id).value.trim();
+      const endereco = g('im-end');
+      if (!endereco) return toast('Informe o endereço');
+      const dataV = g('im-data');
+      const campos = {
+        tipoTermo: document.getElementById('im-tipo').value,
+        endereco, tipologia: g('im-tipologia'), areaConstruida: g('im-area'), tipoLocacao: g('im-locacao'),
+        locadora: g('im-locadora'), locataria: g('im-locataria'), fiadora: g('im-fiadora'),
+        contratoInicio: g('im-cini'), contratoFim: g('im-cfim'), dataVistoria: dataV, vistoriador: g('im-vist'),
+        empreendimento: endereco, cliente: g('im-locataria'), mesAnoRef: mesAnoDe(dataV),
+      };
+      if (editando) { Object.assign(atual, campos); await persistir(); toast('Cabeçalho atualizado'); return nav('/v/' + atual.id); }
+      const nova = {
+        id: uid(), modo: 'imovel', ...campos, status: 'em_andamento',
+        ambientes: [], resumo: { chavesTexto: '', energia: {}, agua: {}, gas: {} },
+        assinaturas: { locadora: null, locataria: null, vistoriador: null, testemunha1: null, testemunha2: null },
+        criadoEm: new Date().toISOString(),
+      };
+      await DB.salvar(nova); atual = nova; try { Sync.push(nova); } catch (e) {}
+      toast('Vistoria criada'); nav('/v/' + nova.id + '/amb');
+    };
+  }
+
+  function telaHubImovel() {
+    const ambs = atual.ambientes || [];
+    const nItens = ambs.reduce((s, a) => s + (a.itens || []).length, 0);
+    const finalizada = atual.status === 'finalizada';
+    const tipoLabel = atual.tipoTermo === 'final' ? 'Vistoria Final (saída)' : 'Vistoria Inicial (entrada)';
+    root().innerHTML = `${barra(atual.endereco || 'Vistoria de imóvel', '/')}
+      <main class="container">
+        <div class="hub-head"><div class="muted">${esc(atual.locataria || '')} · ${esc(tipoLabel)}</div>
+          <span class="badge ${finalizada ? 'badge-ok' : 'badge-prog'}">${finalizada ? 'Finalizada' : 'Em andamento'}</span></div>
+        <div class="resumo-mini"><div><b>${ambs.length}</b><span>ambientes</span></div><div><b>${nItens}</b><span>itens</span></div></div>
+        <button class="btn btn-primary btn-block btn-xl" data-go="/v/${atual.id}/amb">🏠 Ambientes</button>
+        <div class="hub-grid">
+          <button class="card hub-tile" data-go="/v/${atual.id}/resumo">🔑<span>Resumo</span></button>
+          <button class="card hub-tile" data-go="/v/${atual.id}/assinaturas">✍️<span>Assinaturas</span></button>
+          <button class="card hub-tile" data-go="/v/${atual.id}/cabecalho">⚙️<span>Cabeçalho</span></button>
+          ${Auth.pode('finalizar_exportar') ? `<button class="card hub-tile" id="im-pdf">📄<span>Gerar PDF</span></button>` : ''}
+        </div>
+        <div class="hub-actions">
+          ${Auth.pode('finalizar_exportar') ? `<button class="btn btn-ghost" id="im-finalizar">${finalizada ? 'Reabrir' : 'Finalizar'}</button>` : ''}
+          <button class="btn btn-danger-ghost" id="im-excluir">Excluir</button>
+        </div>
+      </main>`;
+    bindGo();
+    bindBack();
+    const pdf = document.getElementById('im-pdf');
+    if (pdf) pdf.onclick = () => gerarPDFImovel();
+    const fin = document.getElementById('im-finalizar');
+    if (fin) fin.onclick = async () => { atual.status = finalizada ? 'em_andamento' : 'finalizada'; await persistir(); router(); };
+    document.getElementById('im-excluir').onclick = async () => {
+      if (!(await confirmar('Excluir esta vistoria?', { titulo: 'Excluir vistoria', okLabel: 'Excluir', perigo: true }))) return;
+      await DB.excluir(atual.id); atual = null; nav('/');
+    };
+  }
+
+  function telaAmbientes() {
+    const ambs = atual.ambientes || [];
+    const cards = ambs
+      .map((a) => `
+      <div class="card user-row" data-go="/v/${atual.id}/amb/${a.id}">
+        <div class="ur-info"><b>🏠 ${esc(a.nome)}</b><div class="muted">${(a.itens || []).length} item(ns)</div></div>
+        <span class="tag" style="--c:#1C4F9A">Abrir ›</span>
+      </div>`)
+      .join('');
+    root().innerHTML = `${barra('Ambientes', `/v/${atual.id}`)}
+      <main class="container">
+        <p class="muted">Cada ambiente tem seus itens (piso, parede, etc.) com estado e fotos.</p>
+        <button class="btn btn-primary btn-block btn-lg" id="novo-amb">+ Novo ambiente</button>
+        ${ambs.length ? cards : '<p class="muted center">Nenhum ambiente ainda.</p>'}
+      </main>`;
+    bindGo();
+    bindBack();
+    document.getElementById('novo-amb').onclick = async () => {
+      const nome = await pedirTexto('Nome do ambiente:', { titulo: 'Novo ambiente', placeholder: 'Ex.: Sala, Cozinha, Quarto 1' });
+      if (!nome) return;
+      atual.ambientes = atual.ambientes || [];
+      const a = { id: uid(), nome, itens: [] };
+      atual.ambientes.push(a);
+      await persistir();
+      nav('/v/' + atual.id + '/amb/' + a.id);
+    };
+  }
+
+  function telaAmbiente(ambId) {
+    const amb = (atual.ambientes || []).find((a) => a.id === ambId);
+    if (!amb) { toast('Ambiente não encontrado'); return nav('/v/' + atual.id + '/amb'); }
+    const linhas = (amb.itens || [])
+      .map((it) => {
+        const foto = (it.fotos && it.fotos[0]) || '';
+        return `
+      <div class="sub-row" data-go="/v/${atual.id}/amb/${ambId}/item/${it.id}">
+        ${foto ? `<img class="ir-foto" src="${foto}">` : '<div class="ir-foto vazio">—</div>'}
+        <div class="ir-info"><div class="ir-sub">${esc(it.nome)}</div><div class="muted">${esc((it.descricao || '').slice(0, 60))}</div></div>
+        <span class="tag" style="--c:${corEstado(it.estado)}">${esc(it.estado || '—')}</span>
+      </div>`;
+      })
+      .join('');
+    root().innerHTML = `${barra(amb.nome, `/v/${atual.id}/amb`)}
+      <main class="container">
+        <div class="hub-actions" style="margin-top:4px">
+          <button class="btn btn-ghost btn-sm" id="amb-ren">Renomear</button>
+          <button class="btn btn-danger-ghost btn-sm" id="amb-del">Excluir ambiente</button>
+        </div>
+        <button class="btn btn-primary btn-block btn-lg" data-go="/v/${atual.id}/amb/${ambId}/item">+ Novo item</button>
+        <h2 class="section-title">Itens (${(amb.itens || []).length})</h2>
+        ${(amb.itens || []).length ? linhas : '<p class="muted center">Nenhum item ainda.</p>'}
+      </main>`;
+    bindGo();
+    bindBack();
+    document.getElementById('amb-ren').onclick = async () => {
+      const n = await pedirTexto('Nome do ambiente:', { titulo: 'Renomear', valor: amb.nome });
+      if (!n) return;
+      amb.nome = n; await persistir(); telaAmbiente(ambId);
+    };
+    document.getElementById('amb-del').onclick = async () => {
+      if (!(await confirmar('Excluir este ambiente e seus itens?', { titulo: 'Excluir ambiente', okLabel: 'Excluir', perigo: true }))) return;
+      atual.ambientes = (atual.ambientes || []).filter((a) => a.id !== ambId);
+      await persistir(); nav('/v/' + atual.id + '/amb');
+    };
+  }
+
+  function telaItemImovel(ambId, itemId) {
+    const amb = (atual.ambientes || []).find((a) => a.id === ambId);
+    if (!amb) { toast('Ambiente não encontrado'); return nav('/v/' + atual.id + '/amb'); }
+    const existente = itemId ? (amb.itens || []).find((i) => i.id === itemId) : null;
+    const it = existente ? JSON.parse(JSON.stringify(existente)) : { id: uid(), nome: '', estado: 'Bom', descricao: '', fotos: [] };
+    const render = () => {
+      const fotos = (it.fotos || [])
+        .map((u, i) => `<div class="foto-thumb"><img src="${u}"><button class="foto-del" data-del="${i}">✕</button></div>`)
+        .join('') || '<span class="muted">Sem foto.</span>';
+      root().innerHTML = `${barra(existente ? 'Editar item' : 'Novo item', `/v/${atual.id}/amb/${ambId}`)}
+      <main class="container form-item">
+        <section class="bloco"><h3>${esc(amb.nome)}</h3></section>
+        <section class="bloco"><h3>Item</h3>
+          <input class="modal-input" id="im-item-nome" list="itens-sug" value="${esc(it.nome)}" placeholder="Ex.: Piso, Parede, Tomada...">
+          <datalist id="itens-sug">${ITENS_SUG.map((s) => `<option value="${esc(s)}">`).join('')}</datalist>
+        </section>
+        <section class="bloco"><h3>Estado</h3>
+          <div class="chips" id="im-estado">${ESTADOS_IMOVEL.map(([e, c]) => `<button class="chip ${it.estado === e ? 'sel' : ''}" data-e="${e}" style="--c:${c}">${e}</button>`).join('')}</div>
+        </section>
+        <section class="bloco"><h3>Descrição</h3><textarea id="im-desc" rows="3" placeholder="Ex.: Cerâmico bege, com trincas no canto">${esc(it.descricao || '')}</textarea></section>
+        <section class="bloco"><h3>Fotos</h3>
+          <div class="fotos-row" id="im-fotos">${fotos}</div>
+          <input type="file" id="im-inp" accept="image/*" capture="environment" multiple hidden>
+          <button type="button" class="btn btn-foto btn-block btn-lg" id="im-addfoto">📷 Adicionar foto</button>
+        </section>
+        <div class="acoes-fixas">
+          ${existente ? '<button class="btn btn-danger-ghost btn-lg" id="im-del">Excluir</button>' : ''}
+          <button class="btn btn-ok btn-lg" id="im-salvar-item">Salvar</button>
+        </div>
+      </main>`;
+      bindBack();
+      const capturar = () => { it.nome = document.getElementById('im-item-nome').value.trim(); it.descricao = document.getElementById('im-desc').value; };
+      root().querySelectorAll('#im-estado .chip').forEach((c) => { c.onclick = () => { capturar(); it.estado = c.dataset.e; render(); }; });
+      root().querySelectorAll('[data-del]').forEach((b) => { b.onclick = () => { capturar(); it.fotos.splice(Number(b.dataset.del), 1); render(); }; });
+      document.getElementById('im-addfoto').onclick = () => document.getElementById('im-inp').click();
+      document.getElementById('im-inp').onchange = async (e) => {
+        if (!e.target.files.length) return;
+        capturar(); toast('Processando foto...');
+        try { const urls = await ImageUtil.comprimirVarios(e.target.files); it.fotos = (it.fotos || []).concat(urls); render(); }
+        catch (err) { toast('Erro ao processar foto'); }
+        e.target.value = '';
+      };
+      const del = document.getElementById('im-del');
+      if (del) del.onclick = async () => {
+        if (!(await confirmar('Excluir este item?', { titulo: 'Excluir item', okLabel: 'Excluir', perigo: true }))) return;
+        amb.itens = (amb.itens || []).filter((i) => i.id !== it.id);
+        await persistir(); nav('/v/' + atual.id + '/amb/' + ambId);
+      };
+      document.getElementById('im-salvar-item').onclick = async () => {
+        capturar();
+        if (!it.nome) return toast('Informe o item');
+        amb.itens = amb.itens || [];
+        const idx = amb.itens.findIndex((i) => i.id === it.id);
+        if (idx >= 0) amb.itens[idx] = it; else amb.itens.push(it);
+        await persistir(); toast('Item salvo'); nav('/v/' + atual.id + '/amb/' + ambId);
+      };
+    };
+    render();
+  }
+
+  function telaResumoImovel() {
+    atual.resumo = atual.resumo || {};
+    const r = atual.resumo;
+    const bloco = (pref, titulo, obj) =>
+      `<section class="card"><h3>${titulo}</h3>${CONC_CAMPOS.map(([k, l]) => campo(pref + '_' + k, l, (obj && obj[k]) || '')).join('')}</section>`;
+    root().innerHTML = `${barra('Resumo da vistoria', `/v/${atual.id}`)}
+      <main class="container">
+        <section class="card"><h3>🔑 Chaves</h3>
+          <label class="field"><span>Chaves (uma por linha: quantidade - local)</span>
+            <textarea id="rs-chaves" rows="4" placeholder="1 - Porta da Sala&#10;1 - Portão social">${esc(r.chavesTexto || '')}</textarea>
+          </label>
+        </section>
+        ${bloco('en', '⚡ Padrão de energia', r.energia || {})}
+        ${bloco('ag', '💧 Padrão de água', r.agua || {})}
+        ${bloco('gs', '🔥 Padrão de gás', r.gas || {})}
+        <div class="acoes-fixas"><button class="btn btn-ok btn-lg" id="rs-salvar">Salvar</button></div>
+      </main>`;
+    bindBack();
+    document.getElementById('rs-salvar').onclick = async () => {
+      const col = (pref) => { const o = {}; CONC_CAMPOS.forEach(([k]) => (o[k] = document.getElementById(pref + '_' + k).value.trim())); return o; };
+      atual.resumo = { chavesTexto: document.getElementById('rs-chaves').value, energia: col('en'), agua: col('ag'), gas: col('gs') };
+      await persistir(); toast('Resumo salvo'); nav('/v/' + atual.id);
+    };
+  }
+
+  async function gerarPDFImovel() {
+    if (typeof PDFLaudo.gerarImovel !== 'function') {
+      return toast('PDF do Termo de Vistoria: em preparação (próxima etapa).');
+    }
+    toast('Gerando PDF...');
+    try {
+      await PDFLaudo.gerarImovel(atual, { ...brandingEmpresa() });
     } catch (e) {
       console.error(e);
       toast('Erro ao gerar PDF: ' + ((e && e.message) || ''));

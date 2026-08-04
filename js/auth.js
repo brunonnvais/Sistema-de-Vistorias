@@ -39,10 +39,11 @@ const Auth = (() => {
     let permissoes = null;
     let empresaNome = null;
     let empresaLogo = null;
+    let empresaModo = 'predial';
     try {
       const { data, error } = await client()
         .from('perfis')
-        .select('nome,papel,ativo,empresa_id,plataforma,departamento_id,permissoes,empresas(nome,logo)')
+        .select('nome,papel,ativo,empresa_id,plataforma,departamento_id,permissoes,empresas(nome,logo,modo)')
         .eq('id', user.id)
         .single();
       if (!error && data) {
@@ -55,16 +56,17 @@ const Auth = (() => {
         permissoes = data.permissoes || null;
         empresaNome = (data.empresas && data.empresas.nome) || null;
         empresaLogo = (data.empresas && data.empresas.logo) || null;
-        cachePapel(user.id, { nome, papel, ativo, empresaId, plataforma, departamentoId, permissoes, empresaNome, empresaLogo });
+        empresaModo = (data.empresas && data.empresas.modo) || 'predial';
+        cachePapel(user.id, { nome, papel, ativo, empresaId, plataforma, departamentoId, permissoes, empresaNome, empresaLogo, empresaModo });
       } else {
         const c = lerCache(user.id);
-        if (c) { papel = c.papel || papel; nome = c.nome || nome; ativo = c.ativo !== false; empresaId = c.empresaId || null; plataforma = !!c.plataforma; departamentoId = c.departamentoId || null; permissoes = c.permissoes || null; empresaNome = c.empresaNome || null; empresaLogo = c.empresaLogo || null; }
+        if (c) { papel = c.papel || papel; nome = c.nome || nome; ativo = c.ativo !== false; empresaId = c.empresaId || null; plataforma = !!c.plataforma; departamentoId = c.departamentoId || null; permissoes = c.permissoes || null; empresaNome = c.empresaNome || null; empresaLogo = c.empresaLogo || null; empresaModo = c.empresaModo || 'predial'; }
       }
     } catch (e) {
       const c = lerCache(user.id);
-      if (c) { papel = c.papel || papel; nome = c.nome || nome; ativo = c.ativo !== false; empresaId = c.empresaId || null; plataforma = !!c.plataforma; departamentoId = c.departamentoId || null; permissoes = c.permissoes || null; empresaNome = c.empresaNome || null; empresaLogo = c.empresaLogo || null; }
+      if (c) { papel = c.papel || papel; nome = c.nome || nome; ativo = c.ativo !== false; empresaId = c.empresaId || null; plataforma = !!c.plataforma; departamentoId = c.departamentoId || null; permissoes = c.permissoes || null; empresaNome = c.empresaNome || null; empresaLogo = c.empresaLogo || null; empresaModo = c.empresaModo || 'predial'; }
     }
-    usuario = { id: user.id, email: user.email, nome, papel, ativo, empresaId, plataforma, departamentoId, permissoes, empresaNome, empresaLogo };
+    usuario = { id: user.id, email: user.email, nome, papel, ativo, empresaId, plataforma, departamentoId, permissoes, empresaNome, empresaLogo, empresaModo };
     return usuario;
   }
 
