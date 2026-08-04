@@ -4,7 +4,7 @@
  * ========================================================================= */
 
 const App = (() => {
-  const APP_VERSION = 'v46'; // marcador de versão (aparece no rodapé da home)
+  const APP_VERSION = 'v47'; // marcador de versão (aparece no rodapé da home)
   const root = () => document.getElementById('app');
   let atual = null; // vistoria carregada em memória
 
@@ -1153,7 +1153,7 @@ const App = (() => {
   async function gerarPDFCorretiva() {
     toast('Gerando PDF...');
     try {
-      await PDFLaudo.gerarCorretiva(atual, { CORR_LABEL });
+      await PDFLaudo.gerarCorretiva(atual, { CORR_LABEL, ...brandingEmpresa() });
     } catch (e) {
       console.error(e);
       toast('Erro ao gerar PDF: ' + ((e && e.message) || ''));
@@ -2270,7 +2270,7 @@ const App = (() => {
     if (!merged.consideracoesFinais.trim()) merged.consideracoesFinais = sugerirConsideracoes(merged);
     toast('Gerando PDF...');
     try {
-      await PDFLaudo.gerar(merged, { numerarItens, estatisticas });
+      await PDFLaudo.gerar(merged, { numerarItens, estatisticas, ...brandingEmpresa() });
     } catch (e) {
       console.error(e);
       toast('Erro ao gerar PDF: ' + e.message);
@@ -2847,6 +2847,9 @@ const App = (() => {
         ${campo('ne-nome', 'Nome do dono', '', 'text', 'Ex.: Maria Souza')}
         ${campo('ne-email', 'E-mail', '', 'email', 'maria@xyz.com')}
         ${campo('ne-senha', 'Senha', '', 'text', 'mínimo 6 caracteres')}
+        <label class="field"><span>Logo da empresa (aparece no relatório)</span>
+          <input type="file" id="ne-logo" accept="image/*">
+        </label>
         <button class="btn btn-primary btn-block" id="ne-criar">Criar empresa</button>
         <p class="login-erro" id="ne-erro"></p>
       </section>`;
@@ -2899,10 +2902,18 @@ const App = (() => {
       if (!nomeEmpresa || !nome || !email || senha.length < 6)
         return (erro.textContent = 'Preencha empresa, nome, e-mail e senha (mín. 6).');
       const btn = document.getElementById('ne-criar');
+      const logoFile = document.getElementById('ne-logo').files[0];
       btn.disabled = true;
       btn.textContent = 'Criando...';
       try {
-        await criarEmpresa(nomeEmpresa, nome, email, senha);
+        const res = await criarEmpresa(nomeEmpresa, nome, email, senha);
+        // envia a logo escolhida (aparece no relatório e no painel)
+        if (logoFile && res && res.empresa_id) {
+          try {
+            const dataURL = await ImageUtil.comprimir(logoFile, 500, 0.85);
+            await Auth.client().from('empresas').update({ logo: dataURL }).eq('id', res.empresa_id);
+          } catch (e) {}
+        }
         toast('Empresa criada');
         telaEmpresas();
       } catch (e) {
@@ -2999,6 +3010,13 @@ const App = (() => {
   }
 
   /* ------------------------------- PDF ---------------------------------- */
+  // Logo/nome da empresa para marcar o relatório (VRI usa a própria; senão VS).
+  function brandingEmpresa() {
+    if (Auth.ehPlataforma() && empresaAtiva) return { empresaLogo: empresaAtiva.logo || null, empresaNome: empresaAtiva.nome || null };
+    const u = Auth.atual() || {};
+    return { empresaLogo: u.empresaLogo || null, empresaNome: u.empresaNome || null };
+  }
+
   async function gerarPDF() {
     toast('Gerando PDF...');
     try {
@@ -3007,7 +3025,7 @@ const App = (() => {
       if (!(vpdf.consideracoesFinais && vpdf.consideracoesFinais.trim())) {
         vpdf.consideracoesFinais = sugerirConsideracoes(atual);
       }
-      await PDFLaudo.gerar(vpdf, { numerarItens, estatisticas });
+      await PDFLaudo.gerar(vpdf, { numerarItens, estatisticas, ...brandingEmpresa() });
     } catch (e) {
       console.error(e);
       toast('Erro ao gerar PDF: ' + e.message);

@@ -73,14 +73,19 @@ const PDFLaudo = (() => {
     });
   }
 
-  async function carregarAssets(v) {
+  async function carregarAssets(v, empresaLogo) {
     const [logo, planta, mapa, simbolo] = await Promise.all([
       carregarImagem('img/logo-vs.jpg'),
       carregarImagem('img/planta.png'),
       carregarImagem('img/mapa.png'),
       carregarImagem('img/vs-inspecta-simbolo.png'),
     ]);
-    IMG = { logo, planta, mapa, simbolo };
+    IMG = { logo, planta, mapa, simbolo, empresaCustom: false };
+    // Empresa com logo própria (ex.: VRI): usa a logo dela no lugar das da VS.
+    if (empresaLogo) {
+      const el = await carregarImagem(empresaLogo);
+      if (el) { IMG.logo = el; IMG.empresaCustom = true; }
+    }
     // Se a vistoria tem um local com planta/mapa próprios, usa essas imagens.
     try {
       const local = v && v.localId && typeof DB !== 'undefined' ? await DB.obterLocal(v.localId) : null;
@@ -156,7 +161,8 @@ const PDFLaudo = (() => {
     const doc = new jsPDF({ unit: 'mm', format: 'a4', compress: true });
     const nums = helpers.numerarItens(v);
     const st = helpers.estatisticas(v);
-    await carregarAssets(v);
+    await carregarAssets(v, helpers.empresaLogo);
+    const empNome = helpers.empresaNome || '';
 
     let y = TOPO;
     const paginaItem = {}; // itemId -> página do PDF onde o item aparece
@@ -257,8 +263,12 @@ const PDFLaudo = (() => {
     doc.rect(0, 0, A4.w, 6, 'F');
     doc.rect(0, A4.h - 6, A4.w, 6, 'F');
 
-    // marca do sistema (VS INSPECTA) no topo
-    desenharMarcaInspecta(doc, A4.w / 2, 48, 28);
+    // marca no topo: logo da empresa (se houver) ou VS INSPECTA
+    if (IMG.empresaCustom && IMG.logo) {
+      desenharMarca(doc, A4.w / 2, 34, Math.min(90, 60 * logoRatio()));
+    } else {
+      desenharMarcaInspecta(doc, A4.w / 2, 48, 28);
+    }
 
     const tipoInfo =
       (typeof TIPOS_VISTORIA !== 'undefined'
@@ -309,9 +319,19 @@ const PDFLaudo = (() => {
       }
     })();
 
-    // co-branding VSA no rodapé da capa (logo mantida no laudo)
+    // co-branding no rodapé da capa: empresa própria (VRI) ou padrão VS
     (function coBrandingCapa() {
       const cbY = 246;
+      if (IMG.empresaCustom) {
+        // empresa própria: só o nome dela (sem VS)
+        if (empNome) {
+          doc.setFont('helvetica', 'bold');
+          doc.setFontSize(10);
+          doc.setTextColor(...COR.cinza);
+          doc.text(empNome, A4.w / 2, cbY + 14, { align: 'center', maxWidth: LARG });
+        }
+        return;
+      }
       const lw = 46;
       desenharMarca(doc, A4.w / 2, cbY, lw);
       doc.setFont('helvetica', 'normal');
@@ -1078,7 +1098,8 @@ const PDFLaudo = (() => {
   async function gerarCorretiva(v, helpers) {
     const { jsPDF } = window.jspdf;
     const doc = new jsPDF({ unit: 'mm', format: 'a4', compress: true });
-    await carregarAssets(v);
+    await carregarAssets(v, helpers && helpers.empresaLogo);
+    const empNome = (helpers && helpers.empresaNome) || '';
     let y = TOPO;
     const CORR = (helpers && helpers.CORR_LABEL) || { corrigido: 'Corrigido', parcial: 'Parcial', nao: 'Não corrigido' };
     const corStatus = (s) =>
@@ -1191,7 +1212,11 @@ const PDFLaudo = (() => {
     doc.setFillColor(...COR.azul);
     doc.rect(0, 0, A4.w, 6, 'F');
     doc.rect(0, A4.h - 6, A4.w, 6, 'F');
-    desenharMarcaInspecta(doc, A4.w / 2, 48, 28);
+    if (IMG.empresaCustom && IMG.logo) {
+      desenharMarca(doc, A4.w / 2, 34, Math.min(90, 60 * logoRatio()));
+    } else {
+      desenharMarcaInspecta(doc, A4.w / 2, 48, 28);
+    }
     doc.setTextColor(...COR.preto);
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(38);
@@ -1225,6 +1250,15 @@ const PDFLaudo = (() => {
     })();
     (function () {
       const cbY = 246;
+      if (IMG.empresaCustom) {
+        if (empNome) {
+          doc.setFont('helvetica', 'bold');
+          doc.setFontSize(10);
+          doc.setTextColor(...COR.cinza);
+          doc.text(empNome, A4.w / 2, cbY + 14, { align: 'center', maxWidth: LARG });
+        }
+        return;
+      }
       const lw = 46;
       desenharMarca(doc, A4.w / 2, cbY, lw);
       doc.setFont('helvetica', 'normal');

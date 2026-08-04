@@ -37,10 +37,12 @@ const Auth = (() => {
     let plataforma = false;
     let departamentoId = null;
     let permissoes = null;
+    let empresaNome = null;
+    let empresaLogo = null;
     try {
       const { data, error } = await client()
         .from('perfis')
-        .select('nome,papel,ativo,empresa_id,plataforma,departamento_id,permissoes')
+        .select('nome,papel,ativo,empresa_id,plataforma,departamento_id,permissoes,empresas(nome,logo)')
         .eq('id', user.id)
         .single();
       if (!error && data) {
@@ -51,16 +53,18 @@ const Auth = (() => {
         plataforma = !!data.plataforma;
         departamentoId = data.departamento_id || null;
         permissoes = data.permissoes || null;
-        cachePapel(user.id, { nome, papel, ativo, empresaId, plataforma, departamentoId, permissoes });
+        empresaNome = (data.empresas && data.empresas.nome) || null;
+        empresaLogo = (data.empresas && data.empresas.logo) || null;
+        cachePapel(user.id, { nome, papel, ativo, empresaId, plataforma, departamentoId, permissoes, empresaNome, empresaLogo });
       } else {
         const c = lerCache(user.id);
-        if (c) { papel = c.papel || papel; nome = c.nome || nome; ativo = c.ativo !== false; empresaId = c.empresaId || null; plataforma = !!c.plataforma; departamentoId = c.departamentoId || null; permissoes = c.permissoes || null; }
+        if (c) { papel = c.papel || papel; nome = c.nome || nome; ativo = c.ativo !== false; empresaId = c.empresaId || null; plataforma = !!c.plataforma; departamentoId = c.departamentoId || null; permissoes = c.permissoes || null; empresaNome = c.empresaNome || null; empresaLogo = c.empresaLogo || null; }
       }
     } catch (e) {
       const c = lerCache(user.id);
-      if (c) { papel = c.papel || papel; nome = c.nome || nome; ativo = c.ativo !== false; empresaId = c.empresaId || null; plataforma = !!c.plataforma; departamentoId = c.departamentoId || null; permissoes = c.permissoes || null; }
+      if (c) { papel = c.papel || papel; nome = c.nome || nome; ativo = c.ativo !== false; empresaId = c.empresaId || null; plataforma = !!c.plataforma; departamentoId = c.departamentoId || null; permissoes = c.permissoes || null; empresaNome = c.empresaNome || null; empresaLogo = c.empresaLogo || null; }
     }
-    usuario = { id: user.id, email: user.email, nome, papel, ativo, empresaId, plataforma, departamentoId, permissoes };
+    usuario = { id: user.id, email: user.email, nome, papel, ativo, empresaId, plataforma, departamentoId, permissoes, empresaNome, empresaLogo };
     return usuario;
   }
 
