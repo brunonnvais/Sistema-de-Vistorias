@@ -4,7 +4,7 @@
  * ========================================================================= */
 
 const App = (() => {
-  const APP_VERSION = 'v45'; // marcador de versão (aparece no rodapé da home)
+  const APP_VERSION = 'v46'; // marcador de versão (aparece no rodapé da home)
   const root = () => document.getElementById('app');
   let atual = null; // vistoria carregada em memória
 
@@ -1443,23 +1443,9 @@ const App = (() => {
         </section>
 
         <section class="bloco">
-          <h3>5 · Situação</h3>
-          <div class="toggle-2" id="sel-situacao">
-            <button class="tg" data-v="Conforme">✓ Conforme</button>
-            <button class="tg" data-v="NaoConforme">✕ Não Conforme</button>
-          </div>
-        </section>
-
-        <section class="bloco">
-          <h3>6 · Descrição</h3>
-          <textarea id="inp-desc" rows="3" placeholder="Ex.: Doca 13 – Botoeira danificada"></textarea>
-        </section>
-
-        <section class="bloco">
-          <h3>7 · Grau de risco</h3>
-          <div class="risco-row" id="sel-risco"></div>
-          <button class="btn btn-ghost btn-sm" id="btn-matriz">Calcular pela matriz (Prob × Sev)</button>
-          <div id="matriz-box" hidden></div>
+          <h3>5 · Descrição geral (opcional)</h3>
+          <p class="muted" style="margin:-2px 0 8px">A situação e o grau de risco agora são definidos em cada foto.</p>
+          <textarea id="inp-desc" rows="3" placeholder="Observação geral desta subárea (opcional)"></textarea>
         </section>
 
         <div class="acoes-fixas">
@@ -1587,48 +1573,10 @@ const App = (() => {
       e.target.value = '';
     };
 
-    // Situação
-    document.querySelectorAll('#sel-situacao .tg').forEach((b) => {
-      b.classList.toggle('sel', b.dataset.v === rascunho.situacao);
-      b.onclick = () => {
-        rascunho.situacao = b.dataset.v;
-        if (rascunho.situacao === 'Conforme') rascunho.grauRisco = 'Minimo';
-        renderItemForm(existente);
-      };
-    });
-
-    // Descrição
+    // Descrição geral (opcional)
     const desc = document.getElementById('inp-desc');
-    desc.value = rascunho.descricao;
+    desc.value = rascunho.descricao || '';
     desc.oninput = () => (rascunho.descricao = desc.value);
-
-    // Risco
-    const sr = document.getElementById('sel-risco');
-    sr.innerHTML = Object.keys(GRAUS_RISCO)
-      .map(
-        (g) => `<button class="risco-btn ${rascunho.grauRisco === g ? 'sel' : ''}"
-        data-r="${g}" style="--c:${GRAUS_RISCO[g].cor}">${GRAUS_RISCO[g].label}</button>`
-      )
-      .join('');
-    sr.querySelectorAll('[data-r]').forEach((b) => {
-      b.onclick = () => {
-        rascunho.grauRisco = b.dataset.r;
-        rascunho.probabilidade = null;
-        rascunho.severidade = null;
-        renderItemForm(existente);
-      };
-    });
-
-    // Matriz
-    document.getElementById('btn-matriz').onclick = () => {
-      const box = document.getElementById('matriz-box');
-      box.hidden = !box.hidden;
-      if (!box.hidden) renderMatriz(existente);
-    };
-    if (rascunho.probabilidade && rascunho.severidade) {
-      document.getElementById('matriz-box').hidden = false;
-      renderMatriz(existente);
-    }
 
     // Ações salvar
     document.getElementById('salvar-prox').onclick = () => salvarItem(true);
@@ -1720,6 +1668,7 @@ const App = (() => {
     if (!g) return;
     let risco = g.risco || null;
     let resp = g.responsabilidade || null;
+    let situacao = g.situacao || 'NaoConforme';
     const multi = g.fotos.length > 1;
     const back = _abrirModal(`
       <h3 class="modal-titulo">${multi ? 'Grupo · ' + g.fotos.length + ' fotos (mesma coisa)' : 'Descrição da foto'}</h3>
@@ -1727,7 +1676,12 @@ const App = (() => {
       <label class="field"><span>Descrição ${multi ? 'do grupo' : 'da foto'} *</span>
         <textarea id="ge-desc" rows="3" placeholder="Ex.: Trinca estrutural na viga">${esc(g.descricao || '')}</textarea>
       </label>
-      <span class="field-label">Criticidade * (bolinha em cada foto)</span>
+      <span class="field-label">Situação</span>
+      <div class="toggle-2" id="ge-sit">
+        <button class="tg" data-sit="Conforme">✓ Conforme</button>
+        <button class="tg" data-sit="NaoConforme">✕ Não Conforme</button>
+      </div>
+      <span class="field-label" style="margin-top:10px">Grau de risco / criticidade * (bolinha em cada foto)</span>
       <div class="chips" id="ge-risco">
         ${Object.keys(GRAUS_RISCO)
           .map((k) => `<button class="chip" data-r="${k}" style="--c:${GRAUS_RISCO[k].cor}">${GRAUS_RISCO[k].label}</button>`)
@@ -1745,6 +1699,7 @@ const App = (() => {
     const pinta = () => {
       back.querySelectorAll('#ge-risco .chip').forEach((c) => c.classList.toggle('sel', c.dataset.r === risco));
       back.querySelectorAll('#ge-resp .chip').forEach((c) => c.classList.toggle('sel', c.dataset.rp === resp));
+      back.querySelectorAll('#ge-sit .tg').forEach((c) => c.classList.toggle('sel', c.dataset.sit === situacao));
     };
     pinta();
     back.querySelectorAll('#ge-risco .chip').forEach((c) => {
@@ -1752,6 +1707,9 @@ const App = (() => {
     });
     back.querySelectorAll('#ge-resp .chip').forEach((c) => {
       c.onclick = () => { resp = resp === c.dataset.rp ? null : c.dataset.rp; pinta(); };
+    });
+    back.querySelectorAll('#ge-sit .tg').forEach((c) => {
+      c.onclick = () => { situacao = c.dataset.sit; if (situacao === 'Conforme') risco = 'Minimo'; pinta(); };
     });
     back.querySelector('[data-m="del"]').onclick = () => {
       rascunho.gruposFoto.splice(gi, 1);
@@ -1767,6 +1725,7 @@ const App = (() => {
       g.descricao = d;
       g.risco = risco;
       g.responsabilidade = resp;
+      g.situacao = situacao;
       _fecharModal(back);
       renderFotos();
     };
@@ -1842,6 +1801,11 @@ const App = (() => {
       if (g.risco && (!maior || ordem[g.risco] > ordem[maior])) maior = g.risco;
     });
     if (maior) rascunho.grauRisco = maior;
+    // Deriva a situação do item: não conforme se qualquer foto for não conforme.
+    const gs = rascunho.gruposFoto || [];
+    if (gs.length) {
+      rascunho.situacao = gs.every((g) => g.situacao === 'Conforme') ? 'Conforme' : 'NaoConforme';
+    }
     const idx = atual.itens.findIndex((i) => i.id === rascunho.id);
     if (idx >= 0) atual.itens[idx] = rascunho;
     else atual.itens.push(rascunho);
