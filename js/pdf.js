@@ -75,7 +75,7 @@ const PDFLaudo = (() => {
 
   async function carregarAssets(v) {
     const [logo, planta, mapa, simbolo] = await Promise.all([
-      carregarImagem('img/logo-vsa.png'),
+      carregarImagem('img/logo-vs.jpg'),
       carregarImagem('img/planta.png'),
       carregarImagem('img/mapa.png'),
       carregarImagem('img/vs-inspecta-simbolo.png'),
@@ -173,7 +173,7 @@ const PDFLaudo = (() => {
       doc.setTextColor(...COR.azul);
       doc.text('RELATÓRIO DE', M, 13);
       doc.text('INSPEÇÃO', M, 18.5);
-      const lw = 34;
+      const lw = 24;
       desenharMarca(doc, A4.w - M - lw / 2, 8, lw);
     }
     function novaPagina() {
@@ -317,7 +317,7 @@ const PDFLaudo = (() => {
       doc.setFont('helvetica', 'normal');
       doc.setFontSize(8.5);
       doc.setTextColor(...COR.cinza);
-      doc.text('VS Empreendimentos · Grupo Serbom · Centro Logístico VSA Anhanguera',
+      doc.text('VS Empreendimentos · Grupo Serbom',
         A4.w / 2, cbY + lw / logoRatio() + 6, { align: 'center' });
     })();
 
@@ -1094,7 +1094,7 @@ const PDFLaudo = (() => {
       doc.setTextColor(...COR.azul);
       doc.text('RELATÓRIO DE', M, 13);
       doc.text('CORRETIVAS', M, 18.5);
-      const lw = 34;
+      const lw = 24;
       desenharMarca(doc, A4.w - M - lw / 2, 8, lw);
     }
     function novaPagina() { doc.addPage(); y = TOPO; cabecalho(); }
@@ -1222,7 +1222,7 @@ const PDFLaudo = (() => {
       doc.setFont('helvetica', 'normal');
       doc.setFontSize(8.5);
       doc.setTextColor(...COR.cinza);
-      doc.text('VS Empreendimentos · Grupo Serbom · Centro Logístico VSA Anhanguera',
+      doc.text('VS Empreendimentos · Grupo Serbom',
         A4.w / 2, cbY + lw / logoRatio() + 6, { align: 'center' });
     })();
 

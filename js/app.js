@@ -4,7 +4,7 @@
  * ========================================================================= */
 
 const App = (() => {
-  const APP_VERSION = 'v42'; // marcador de versão (aparece no rodapé da home)
+  const APP_VERSION = 'v43'; // marcador de versão (aparece no rodapé da home)
   const root = () => document.getElementById('app');
   let atual = null; // vistoria carregada em memória
 
@@ -3009,7 +3009,7 @@ const App = (() => {
       `<html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:x="urn:schemas-microsoft-com:office:excel"><head><meta charset="utf-8"></head><body>` +
       `<table style="border-collapse:collapse;font-family:Calibri,Arial,sans-serif;font-size:11px">` +
       `<tr><td colspan="6" style="font-size:16px;font-weight:bold;background:#f2f2f2;padding:8px">CRONOGRAMA DE CORRETIVAS VISTORIA ${esc(tipoCurto)}</td></tr>` +
-      `<tr><td colspan="6" style="font-weight:bold">VSA - Serbom</td></tr>` +
+      `<tr><td colspan="6" style="font-weight:bold">VS Empreendimentos</td></tr>` +
       `<tr><td colspan="6" style="font-weight:bold">${esc(v.vistoriador || '')}</td></tr>` +
       `<tr><td colspan="6">Cliente: ${esc(v.cliente || '')} &nbsp;·&nbsp; Data de Início do Projeto: ${esc(dataIni)}</td></tr>` +
       `<tr><td colspan="6"></td></tr>` +
