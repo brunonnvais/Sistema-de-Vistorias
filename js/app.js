@@ -4,7 +4,7 @@
  * ========================================================================= */
 
 const App = (() => {
-  const APP_VERSION = 'v39'; // marcador de versão (aparece no rodapé da home)
+  const APP_VERSION = 'v40'; // marcador de versão (aparece no rodapé da home)
   const root = () => document.getElementById('app');
   let atual = null; // vistoria carregada em memória
 
@@ -795,7 +795,7 @@ const App = (() => {
         </div>
 
         <div class="hub-actions">
-          ${Auth.pode('finalizar_exportar') ? `<button class="btn btn-ghost" id="btn-excel">📊 Excel (considerações)</button>` : ''}
+          ${Auth.pode('finalizar_exportar') ? `<button class="btn btn-ghost" id="btn-excel">📊 Cronograma (Excel)</button>` : ''}
           ${Auth.pode('finalizar_exportar') ? `<button class="btn btn-ghost" id="btn-export">Exportar JSON</button>` : ''}
           ${Auth.pode('finalizar_exportar') ? `<button class="btn btn-ghost" id="btn-finalizar">${finalizada ? 'Reabrir vistoria' : 'Finalizar vistoria'}</button>` : ''}
           <button class="btn btn-danger-ghost" id="btn-excluir">Excluir</button>
@@ -2548,48 +2548,63 @@ const App = (() => {
   }
 
   /* --------------------------- EXPORT / IMPORT -------------------------- */
-  // Exporta as considerações/não conformidades em planilha (CSV, abre no Excel).
+  // Exporta o CRONOGRAMA DE CORRETIVAS no modelo VSA (Excel).
+  // Uma linha por não conformidade (Descrição + Categoria=risco); Início/Fim/
+  // Dias/Cliente ficam em branco para preencher. Agrupado por sistema (Marco).
+  // Gera uma tabela HTML que o Excel abre mantendo cores/colunas (offline).
   function exportarExcel(v) {
-    const q = (s) => '"' + String(s == null ? '' : s).replace(/"/g, '""') + '"';
-    const nums = numerarItens(v);
-    const linhas = [];
-    linhas.push(['Empreendimento', v.empreendimento || '']);
-    linhas.push(['Cliente', v.cliente || '']);
-    linhas.push(['Referência', v.mesAnoRef || '']);
-    linhas.push(['Movimento', v.movimento === 'entrada' ? 'Entrada' : v.movimento === 'saida' ? 'Saída' : '']);
-    linhas.push([]);
-    linhas.push(['Item', 'Sistema', 'Área', 'Subárea', 'Situação', 'Criticidade', 'Responsabilidade', 'Descrição']);
-    (v.itens || []).forEach((it) => {
-      const sis = (SISTEMAS[it.sistema] && SISTEMAS[it.sistema].label) || it.sistema || '';
-      const sit = it.situacao === 'Conforme' ? 'Conforme' : 'Não conforme';
-      const grupos = gruposDeItem(it);
-      if (!grupos.length) {
-        linhas.push([nums[it.id] || '', sis, it.area || '', it.subarea || '', sit, '', '', it.descricao || '']);
-      } else {
-        grupos.forEach((g) => {
-          linhas.push([
-            nums[it.id] || '', sis, it.area || '', it.subarea || '', sit,
-            g.risco ? GRAUS_RISCO[g.risco].label : '',
-            g.responsabilidade ? ((RESPONSABILIDADES.find((r) => r.v === g.responsabilidade) || {}).label || g.responsabilidade) : '',
-            g.descricao || '',
-          ]);
+    const tipoInfo =
+      typeof TIPOS_VISTORIA !== 'undefined' ? TIPOS_VISTORIA.find((t) => t.v === v.tipoVistoria) : null;
+    const tipoCurto = ((tipoInfo && tipoInfo.label) || 'Anual').replace(/^Vistoria\s+/i, '').toUpperCase();
+    const catRisco = { Minimo: 'Baixo risco', Medio: 'Médio risco', Critico: 'Alto risco' };
+    const dataIni = v.periodoInicio ? fmtData(v.periodoInicio) : v.mesAnoRef || '';
+    const ordem = typeof ORDEM_SISTEMAS !== 'undefined' ? ORDEM_SISTEMAS : Object.keys(SISTEMAS);
+
+    const cel = (txt, st) => `<td style="border:1px solid #bbb;padding:4px 7px;${st || ''}">${esc(txt == null ? '' : txt)}</td>`;
+    const corpo = [];
+    ordem.forEach((s) => {
+      const itensNC = (v.itens || []).filter((it) => it.sistema === s && it.situacao !== 'Conforme');
+      if (!itensNC.length) return;
+      const marcoSt = 'background:#7f7f7f;color:#fff;font-weight:bold';
+      corpo.push(
+        `<tr>${cel((SISTEMAS[s] && SISTEMAS[s].label) || s, marcoSt)}${cel('Marco', marcoSt)}${cel('', marcoSt)}${cel('', marcoSt)}${cel('', marcoSt)}${cel('', marcoSt)}</tr>`
+      );
+      itensNC.forEach((it) => {
+        const areaSub = it.area && it.subarea ? it.area + ' — ' + it.subarea : it.area || it.subarea || '';
+        const grupos = gruposDeItem(it);
+        const linhasItem = grupos.length
+          ? grupos.map((g) => ({ desc: areaSub + (g.descricao ? ': ' + g.descricao : ''), cat: g.risco ? catRisco[g.risco] : '' }))
+          : [{ desc: areaSub + (it.descricao ? ': ' + it.descricao : ''), cat: catRisco[it.grauRisco] || '' }];
+        linhasItem.forEach((l) => {
+          corpo.push(`<tr>${cel(l.desc)}${cel(l.cat)}${cel('')}${cel('')}${cel('')}${cel('')}</tr>`);
         });
-      }
+      });
     });
-    const cons = (v.consideracoesFinais && v.consideracoesFinais.trim()) || sugerirConsideracoes(v);
-    linhas.push([]);
-    linhas.push(['Considerações finais']);
-    (cons || '').split('\n').forEach((l) => linhas.push([l]));
-    const csv = '﻿' + linhas.map((r) => r.map(q).join(';')).join('\r\n');
-    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
+
+    const head = ['Descrição do marco', 'Categoria', 'Cliente', 'Início', 'Fim', 'Dias']
+      .map((h) => `<td style="border:1px solid #333;background:#1a1a1a;color:#fff;font-weight:bold;padding:6px 7px">${h}</td>`)
+      .join('');
+    const html =
+      `<html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:x="urn:schemas-microsoft-com:office:excel"><head><meta charset="utf-8"></head><body>` +
+      `<table style="border-collapse:collapse;font-family:Calibri,Arial,sans-serif;font-size:11px">` +
+      `<tr><td colspan="6" style="font-size:16px;font-weight:bold;background:#f2f2f2;padding:8px">CRONOGRAMA DE CORRETIVAS VISTORIA ${esc(tipoCurto)}</td></tr>` +
+      `<tr><td colspan="6" style="font-weight:bold">VSA - Serbom</td></tr>` +
+      `<tr><td colspan="6" style="font-weight:bold">${esc(v.vistoriador || '')}</td></tr>` +
+      `<tr><td colspan="6">Cliente: ${esc(v.cliente || '')} &nbsp;·&nbsp; Data de Início do Projeto: ${esc(dataIni)}</td></tr>` +
+      `<tr><td colspan="6"></td></tr>` +
+      `<tr>${head}</tr>` +
+      (corpo.join('') || `<tr>${cel('Nenhuma não conformidade registrada.')}${cel('')}${cel('')}${cel('')}${cel('')}${cel('')}</tr>`) +
+      `</table></body></html>`;
+
+    const blob = new Blob(['﻿' + html], { type: 'application/vnd.ms-excel' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     const nome = (v.empreendimento || 'vistoria').replace(/[^\w]+/g, '_').toLowerCase();
     a.href = url;
-    a.download = `consideracoes_${nome}_${(v.mesAnoRef || '').replace('/', '-')}.csv`;
+    a.download = `cronograma_corretivas_${nome}_${(v.mesAnoRef || '').replace('/', '-')}.xls`;
     a.click();
     URL.revokeObjectURL(url);
-    toast('Planilha (Excel) exportada');
+    toast('Cronograma (Excel) exportado');
   }
 
   // Histórico: vistorias anteriores do mesmo cliente/empreendimento (nuvem).
