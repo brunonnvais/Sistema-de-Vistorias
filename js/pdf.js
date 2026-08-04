@@ -1126,51 +1126,59 @@ const PDFLaudo = (() => {
         doc.rect(fx, yy, iw, h, 'S');
       }
     }
-    function desenharItem(it, numero, antes, depois) {
+    const statusItem = (grupos) => {
+      const sts = grupos.map((g) => g.status);
+      if (!sts.length || sts.some((s) => !s)) return null;
+      if (sts.every((s) => s === 'corrigido')) return 'corrigido';
+      if (sts.every((s) => s === 'nao')) return 'nao';
+      return 'parcial';
+    };
+    function desenharItem(it, numero, grupos) {
       const areaSub = it.area && it.subarea ? it.area + ' — ' + it.subarea : it.area || it.subarea || '';
       garantir(14);
       doc.setFont('helvetica', 'bold');
-      doc.setFontSize(10.5);
-      doc.setTextColor(...COR.preto);
+      doc.setFontSize(11);
+      doc.setTextColor(...COR.azul);
       const titulo = `${numero}. ${(SISTEMAS[it.sistema] && SISTEMAS[it.sistema].label) || ''} · ${areaSub}`;
       doc.text(doc.splitTextToSize(titulo, LARG - 40)[0] || titulo, M, y + 4);
-      const st = it.corretivaStatus;
-      const lab = st ? CORR[st] : 'Pendente';
-      const c = corStatus(st);
+      const derivado = statusItem(grupos);
+      const lab = derivado ? CORR[derivado] : 'Pendente';
       doc.setFontSize(8);
       const w = doc.getTextWidth(lab) + 6;
-      doc.setFillColor(...c);
+      doc.setFillColor(...corStatus(derivado));
       doc.roundedRect(A4.w - M - w, y, w, 5.5, 1, 1, 'F');
       doc.setTextColor(...COR.branco);
       doc.setFont('helvetica', 'bold');
       doc.text(lab, A4.w - M - w / 2, y + 3.8, { align: 'center' });
-      y += 9;
+      y += 10;
       const colW = (LARG - 6) / 2;
-      const colH = colW * 0.62;
-      garantir(colH + 16);
-      doc.setFont('helvetica', 'bold');
-      doc.setFontSize(8.5);
-      doc.setTextColor(...COR.cinza);
-      doc.text('ANTES', M, y + 3);
-      doc.text('DEPOIS', M + colW + 6, y + 3);
-      y += 5;
-      drawFotoCol(M, y, colW, colH, antes);
-      drawFotoCol(M + colW + 6, y, colW, colH, depois);
-      y += colH + 2;
-      const descAntes = (it.gruposAntes || []).map((g) => g.descricao).filter(Boolean).join(' · ');
-      const notaDepois = (it.notaDepois || '').trim();
-      doc.setFont('helvetica', 'normal');
-      doc.setFontSize(8);
-      doc.setTextColor(...COR.preto);
-      const la = doc.splitTextToSize(descAntes || '—', colW);
-      const ld = doc.splitTextToSize(notaDepois || '—', colW);
-      const nL = Math.max(la.length, ld.length);
-      garantir(nL * 4 + 6);
-      for (let i = 0; i < nL; i++) {
-        if (la[i]) doc.text(la[i], M, y + 3 + i * 4);
-        if (ld[i]) doc.text(ld[i], M + colW + 6, y + 3 + i * 4);
-      }
-      y += nL * 4 + 5;
+      const colH = colW * 0.6;
+      grupos.forEach((g) => {
+        garantir(colH + 18);
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(8);
+        doc.setTextColor(...COR.cinza);
+        doc.text('ANTES', M, y + 3);
+        doc.text('DEPOIS', M + colW + 6, y + 3);
+        doc.setTextColor(...corStatus(g.status));
+        doc.text(g.status ? CORR[g.status] : '—', A4.w - M, y + 3, { align: 'right' });
+        y += 5;
+        drawFotoCol(M, y, colW, colH, g.antes);
+        drawFotoCol(M + colW + 6, y, colW, colH, g.depois);
+        y += colH + 2;
+        const la = doc.splitTextToSize(g.descricao || '—', colW);
+        const ld = doc.splitTextToSize((g.nota || '').trim() || '—', colW);
+        const nL = Math.max(la.length, ld.length);
+        garantir(nL * 3.8 + 5);
+        doc.setFont('helvetica', 'normal');
+        doc.setFontSize(8);
+        doc.setTextColor(...COR.preto);
+        for (let i = 0; i < nL; i++) {
+          if (la[i]) doc.text(la[i], M, y + 3 + i * 3.8);
+          if (ld[i]) doc.text(ld[i], M + colW + 6, y + 3 + i * 3.8);
+        }
+        y += nL * 3.8 + 5;
+      });
       doc.setDrawColor(...COR.cinzaClaro);
       doc.setLineWidth(0.3);
       doc.line(M, y, A4.w - M, y);
@@ -1234,7 +1242,7 @@ const PDFLaudo = (() => {
     doc.text('RESUMO DA CORRETIVA', A4.w / 2, y, { align: 'center' });
     y += 14;
     const cont = { corrigido: 0, parcial: 0, nao: 0, pend: 0 };
-    (v.itens || []).forEach((i) => (cont[i.corretivaStatus || 'pend']++));
+    (v.itens || []).forEach((i) => (cont[statusItem((i.gruposAntes || []).map((g) => ({ status: g.statusDepois }))) || 'pend']++));
     [['Corrigidos', cont.corrigido, COR.verde], ['Parciais', cont.parcial, COR.amarelo],
      ['Não corrigidos', cont.nao, COR.vermelho], ['Pendentes', cont.pend, COR.cinzaMed]].forEach(([lab, n, c]) => {
       garantir(9);
@@ -1248,13 +1256,21 @@ const PDFLaudo = (() => {
     });
     y += 4;
 
-    /* itens antes × depois */
+    /* itens antes × depois (por foto/grupo) */
     let idx = 0;
     for (const it of v.itens || []) {
       idx++;
-      const antes = await rast((it.gruposAntes || []).flatMap((g) => g.fotos));
-      const depois = await rast(it.fotosDepois || []);
-      desenharItem(it, idx, antes, depois);
+      const grupos = [];
+      for (const g of it.gruposAntes || []) {
+        grupos.push({
+          antes: await rast(g.fotos),
+          depois: await rast(g.fotosDepois || []),
+          status: g.statusDepois,
+          descricao: g.descricao,
+          nota: g.notaDepois,
+        });
+      }
+      desenharItem(it, idx, grupos);
     }
 
     /* rodapés */

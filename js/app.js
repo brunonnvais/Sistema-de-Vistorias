@@ -4,7 +4,7 @@
  * ========================================================================= */
 
 const App = (() => {
-  const APP_VERSION = 'v43'; // marcador de versão (aparece no rodapé da home)
+  const APP_VERSION = 'v44'; // marcador de versão (aparece no rodapé da home)
   const root = () => document.getElementById('app');
   let atual = null; // vistoria carregada em memória
 
@@ -851,6 +851,15 @@ const App = (() => {
   const CORR_LABEL = { corrigido: 'Corrigido', parcial: 'Parcial', nao: 'Não corrigido' };
   const CORR_COR = { corrigido: '#16a34a', parcial: '#d97706', nao: '#dc2626' };
   const temNaoConf = (v) => (v.itens || []).some((i) => i.situacao !== 'Conforme');
+  // Status do item derivado dos status por foto/grupo (para hub/resumo/PDF).
+  function statusCorretiva(it) {
+    const gs = it.gruposAntes || [];
+    if (!gs.length) return null;
+    if (gs.some((g) => !g.statusDepois)) return null; // ainda pendente
+    if (gs.every((g) => g.statusDepois === 'corrigido')) return 'corrigido';
+    if (gs.every((g) => g.statusDepois === 'nao')) return 'nao';
+    return 'parcial';
+  }
 
   // Painel: vistorias concluídas com não conformidades → fazer/abrir corretiva.
   async function telaCorretivas() {
@@ -909,10 +918,13 @@ const App = (() => {
         area: it.area,
         subarea: it.subarea,
         grauRisco: it.grauRisco,
-        gruposAntes: gruposDeItem(it),
-        corretivaStatus: null,
-        fotosDepois: [],
-        notaDepois: '',
+        // cada entrada "antes" ganha o seu "depois" próprio (status/fotos/nota)
+        gruposAntes: gruposDeItem(it).map((g) => ({
+          ...g,
+          statusDepois: null,
+          fotosDepois: [],
+          notaDepois: '',
+        })),
       }));
     const nova = {
       id: uid(),
@@ -945,10 +957,10 @@ const App = (() => {
   function telaCorretivaHub() {
     const itens = atual.itens || [];
     const cont = { corrigido: 0, parcial: 0, nao: 0, pend: 0 };
-    itens.forEach((i) => (cont[i.corretivaStatus || 'pend']++));
+    itens.forEach((i) => (cont[statusCorretiva(i) || 'pend']++));
     const linhas = itens
       .map((it) => {
-        const st = it.corretivaStatus;
+        const st = statusCorretiva(it);
         const badge = st
           ? `<span class="tag" style="--c:${CORR_COR[st]}">${CORR_LABEL[st]}</span>`
           : '<span class="tag" style="--c:#9aa5b1">Pendente</span>';
@@ -1002,66 +1014,98 @@ const App = (() => {
     };
   }
 
+  let corrGrupoAlvo = null; // índice do grupo ao adicionar foto do depois
+
   function telaCorretivaItem(itemId) {
     const it = (atual.itens || []).find((i) => i.id === itemId);
     if (!it) { toast('Item não encontrado'); return nav('/v/' + atual.id); }
     const areaSub = it.area && it.subarea ? it.area + ' — ' + it.subarea : it.area || it.subarea || '';
-    const antes =
-      (it.gruposAntes || [])
-        .map((g) => {
-          const cor = g.risco ? GRAUS_RISCO[g.risco].cor : '';
-          const thumbs = g.fotos
-            .map((u) => `<div class="foto-thumb"><img src="${u}">${g.risco ? `<span class="foto-risco" style="background:${cor}"></span>` : ''}</div>`)
-            .join('');
-          return `<div class="grupo-foto"><div class="fotos-row">${thumbs}</div>${g.descricao ? `<div class="muted" style="padding:4px 2px">${esc(g.descricao)}</div>` : ''}</div>`;
-        })
-        .join('') || '<p class="muted">Sem foto no original.</p>';
-    const depois =
-      (it.fotosDepois || [])
-        .map((u, i) => `<div class="foto-thumb"><img src="${u}"><button class="foto-del" data-deldep="${i}">✕</button></div>`)
-        .join('') || '<span class="muted">Sem foto ainda.</span>';
+    const grupos = it.gruposAntes || [];
+    const blocos = grupos
+      .map((g, gi) => {
+        const cor = g.risco ? GRAUS_RISCO[g.risco].cor : '';
+        const antesThumbs =
+          g.fotos.map((u) => `<div class="foto-thumb"><img src="${u}">${g.risco ? `<span class="foto-risco" style="background:${cor}"></span>` : ''}</div>`).join('') ||
+          '<span class="muted">—</span>';
+        const depoisThumbs =
+          (g.fotosDepois || []).map((u, fi) => `<div class="foto-thumb"><img src="${u}"><button class="foto-del" data-deldep="${gi}:${fi}">✕</button></div>`).join('') ||
+          '<span class="muted">Sem foto do depois.</span>';
+        const chips = ['corrigido', 'parcial', 'nao']
+          .map((s) => `<button class="chip ${g.statusDepois === s ? 'sel' : ''}" data-status="${gi}:${s}" style="--c:${CORR_COR[s]}">${CORR_LABEL[s]}</button>`)
+          .join('');
+        return `
+      <div class="grupo-foto">
+        <div class="gf-head"><span class="gf-tag">${grupos.length > 1 ? 'Foto ' + (gi + 1) : 'Foto'}</span>${g.risco ? `<span class="gf-risco" style="background:${cor}">${GRAUS_RISCO[g.risco].label}</span>` : ''}</div>
+        <div class="corr-cols">
+          <div class="corr-col">
+            <div class="corr-lbl">ANTES</div>
+            <div class="fotos-row">${antesThumbs}</div>
+            ${g.descricao ? `<div class="muted" style="padding:2px">${esc(g.descricao)}</div>` : ''}
+          </div>
+          <div class="corr-col">
+            <div class="corr-lbl">DEPOIS</div>
+            <div class="fotos-row">${depoisThumbs}</div>
+            <button type="button" class="btn btn-foto btn-sm btn-block" data-adddep="${gi}">📷 Foto do depois</button>
+          </div>
+        </div>
+        <div class="chips" style="margin-top:8px">${chips}</div>
+        <label class="field" style="margin-top:8px"><span>Observação do depois</span>
+          <textarea class="c-nota" data-nota="${gi}" rows="2" placeholder="Ex.: corrigido conforme projeto">${esc(g.notaDepois || '')}</textarea>
+        </label>
+      </div>`;
+      })
+      .join('') || '<p class="muted">Sem foto no original.</p>';
     root().innerHTML = `${barra('Corretiva do item', '/v/' + atual.id)}
       <main class="container form-item">
-        <section class="bloco"><h3>${esc((SISTEMAS[it.sistema] && SISTEMAS[it.sistema].label) || '')} · ${esc(areaSub)}</h3></section>
-        <section class="bloco"><h3>Antes (vistoria original)</h3>${antes}</section>
-        <section class="bloco"><h3>Situação da correção</h3>
-          <div class="chips" id="c-status">
-            ${['corrigido', 'parcial', 'nao'].map((s) => `<button class="chip ${it.corretivaStatus === s ? 'sel' : ''}" data-s="${s}" style="--c:${CORR_COR[s]}">${CORR_LABEL[s]}</button>`).join('')}
-          </div>
+        <section class="bloco"><h3>${esc((SISTEMAS[it.sistema] && SISTEMAS[it.sistema].label) || '')} · ${esc(areaSub)}</h3>
+          <p class="muted">Em cada foto: marque a situação e anexe a foto do <b>depois</b>.</p>
         </section>
-        <section class="bloco"><h3>Depois (agora)</h3>
-          <div class="fotos-row" id="c-depois">${depois}</div>
-          <input type="file" id="c-inp" accept="image/*" capture="environment" multiple hidden>
-          <button type="button" class="btn btn-foto btn-block btn-lg" id="c-add">📷 Adicionar foto do depois</button>
-          <label class="field" style="margin-top:10px"><span>Observação</span>
-            <textarea id="c-nota" rows="2" placeholder="Ex.: corrigido conforme projeto">${esc(it.notaDepois || '')}</textarea>
-          </label>
-        </section>
+        ${blocos}
+        <input type="file" id="c-inp" accept="image/*" capture="environment" multiple hidden>
         <div class="acoes-fixas"><button class="btn btn-ok btn-lg" id="c-salvar">Salvar</button></div>
       </main>`;
     bindBack();
-    const capNota = () => { const n = document.getElementById('c-nota'); if (n) it.notaDepois = n.value; };
-    root().querySelectorAll('#c-status .chip').forEach((c) => {
-      c.onclick = () => { capNota(); it.corretivaStatus = it.corretivaStatus === c.dataset.s ? null : c.dataset.s; telaCorretivaItem(itemId); };
+    const capNotas = () => {
+      root().querySelectorAll('.c-nota').forEach((n) => {
+        const g = grupos[Number(n.dataset.nota)];
+        if (g) g.notaDepois = n.value;
+      });
+    };
+    root().querySelectorAll('[data-status]').forEach((c) => {
+      c.onclick = () => {
+        capNotas();
+        const [gi, s] = c.dataset.status.split(':');
+        const g = grupos[Number(gi)];
+        g.statusDepois = g.statusDepois === s ? null : s;
+        telaCorretivaItem(itemId);
+      };
     });
     root().querySelectorAll('[data-deldep]').forEach((b) => {
-      b.onclick = () => { capNota(); it.fotosDepois.splice(Number(b.dataset.deldep), 1); telaCorretivaItem(itemId); };
+      b.onclick = () => {
+        capNotas();
+        const [gi, fi] = b.dataset.deldep.split(':').map(Number);
+        grupos[gi].fotosDepois.splice(fi, 1);
+        telaCorretivaItem(itemId);
+      };
     });
-    document.getElementById('c-add').onclick = () => document.getElementById('c-inp').click();
+    root().querySelectorAll('[data-adddep]').forEach((b) => {
+      b.onclick = () => { capNotas(); corrGrupoAlvo = Number(b.dataset.adddep); document.getElementById('c-inp').click(); };
+    });
     document.getElementById('c-inp').onchange = async (e) => {
       if (!e.target.files.length) return;
-      capNota();
+      const g = grupos[corrGrupoAlvo];
+      if (!g) return;
       toast('Processando foto...');
       try {
         const urls = await ImageUtil.comprimirVarios(e.target.files);
-        it.fotosDepois = (it.fotosDepois || []).concat(urls);
+        g.fotosDepois = (g.fotosDepois || []).concat(urls);
         telaCorretivaItem(itemId);
       } catch (err) { toast('Erro ao processar foto'); }
+      corrGrupoAlvo = null;
       e.target.value = '';
     };
     document.getElementById('c-salvar').onclick = async () => {
-      capNota();
-      it.notaDepois = (it.notaDepois || '').trim();
+      capNotas();
       await persistir();
       toast('Salvo');
       nav('/v/' + atual.id);

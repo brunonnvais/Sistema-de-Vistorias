@@ -426,5 +426,10 @@ section.card { margin-bottom: 14px; }
 .gf-legenda .gfl-txt { flex: 1 1 auto; min-width: 0; font-size: .92rem; }
 .gf-legenda .gfl-txt.vazio { color: var(--muted); }
 .gf-legenda .gfl-edit { flex: 0 0 auto; color: var(--azul2); font-size: 1rem; }
+/* corretiva: colunas antes × depois */
+.corr-cols { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 6px; }
+.corr-col { min-width: 0; }
+.corr-lbl { font-size: .72rem; font-weight: 800; letter-spacing: .08em; color: var(--muted); margin-bottom: 4px; }
+
 .gf-preview { display: flex; gap: 6px; margin-bottom: 12px; }
 .gf-preview img { width: 64px; height: 64px; object-fit: cover; border-radius: 8px; border: 1px solid var(--linha); }
