@@ -4,7 +4,7 @@
  * ========================================================================= */
 
 const App = (() => {
-  const APP_VERSION = 'v40'; // marcador de versão (aparece no rodapé da home)
+  const APP_VERSION = 'v41'; // marcador de versão (aparece no rodapé da home)
   const root = () => document.getElementById('app');
   let atual = null; // vistoria carregada em memória
 
@@ -303,6 +303,11 @@ const App = (() => {
       return telaDepartamento(partes[1]);
     }
 
+    if (partes[0] === 'corretivas') {
+      if (!Auth.pode('criar_vistorias')) return telaHome();
+      return telaCorretivas();
+    }
+
     if (partes[0] === 'v') {
       const id = partes[1];
       atual = await DB.obter(id);
@@ -312,7 +317,8 @@ const App = (() => {
       }
       atual.subareasCustom = atual.subareasCustom || {};
       const sub = partes[2];
-      if (!sub) return telaHub();
+      if (!sub) return atual.ehCorretiva ? telaCorretivaHub() : telaHub();
+      if (sub === 'corr' && partes[3]) return telaCorretivaItem(partes[3]);
       if (sub === 'cabecalho') return telaFormVistoria(atual);
       if (sub === 'item' && partes[3]) return telaItem(partes[3]);
       if (sub === 'item') return telaItem(null);
@@ -429,7 +435,8 @@ const App = (() => {
         }
         ${
           Auth.pode('criar_vistorias')
-            ? `<button class="btn btn-primary btn-block btn-lg" data-go="/nova">+ Nova vistoria</button>`
+            ? `<button class="btn btn-primary btn-block btn-lg" data-go="/nova">+ Nova vistoria</button>
+               <button class="btn btn-outline btn-block" data-go="/corretivas" style="margin-bottom:10px">🔁 Corretivas (revistoria)</button>`
             : ''
         }
         ${
@@ -822,6 +829,237 @@ const App = (() => {
       atual = null;
       nav('/');
     };
+  }
+
+  /* -------------------------- CORRETIVAS ------------------------------- */
+  const CORR_LABEL = { corrigido: 'Corrigido', parcial: 'Parcial', nao: 'Não corrigido' };
+  const CORR_COR = { corrigido: '#16a34a', parcial: '#d97706', nao: '#dc2626' };
+  const temNaoConf = (v) => (v.itens || []).some((i) => i.situacao !== 'Conforme');
+
+  // Painel: vistorias concluídas com não conformidades → fazer/abrir corretiva.
+  async function telaCorretivas() {
+    root().innerHTML = `${barra('Corretivas', '/')}<main class="container"><p class="muted center">Carregando...</p></main>`;
+    bindBack();
+    let todas = [];
+    try { todas = await DB.listar(); } catch (e) {}
+    const porOrigem = {};
+    todas.filter((v) => v.ehCorretiva && v.origemId).forEach((c) => {
+      (porOrigem[c.origemId] = porOrigem[c.origemId] || []).push(c);
+    });
+    const origens = todas
+      .filter((v) => !v.ehCorretiva && v.status === 'finalizada' && temNaoConf(v))
+      .sort((a, b) => (b.criadoEm || '').localeCompare(a.criadoEm || ''));
+    const cards = origens
+      .map((v) => {
+        const nc = v.itens.filter((i) => i.situacao !== 'Conforme').length;
+        const corr = porOrigem[v.id] || [];
+        let acao, status = '';
+        if (corr.length) {
+          const c = corr[0];
+          const tot = c.itens.length;
+          const ok = c.itens.filter((i) => i.corretivaStatus === 'corrigido').length;
+          status = `<div class="muted">Corretiva: ${ok}/${tot} corrigidos</div>`;
+          acao = `<button class="btn btn-primary btn-sm" data-abrir="${c.id}">Abrir corretiva ›</button>`;
+        } else {
+          acao = `<button class="btn btn-primary btn-sm" data-nova="${v.id}">Fazer corretiva</button>`;
+        }
+        return `
+      <div class="card user-row">
+        <div class="ur-info"><b>${esc(v.empreendimento || '—')}</b>
+          <div class="muted">${esc(v.cliente || '')} · Ref. ${esc(v.mesAnoRef || '')} · ${nc} não conf.</div>
+          ${status}
+        </div>
+        <div class="ur-acoes">${acao}</div>
+      </div>`;
+      })
+      .join('');
+    root().querySelector('main').innerHTML = `
+      <p class="muted">Vistorias concluídas com não conformidades. Faça a corretiva para registrar o que foi corrigido (antes × depois).</p>
+      ${origens.length ? cards : '<p class="muted center">Nenhuma vistoria concluída com não conformidades ainda.</p>'}`;
+    root().querySelectorAll('[data-nova]').forEach((b) => (b.onclick = () => fazerCorretiva(b.dataset.nova)));
+    root().querySelectorAll('[data-abrir]').forEach((b) => (b.onclick = () => nav('/v/' + b.dataset.abrir)));
+  }
+
+  async function fazerCorretiva(origemId) {
+    const origem = await DB.obter(origemId);
+    if (!origem) return toast('Vistoria de origem não encontrada');
+    const hoje = new Date().toISOString().slice(0, 10);
+    const itens = origem.itens
+      .filter((i) => i.situacao !== 'Conforme')
+      .map((it) => ({
+        id: uid(),
+        origemItemId: it.id,
+        sistema: it.sistema,
+        area: it.area,
+        subarea: it.subarea,
+        grauRisco: it.grauRisco,
+        gruposAntes: gruposDeItem(it),
+        corretivaStatus: null,
+        fotosDepois: [],
+        notaDepois: '',
+      }));
+    const nova = {
+      id: uid(),
+      ehCorretiva: true,
+      origemId: origem.id,
+      empreendimento: origem.empreendimento,
+      cliente: origem.cliente,
+      localId: origem.localId,
+      localizacao: origem.localizacao,
+      tipoImovel: origem.tipoImovel,
+      tipoVistoria: origem.tipoVistoria,
+      movimento: origem.movimento,
+      vistoriador: (Auth.atual() && Auth.atual().nome) || origem.vistoriador || '',
+      periodoInicio: hoje,
+      mesAnoRef: mesAnoDe(hoje),
+      status: 'em_andamento',
+      itens,
+      consideracoesFinais: '',
+      assinaturas: { responsavel: null, locador: null, vistoriador: null },
+      subareasCustom: origem.subareasCustom || {},
+      criadoEm: new Date().toISOString(),
+    };
+    await DB.salvar(nova);
+    atual = nova;
+    try { Sync.push(nova); } catch (e) {}
+    toast('Corretiva criada');
+    nav('/v/' + nova.id);
+  }
+
+  function telaCorretivaHub() {
+    const itens = atual.itens || [];
+    const cont = { corrigido: 0, parcial: 0, nao: 0, pend: 0 };
+    itens.forEach((i) => (cont[i.corretivaStatus || 'pend']++));
+    const linhas = itens
+      .map((it) => {
+        const st = it.corretivaStatus;
+        const badge = st
+          ? `<span class="tag" style="--c:${CORR_COR[st]}">${CORR_LABEL[st]}</span>`
+          : '<span class="tag" style="--c:#9aa5b1">Pendente</span>';
+        const g = GRAUS_RISCO[it.grauRisco] || {};
+        const areaSub = it.area && it.subarea ? it.area + ' — ' + it.subarea : it.area || it.subarea || '';
+        const foto = (it.gruposAntes && it.gruposAntes[0] && it.gruposAntes[0].fotos[0]) || '';
+        return `
+      <div class="sub-row" data-go="/v/${atual.id}/corr/${it.id}">
+        ${foto ? `<img class="ir-foto" src="${foto}">` : '<div class="ir-foto vazio">—</div>'}
+        <div class="ir-info">
+          <div class="ir-sub">${esc((SISTEMAS[it.sistema] && SISTEMAS[it.sistema].label) || '')} · ${esc(areaSub)}</div>
+          <div class="muted">Risco original: ${esc(g.label || '—')}</div>
+        </div>
+        ${badge}
+      </div>`;
+      })
+      .join('');
+    root().innerHTML = `${barra('Corretiva · ' + (atual.empreendimento || ''), '/corretivas')}
+      <main class="container">
+        <div class="hub-head">
+          <div class="muted">${esc(atual.cliente || '')} · Revistoria ${esc(atual.mesAnoRef || '')}</div>
+          <span class="badge ${atual.status === 'finalizada' ? 'badge-ok' : 'badge-prog'}">${atual.status === 'finalizada' ? 'Finalizada' : 'Em andamento'}</span>
+        </div>
+        <div class="resumo-mini">
+          <div><b>${cont.corrigido}</b><span>corrigidos</span></div>
+          <div><b>${cont.parcial}</b><span>parciais</span></div>
+          <div class="crit"><b>${cont.nao}</b><span>não corr.</span></div>
+          <div><b>${cont.pend}</b><span>pendentes</span></div>
+        </div>
+        <h2 class="section-title">Não conformidades a verificar (${itens.length})</h2>
+        ${itens.length ? linhas : '<p class="muted center">Sem itens.</p>'}
+        <div class="hub-actions">
+          <button class="btn btn-primary btn-block btn-lg" id="c-pdf">📄 PDF antes × depois</button>
+          <button class="btn btn-ghost" id="c-finalizar">${atual.status === 'finalizada' ? 'Reabrir' : 'Finalizar corretiva'}</button>
+          <button class="btn btn-danger-ghost" id="c-excluir">Excluir corretiva</button>
+        </div>
+      </main>`;
+    bindGo();
+    bindBack();
+    document.getElementById('c-pdf').onclick = () => gerarPDFCorretiva();
+    document.getElementById('c-finalizar').onclick = async () => {
+      atual.status = atual.status === 'finalizada' ? 'em_andamento' : 'finalizada';
+      await persistir();
+      router();
+    };
+    document.getElementById('c-excluir').onclick = async () => {
+      if (!(await confirmar('Excluir esta corretiva?', { titulo: 'Excluir corretiva', okLabel: 'Excluir', perigo: true }))) return;
+      await DB.excluir(atual.id);
+      atual = null;
+      nav('/corretivas');
+    };
+  }
+
+  function telaCorretivaItem(itemId) {
+    const it = (atual.itens || []).find((i) => i.id === itemId);
+    if (!it) { toast('Item não encontrado'); return nav('/v/' + atual.id); }
+    const areaSub = it.area && it.subarea ? it.area + ' — ' + it.subarea : it.area || it.subarea || '';
+    const antes =
+      (it.gruposAntes || [])
+        .map((g) => {
+          const cor = g.risco ? GRAUS_RISCO[g.risco].cor : '';
+          const thumbs = g.fotos
+            .map((u) => `<div class="foto-thumb"><img src="${u}">${g.risco ? `<span class="foto-risco" style="background:${cor}"></span>` : ''}</div>`)
+            .join('');
+          return `<div class="grupo-foto"><div class="fotos-row">${thumbs}</div>${g.descricao ? `<div class="muted" style="padding:4px 2px">${esc(g.descricao)}</div>` : ''}</div>`;
+        })
+        .join('') || '<p class="muted">Sem foto no original.</p>';
+    const depois =
+      (it.fotosDepois || [])
+        .map((u, i) => `<div class="foto-thumb"><img src="${u}"><button class="foto-del" data-deldep="${i}">✕</button></div>`)
+        .join('') || '<span class="muted">Sem foto ainda.</span>';
+    root().innerHTML = `${barra('Corretiva do item', '/v/' + atual.id)}
+      <main class="container form-item">
+        <section class="bloco"><h3>${esc((SISTEMAS[it.sistema] && SISTEMAS[it.sistema].label) || '')} · ${esc(areaSub)}</h3></section>
+        <section class="bloco"><h3>Antes (vistoria original)</h3>${antes}</section>
+        <section class="bloco"><h3>Situação da correção</h3>
+          <div class="chips" id="c-status">
+            ${['corrigido', 'parcial', 'nao'].map((s) => `<button class="chip ${it.corretivaStatus === s ? 'sel' : ''}" data-s="${s}" style="--c:${CORR_COR[s]}">${CORR_LABEL[s]}</button>`).join('')}
+          </div>
+        </section>
+        <section class="bloco"><h3>Depois (agora)</h3>
+          <div class="fotos-row" id="c-depois">${depois}</div>
+          <input type="file" id="c-inp" accept="image/*" capture="environment" multiple hidden>
+          <button type="button" class="btn btn-foto btn-block btn-lg" id="c-add">📷 Adicionar foto do depois</button>
+          <label class="field" style="margin-top:10px"><span>Observação</span>
+            <textarea id="c-nota" rows="2" placeholder="Ex.: corrigido conforme projeto">${esc(it.notaDepois || '')}</textarea>
+          </label>
+        </section>
+        <div class="acoes-fixas"><button class="btn btn-ok btn-lg" id="c-salvar">Salvar</button></div>
+      </main>`;
+    bindBack();
+    const capNota = () => { const n = document.getElementById('c-nota'); if (n) it.notaDepois = n.value; };
+    root().querySelectorAll('#c-status .chip').forEach((c) => {
+      c.onclick = () => { capNota(); it.corretivaStatus = it.corretivaStatus === c.dataset.s ? null : c.dataset.s; telaCorretivaItem(itemId); };
+    });
+    root().querySelectorAll('[data-deldep]').forEach((b) => {
+      b.onclick = () => { capNota(); it.fotosDepois.splice(Number(b.dataset.deldep), 1); telaCorretivaItem(itemId); };
+    });
+    document.getElementById('c-add').onclick = () => document.getElementById('c-inp').click();
+    document.getElementById('c-inp').onchange = async (e) => {
+      if (!e.target.files.length) return;
+      capNota();
+      toast('Processando foto...');
+      try {
+        const urls = await ImageUtil.comprimirVarios(e.target.files);
+        it.fotosDepois = (it.fotosDepois || []).concat(urls);
+        telaCorretivaItem(itemId);
+      } catch (err) { toast('Erro ao processar foto'); }
+      e.target.value = '';
+    };
+    document.getElementById('c-salvar').onclick = async () => {
+      capNota();
+      it.notaDepois = (it.notaDepois || '').trim();
+      await persistir();
+      toast('Salvo');
+      nav('/v/' + atual.id);
+    };
+  }
+
+  async function gerarPDFCorretiva() {
+    toast('Gerando PDF...');
+    try {
+      await PDFLaudo.gerarCorretiva(atual, { CORR_LABEL });
+    } catch (e) {
+      console.error(e);
+      toast('Erro ao gerar PDF: ' + ((e && e.message) || ''));
+    }
   }
 
   /* ----------------------- REGISTRAR / EDITAR ITEM ---------------------- */

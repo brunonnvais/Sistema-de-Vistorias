@@ -1072,5 +1072,209 @@ const PDFLaudo = (() => {
     return mapa;
   }
 
-  return { gerar };
+  /* ===================== RELATÓRIO DE CORRETIVAS ==================== */
+  // v é uma vistoria de corretiva (ehCorretiva): cada item tem gruposAntes,
+  // corretivaStatus, fotosDepois e notaDepois. Gera um laudo antes × depois.
+  async function gerarCorretiva(v, helpers) {
+    const { jsPDF } = window.jspdf;
+    const doc = new jsPDF({ unit: 'mm', format: 'a4', compress: true });
+    await carregarAssets(v);
+    let y = TOPO;
+    const CORR = (helpers && helpers.CORR_LABEL) || { corrigido: 'Corrigido', parcial: 'Parcial', nao: 'Não corrigido' };
+    const corStatus = (s) =>
+      s === 'corrigido' ? COR.verde : s === 'parcial' ? COR.amarelo : s === 'nao' ? COR.vermelho : COR.cinzaMed;
+    const fmt = (iso) => {
+      if (!iso) return '—';
+      const d = new Date(iso + 'T00:00:00');
+      return isNaN(d) ? iso : d.toLocaleDateString('pt-BR');
+    };
+    function cabecalho() {
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(11);
+      doc.setTextColor(...COR.azul);
+      doc.text('RELATÓRIO DE', M, 13);
+      doc.text('CORRETIVAS', M, 18.5);
+      const lw = 34;
+      desenharMarca(doc, A4.w - M - lw / 2, 8, lw);
+    }
+    function novaPagina() { doc.addPage(); y = TOPO; cabecalho(); }
+    function garantir(h) { if (y + h > BASE) novaPagina(); }
+    async function rast(list) {
+      const out = [];
+      for (const u of list || []) { const r = await rasterizar(_url(u)); if (r) out.push(r); }
+      return out;
+    }
+    function drawFotoCol(x, yy, w, h, imgs) {
+      if (!imgs.length) {
+        doc.setFillColor(...COR.cinzaClaro);
+        doc.rect(x, yy, w, h, 'F');
+        doc.setTextColor(...COR.cinzaMed);
+        doc.setFont('helvetica', 'normal');
+        doc.setFontSize(8);
+        doc.text('sem foto', x + w / 2, yy + h / 2, { align: 'center' });
+        return;
+      }
+      const n = Math.min(imgs.length, 2);
+      const gap = 2;
+      const iw = (w - (n - 1) * gap) / n;
+      for (let i = 0; i < n; i++) {
+        const fx = x + i * (iw + gap);
+        try { doc.addImage(imgs[i].data, imgs[i].fmt, fx, yy, iw, h, undefined, 'FAST'); }
+        catch (e) { doc.setFillColor(...COR.cinzaClaro); doc.rect(fx, yy, iw, h, 'F'); }
+        doc.setDrawColor(...COR.cinzaClaro);
+        doc.setLineWidth(0.2);
+        doc.rect(fx, yy, iw, h, 'S');
+      }
+    }
+    function desenharItem(it, numero, antes, depois) {
+      const areaSub = it.area && it.subarea ? it.area + ' — ' + it.subarea : it.area || it.subarea || '';
+      garantir(14);
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(10.5);
+      doc.setTextColor(...COR.preto);
+      const titulo = `${numero}. ${(SISTEMAS[it.sistema] && SISTEMAS[it.sistema].label) || ''} · ${areaSub}`;
+      doc.text(doc.splitTextToSize(titulo, LARG - 40)[0] || titulo, M, y + 4);
+      const st = it.corretivaStatus;
+      const lab = st ? CORR[st] : 'Pendente';
+      const c = corStatus(st);
+      doc.setFontSize(8);
+      const w = doc.getTextWidth(lab) + 6;
+      doc.setFillColor(...c);
+      doc.roundedRect(A4.w - M - w, y, w, 5.5, 1, 1, 'F');
+      doc.setTextColor(...COR.branco);
+      doc.setFont('helvetica', 'bold');
+      doc.text(lab, A4.w - M - w / 2, y + 3.8, { align: 'center' });
+      y += 9;
+      const colW = (LARG - 6) / 2;
+      const colH = colW * 0.62;
+      garantir(colH + 16);
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(8.5);
+      doc.setTextColor(...COR.cinza);
+      doc.text('ANTES', M, y + 3);
+      doc.text('DEPOIS', M + colW + 6, y + 3);
+      y += 5;
+      drawFotoCol(M, y, colW, colH, antes);
+      drawFotoCol(M + colW + 6, y, colW, colH, depois);
+      y += colH + 2;
+      const descAntes = (it.gruposAntes || []).map((g) => g.descricao).filter(Boolean).join(' · ');
+      const notaDepois = (it.notaDepois || '').trim();
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(8);
+      doc.setTextColor(...COR.preto);
+      const la = doc.splitTextToSize(descAntes || '—', colW);
+      const ld = doc.splitTextToSize(notaDepois || '—', colW);
+      const nL = Math.max(la.length, ld.length);
+      garantir(nL * 4 + 6);
+      for (let i = 0; i < nL; i++) {
+        if (la[i]) doc.text(la[i], M, y + 3 + i * 4);
+        if (ld[i]) doc.text(ld[i], M + colW + 6, y + 3 + i * 4);
+      }
+      y += nL * 4 + 5;
+      doc.setDrawColor(...COR.cinzaClaro);
+      doc.setLineWidth(0.3);
+      doc.line(M, y, A4.w - M, y);
+      y += 5;
+    }
+
+    /* capa */
+    doc.setFillColor(...COR.branco);
+    doc.rect(0, 0, A4.w, A4.h, 'F');
+    doc.setFillColor(...COR.azul);
+    doc.rect(0, 0, A4.w, 6, 'F');
+    doc.rect(0, A4.h - 6, A4.w, 6, 'F');
+    desenharMarcaInspecta(doc, A4.w / 2, 48, 28);
+    doc.setTextColor(...COR.preto);
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(38);
+    doc.text('RELATÓRIO DE', A4.w / 2, 136, { align: 'center' });
+    doc.text('CORRETIVAS', A4.w / 2, 154, { align: 'center' });
+    (function () {
+      const cli = (v.cliente || '').trim();
+      const emp = (v.empreendimento || '').trim();
+      let cy = 184;
+      if (cli || emp) {
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(9);
+        doc.setTextColor(...COR.cinzaMed);
+        textoCS(doc, 'CLIENTE', A4.w / 2, cy, 1.2);
+        cy += 8;
+        doc.setFontSize(18);
+        doc.setTextColor(...COR.azul);
+        doc.text(cli || emp, A4.w / 2, cy, { align: 'center', maxWidth: LARG });
+        if (cli && emp) {
+          cy += 7;
+          doc.setFont('helvetica', 'normal');
+          doc.setFontSize(11);
+          doc.setTextColor(...COR.cinza);
+          doc.text(emp, A4.w / 2, cy, { align: 'center', maxWidth: LARG });
+        }
+      }
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(10);
+      doc.setTextColor(...COR.cinza);
+      doc.text('Revistoria · ' + fmt(v.periodoInicio || ''), A4.w / 2, cy + 10, { align: 'center' });
+    })();
+    (function () {
+      const cbY = 246;
+      const lw = 46;
+      desenharMarca(doc, A4.w / 2, cbY, lw);
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(8.5);
+      doc.setTextColor(...COR.cinza);
+      doc.text('VS Empreendimentos · Grupo Serbom · Centro Logístico VSA Anhanguera',
+        A4.w / 2, cbY + lw / logoRatio() + 6, { align: 'center' });
+    })();
+
+    /* resumo */
+    novaPagina();
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(22);
+    doc.setTextColor(...COR.azul);
+    doc.text('RESUMO DA CORRETIVA', A4.w / 2, y, { align: 'center' });
+    y += 14;
+    const cont = { corrigido: 0, parcial: 0, nao: 0, pend: 0 };
+    (v.itens || []).forEach((i) => (cont[i.corretivaStatus || 'pend']++));
+    [['Corrigidos', cont.corrigido, COR.verde], ['Parciais', cont.parcial, COR.amarelo],
+     ['Não corrigidos', cont.nao, COR.vermelho], ['Pendentes', cont.pend, COR.cinzaMed]].forEach(([lab, n, c]) => {
+      garantir(9);
+      doc.setFillColor(...c);
+      doc.circle(M + 2, y - 1.4, 1.9, 'F');
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(11);
+      doc.setTextColor(...COR.preto);
+      doc.text(`${lab}: ${n}`, M + 7, y);
+      y += 8;
+    });
+    y += 4;
+
+    /* itens antes × depois */
+    let idx = 0;
+    for (const it of v.itens || []) {
+      idx++;
+      const antes = await rast((it.gruposAntes || []).flatMap((g) => g.fotos));
+      const depois = await rast(it.fotosDepois || []);
+      desenharItem(it, idx, antes, depois);
+    }
+
+    /* rodapés */
+    const total = doc.getNumberOfPages();
+    for (let i = 2; i <= total; i++) {
+      doc.setPage(i);
+      doc.setDrawColor(...COR.cinzaClaro);
+      doc.setLineWidth(0.3);
+      doc.line(M, 286, A4.w - M, 286);
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(7);
+      doc.setTextColor(...COR.cinza);
+      doc.text(MODELO_LAUDO.rodape, A4.w / 2, 290, { align: 'center', maxWidth: LARG });
+      doc.setTextColor(...COR.cinzaMed);
+      doc.text(`Página ${i} de ${total}`, A4.w - M, 293, { align: 'right' });
+    }
+
+    const nome = (v.empreendimento || 'corretiva').replace(/[^\w]+/g, '_').toLowerCase();
+    doc.save(`corretiva_${nome}_${(v.mesAnoRef || '').replace('/', '-')}.pdf`);
+  }
+
+  return { gerar, gerarCorretiva };
 })();
