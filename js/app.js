@@ -4,7 +4,7 @@
  * ========================================================================= */
 
 const App = (() => {
-  const APP_VERSION = 'v44'; // marcador de versão (aparece no rodapé da home)
+  const APP_VERSION = 'v45'; // marcador de versão (aparece no rodapé da home)
   const root = () => document.getElementById('app');
   let atual = null; // vistoria carregada em memória
 
@@ -316,6 +316,13 @@ const App = (() => {
       const id = partes[1];
       atual = await DB.obter(id);
       if (!atual) {
+        // não está neste aparelho: tenta baixar da nuvem (feita em outro device)
+        try {
+          const nuvem = await Sync.obter(id);
+          if (nuvem) { atual = nuvem; await DB.salvar(nuvem); }
+        } catch (e) {}
+      }
+      if (!atual) {
         toast('Vistoria não encontrada');
         return nav('/');
       }
@@ -394,14 +401,45 @@ const App = (() => {
 
   /* ------------------------------- HOME --------------------------------- */
   async function telaHome() {
-    const lista = await DB.listar();
+    // Mescla as vistorias deste aparelho (local) com as MINHAS da nuvem
+    // (feitas em outro dispositivo) — assim aparecem em qualquer aparelho.
+    const locaisV = (await DB.listar()).filter((v) => !v.ehCorretiva);
+    const byId = {};
+    locaisV.forEach((v) => (byId[v.id] = v));
+    try {
+      if (navigator.onLine) {
+        const nuvem = await Sync.listarMinhas();
+        nuvem.forEach((n) => {
+          if (!byId[n.id])
+            byId[n.id] = {
+              id: n.id,
+              empreendimento: n.empreendimento,
+              cliente: n.cliente,
+              mesAnoRef: n.mes_ano_ref,
+              status: n.status,
+              _nuvem: true,
+            };
+        });
+      }
+    } catch (e) {}
+    const lista = Object.values(byId);
     const cards = lista
       .map((v) => {
-        const st = estatisticas(v);
         const badge =
           v.status === 'finalizada'
             ? '<span class="badge badge-ok">Finalizada</span>'
             : '<span class="badge badge-prog">Em andamento</span>';
+        if (v._nuvem) {
+          return `
+        <button class="card vist-card" data-go="/v/${v.id}">
+          <div class="vist-card-top">
+            <strong>${esc(v.empreendimento || 'Sem nome')}</strong>${badge}
+          </div>
+          <div class="muted">${esc(v.cliente || '')} · Ref. ${esc(v.mesAnoRef || '')}</div>
+          <div class="vist-card-stats"><span>☁ na nuvem — toque para abrir</span></div>
+        </button>`;
+        }
+        const st = estatisticas(v);
         return `
         <button class="card vist-card" data-go="/v/${v.id}">
           <div class="vist-card-top">

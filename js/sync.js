@@ -81,6 +81,21 @@ const Sync = (() => {
     return data || [];
   }
 
+  // Metadados das MINHAS vistorias na nuvem (feitas por mim, em qualquer aparelho).
+  async function listarMinhas() {
+    const u = Auth.atual();
+    if (!u) return [];
+    const cols =
+      'id,vistoriador_nome,cliente,empreendimento,tipo_vistoria,status,mes_ano_ref,periodo_inicio,periodo_fim,atualizado_em';
+    const { data, error } = await sb()
+      .from('vistorias')
+      .select(cols)
+      .eq('vistoriador_id', u.id)
+      .order('atualizado_em', { ascending: false });
+    if (error) throw error;
+    return data || [];
+  }
+
   // Baixa a vistoria completa (objeto original salvo em 'dados').
   async function obter(id) {
     const { data, error } = await sb().from('vistorias').select('dados').eq('id', id).single();
@@ -88,5 +103,5 @@ const Sync = (() => {
     return data ? data.dados : null;
   }
 
-  return { push, sincronizarPendentes, temPendentes, listarTodas, obter };
+  return { push, sincronizarPendentes, temPendentes, listarTodas, listarMinhas, obter };
 })();
