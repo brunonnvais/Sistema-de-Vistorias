@@ -4,7 +4,7 @@
  * ========================================================================= */
 
 const App = (() => {
-  const APP_VERSION = 'v41'; // marcador de versão (aparece no rodapé da home)
+  const APP_VERSION = 'v42'; // marcador de versão (aparece no rodapé da home)
   const root = () => document.getElementById('app');
   let atual = null; // vistoria carregada em memória
 
@@ -307,6 +307,10 @@ const App = (() => {
       if (!Auth.pode('criar_vistorias')) return telaHome();
       return telaCorretivas();
     }
+    if (partes[0] === 'demandas') {
+      if (!Auth.pode('criar_vistorias')) return telaHome();
+      return telaDemandas();
+    }
 
     if (partes[0] === 'v') {
       const id = partes[1];
@@ -436,7 +440,10 @@ const App = (() => {
         ${
           Auth.pode('criar_vistorias')
             ? `<button class="btn btn-primary btn-block btn-lg" data-go="/nova">+ Nova vistoria</button>
-               <button class="btn btn-outline btn-block" data-go="/corretivas" style="margin-bottom:10px">🔁 Corretivas (revistoria)</button>`
+               <div class="admin-grid">
+                 <button class="card hub-tile" data-go="/corretivas">🔁<span>Corretivas</span></button>
+                 <button class="card hub-tile" data-go="/demandas">📋<span>Demandas</span></button>
+               </div>`
             : ''
         }
         ${
@@ -787,6 +794,11 @@ const App = (() => {
           <div><b>${st.conforme}</b><span>conformes</span></div>
         </div>
 
+        ${
+          atual.demanda && atual.demanda.checklist && atual.demanda.checklist.length
+            ? `<div class="card"><b>📋 Checklist da demanda</b><ul style="margin:6px 0 0 18px;padding:0">${atual.demanda.checklist.map((c) => `<li style="margin:2px 0">${esc(c)}</li>`).join('')}</ul></div>`
+            : ''
+        }
         <button class="btn btn-primary btn-block btn-xl" data-go="/v/${atual.id}/item">
           + Registrar item
         </button>
@@ -821,6 +833,10 @@ const App = (() => {
       btnFinalizar.onclick = async () => {
         atual.status = finalizada ? 'em_andamento' : 'finalizada';
         await persistir();
+        // se veio de uma demanda, marca a demanda como concluída ao finalizar
+        if (!finalizada && atual.demanda && atual.demanda.id) {
+          try { await Auth.client().from('demandas').update({ status: 'concluida' }).eq('id', atual.demanda.id); } catch (e) {}
+        }
         router();
       };
     document.getElementById('btn-excluir').onclick = async () => {
@@ -1060,6 +1076,173 @@ const App = (() => {
       console.error(e);
       toast('Erro ao gerar PDF: ' + ((e && e.message) || ''));
     }
+  }
+
+  /* --------------------------- DEMANDAS ------------------------------- */
+  const podeGerenciarDemanda = () => Auth.pode('gestor_departamento') || Auth.pode('gerenciar_usuarios');
+
+  async function telaDemandas() {
+    root().innerHTML = `${barra('Demandas', '/')}<main class="container"><p class="muted center">Carregando...</p></main>`;
+    bindBack();
+    const meu = Auth.atual() || {};
+    const gerente = podeGerenciarDemanda();
+    let demandas = [];
+    let perfis = [];
+    try {
+      const { data } = await Auth.client().from('demandas').select('*').order('criado_em', { ascending: false });
+      demandas = data || [];
+      if (gerente) {
+        let qp = Auth.client().from('perfis').select('id,nome,email,departamento_id').order('nome');
+        const esc2 = escopoEmpresaId();
+        if (esc2) qp = qp.eq('empresa_id', esc2);
+        const { data: pp } = await qp;
+        perfis = pp || [];
+      }
+    } catch (e) {
+      root().querySelector('main').innerHTML = '<p class="muted center">Erro ao carregar demandas.</p>';
+      return;
+    }
+    const nomePerfil = (id) => (perfis.find((p) => p.id === id) || {}).nome || '';
+    const stBadge = (s) =>
+      s === 'concluida'
+        ? '<span class="tag" style="--c:#16a34a">Concluída</span>'
+        : s === 'em_andamento'
+        ? '<span class="tag" style="--c:#d97706">Em andamento</span>'
+        : '<span class="tag" style="--c:#2563eb">Aberta</span>';
+    const minhas = demandas.filter((d) => d.atribuido_a === meu.id && d.status !== 'concluida');
+    const cardMinha = (d) => `
+      <div class="card">
+        <div class="vist-card-top"><strong>${esc(d.empreendimento || d.cliente || 'Demanda')}</strong>${stBadge(d.status)}</div>
+        <div class="muted">${esc(d.cliente || '')}${d.localizacao ? ' · ' + esc(d.localizacao) : ''}${d.prazo ? ' · prazo ' + fmtData(d.prazo) : ''}</div>
+        ${d.checklist && d.checklist.length ? `<div class="muted" style="margin-top:4px">✓ ${d.checklist.length} item(ns) no checklist</div>` : ''}
+        ${d.observacao ? `<div class="muted" style="margin-top:4px">${esc(d.observacao)}</div>` : ''}
+        <div class="ur-acoes" style="margin-top:8px">
+          ${d.vistoria_id
+            ? `<button class="btn btn-ghost btn-sm" data-abrir-v="${esc(d.vistoria_id)}">Abrir vistoria</button>`
+            : `<button class="btn btn-primary btn-sm" data-iniciar="${d.id}">Iniciar vistoria</button>`}
+        </div>
+      </div>`;
+
+    let html = `<h2 class="section-title">Minhas demandas (${minhas.length})</h2>
+      ${minhas.length ? minhas.map(cardMinha).join('') : '<p class="muted center">Nenhuma demanda atribuída a você.</p>'}`;
+
+    if (gerente) {
+      const criadas = demandas;
+      const cardGer = (d) => `
+        <div class="card user-row">
+          <div class="ur-info"><b>${esc(d.empreendimento || d.cliente || 'Demanda')}</b>
+            <div class="muted">👤 ${esc(nomePerfil(d.atribuido_a) || '—')} · ${esc(d.cliente || '')}${d.prazo ? ' · prazo ' + fmtData(d.prazo) : ''}</div>
+          </div>
+          <div class="ur-acoes">${stBadge(d.status)}<button class="btn btn-danger-ghost btn-sm" data-del="${d.id}">Excluir</button></div>
+        </div>`;
+      html += `
+        <section class="card novo-user" style="margin-top:16px">
+          <h3>Nova demanda (ordem de vistoria)</h3>
+          <label class="field"><span>Vistoriador responsável</span>
+            <select id="dm-vist">${perfis.map((p) => `<option value="${p.id}">${esc(p.nome || p.email)}</option>`).join('') || '<option value="">(sem vistoriadores)</option>'}</select>
+          </label>
+          ${campo('dm-emp', 'Empreendimento', '', 'text', 'Ex.: Galpão G3')}
+          ${campo('dm-cli', 'Cliente', '', 'text', 'Ex.: Swift')}
+          ${campo('dm-loc', 'Localização', '', 'text', 'Ex.: Anhanguera')}
+          ${campo('dm-prazo', 'Prazo', '', 'date')}
+          <label class="field"><span>Checklist — o que verificar (um por linha)</span>
+            <textarea id="dm-chk" rows="4" placeholder="Verificar quadro elétrico QGBT-2&#10;Conferir vedação das docas"></textarea>
+          </label>
+          <label class="field"><span>Observação</span><textarea id="dm-obs" rows="2"></textarea></label>
+          <button class="btn btn-primary btn-block" id="dm-criar">Criar demanda</button>
+          <p class="login-erro" id="dm-erro"></p>
+        </section>
+        <h3 class="section-title">Demandas criadas (${criadas.length})</h3>
+        ${criadas.length ? criadas.map(cardGer).join('') : '<p class="muted center">Nenhuma demanda criada.</p>'}`;
+    }
+
+    root().querySelector('main').innerHTML = html;
+
+    root().querySelectorAll('[data-iniciar]').forEach((b) => {
+      b.onclick = () => iniciarVistoriaDaDemanda(demandas.find((d) => d.id === b.dataset.iniciar));
+    });
+    root().querySelectorAll('[data-abrir-v]').forEach((b) => (b.onclick = () => nav('/v/' + b.dataset.abrirV)));
+
+    if (gerente) {
+      const criarBtn = document.getElementById('dm-criar');
+      if (criarBtn)
+        criarBtn.onclick = async () => {
+          const vist = document.getElementById('dm-vist').value;
+          const emp = document.getElementById('dm-emp').value.trim();
+          const cli = document.getElementById('dm-cli').value.trim();
+          const erro = document.getElementById('dm-erro');
+          erro.textContent = '';
+          if (!vist) return (erro.textContent = 'Selecione o vistoriador.');
+          if (!emp && !cli) return (erro.textContent = 'Informe empreendimento ou cliente.');
+          const checklist = document.getElementById('dm-chk').value.split('\n').map((s) => s.trim()).filter(Boolean);
+          const alvo = perfis.find((p) => p.id === vist) || {};
+          const reg = {
+            empresa_id: escopoEmpresaId() || meu.empresaId || null,
+            departamento_id: alvo.departamento_id || meu.departamentoId || null,
+            criado_por: meu.id,
+            atribuido_a: vist,
+            empreendimento: emp || null,
+            cliente: cli || null,
+            localizacao: document.getElementById('dm-loc').value.trim() || null,
+            prazo: document.getElementById('dm-prazo').value || null,
+            checklist: checklist.length ? checklist : null,
+            observacao: document.getElementById('dm-obs').value.trim() || null,
+            status: 'aberta',
+          };
+          criarBtn.disabled = true;
+          try {
+            const { error } = await Auth.client().from('demandas').insert(reg);
+            if (error) throw error;
+            toast('Demanda criada');
+            telaDemandas();
+          } catch (e) {
+            criarBtn.disabled = false;
+            erro.textContent = 'Erro ao criar (sem permissão?): ' + ((e && e.message) || '');
+          }
+        };
+      root().querySelectorAll('[data-del]').forEach((b) => {
+        b.onclick = async () => {
+          if (!(await confirmar('Excluir esta demanda?', { titulo: 'Excluir demanda', okLabel: 'Excluir', perigo: true }))) return;
+          try {
+            const { error } = await Auth.client().from('demandas').delete().eq('id', b.dataset.del);
+            if (error) throw error;
+            toast('Demanda excluída');
+            telaDemandas();
+          } catch (e) {
+            toast('Erro ao excluir');
+          }
+        };
+      });
+    }
+  }
+
+  async function iniciarVistoriaDaDemanda(d) {
+    if (!d) return;
+    const hoje = new Date().toISOString().slice(0, 10);
+    const nova = {
+      id: uid(),
+      empreendimento: d.empreendimento || d.cliente || 'Vistoria',
+      cliente: d.cliente || '',
+      localizacao: d.localizacao || '',
+      tipoImovel: (typeof PADRAO_VS !== 'undefined' && PADRAO_VS.tipoImovel) || '',
+      tipoVistoria: (typeof TIPOS_VISTORIA !== 'undefined' && TIPOS_VISTORIA[0].v) || 'anual',
+      vistoriador: (Auth.atual() && Auth.atual().nome) || '',
+      periodoInicio: hoje,
+      mesAnoRef: mesAnoDe(hoje),
+      status: 'em_andamento',
+      itens: [],
+      consideracoesFinais: '',
+      assinaturas: { responsavel: null, locador: null, vistoriador: null },
+      subareasCustom: {},
+      demanda: { id: d.id, checklist: d.checklist || [] },
+      criadoEm: new Date().toISOString(),
+    };
+    await DB.salvar(nova);
+    atual = nova;
+    try { Sync.push(nova); } catch (e) {}
+    try { await Auth.client().from('demandas').update({ status: 'em_andamento', vistoria_id: nova.id }).eq('id', d.id); } catch (e) {}
+    toast('Vistoria iniciada');
+    nav('/v/' + nova.id);
   }
 
   /* ----------------------- REGISTRAR / EDITAR ITEM ---------------------- */
