@@ -4,15 +4,26 @@
  * ========================================================================= */
 
 const App = (() => {
-  const APP_VERSION = 'v51'; // marcador de versão (aparece no rodapé da home)
+  const APP_VERSION = 'v52'; // marcador de versão (aparece no rodapé da home)
   const root = () => document.getElementById('app');
   let atual = null; // vistoria carregada em memória
 
   /* ---- contexto multiempresa (dono da plataforma "entra" numa empresa) ---- */
   let empresaAtiva = null; // { id, nome, logo }
-  function carregarEmpresaAtiva() {
+  async function carregarEmpresaAtiva() {
     try { empresaAtiva = JSON.parse(localStorage.getItem('vs_empresa_ativa') || 'null'); }
     catch (e) { empresaAtiva = null; }
+    // Auto-repara empresas salvas antes do 'modo' existir (não precisa re-entrar).
+    if (empresaAtiva && empresaAtiva.id && !empresaAtiva.modo && navigator.onLine) {
+      try {
+        const { data } = await Auth.client().from('empresas').select('nome,logo,modo').eq('id', empresaAtiva.id).single();
+        if (data) {
+          empresaAtiva.modo = data.modo || 'predial';
+          if (!empresaAtiva.logo) empresaAtiva.logo = data.logo || null;
+          try { localStorage.setItem('vs_empresa_ativa', JSON.stringify(empresaAtiva)); } catch (e) {}
+        }
+      } catch (e) {}
+    }
   }
   function entrarEmpresa(emp) {
     empresaAtiva = { id: emp.id, nome: emp.nome, logo: emp.logo || null, modo: emp.modo || 'predial' };
@@ -1196,6 +1207,7 @@ const App = (() => {
 
   /* ======================= MODO IMÓVEL (VRI) ========================= */
   const ESTADOS_IMOVEL = [['Novo', '#16a34a'], ['Bom', '#22a06b'], ['Regular', '#d97706'], ['Ruim', '#dc2626']];
+  const TERMO_LABEL = { entrada: 'Entrega de chaves (Entrada)', saida: 'Entrega de chaves (Saída)', pontual: 'Vistoria Pontual', inicial: 'Entrega de chaves (Entrada)', final: 'Entrega de chaves (Saída)' };
   const corEstado = (e) => (ESTADOS_IMOVEL.find((x) => x[0] === e) || [, '#9aa5b1'])[1];
   const ITENS_SUG = ['Piso', 'Rodapé', 'Parede', 'Pintura', 'Teto / forro', 'Porta', 'Fechadura', 'Janela', 'Vidro', 'Tomada', 'Interruptor', 'Luminária', 'Lâmpada', 'Pia', 'Torneira', 'Vaso sanitário', 'Box', 'Chuveiro', 'Armário', 'Bancada', 'Telhado', 'Muro', 'Portão', 'Grade'];
   const CONC_CAMPOS = [['concessionaria', 'Concessionária'], ['codigo', 'Código do cliente'], ['relogio', 'Nº do relógio'], ['leitura', 'Leitura atual'], ['situacao', 'Situação'], ['titularidade', 'Titularidade'], ['documento', 'CPF/CNPJ'], ['classificacao', 'Classificação'], ['debitos', 'Débitos']];
@@ -1205,16 +1217,22 @@ const App = (() => {
     v = v || {};
     root().innerHTML = `${barra(editando ? 'Editar cabeçalho' : 'Nova vistoria de imóvel', editando ? `/v/${v.id}` : '/')}
       <main class="container">
-        <label class="field"><span>Tipo</span>
+        <label class="field"><span>Tipo de vistoria</span>
           <select id="im-tipo">
-            <option value="inicial" ${(v.tipoTermo || 'inicial') === 'inicial' ? 'selected' : ''}>Vistoria Inicial (entrada)</option>
-            <option value="final" ${v.tipoTermo === 'final' ? 'selected' : ''}>Vistoria Final (saída)</option>
+            ${(() => { const tt = v.tipoTermo === 'inicial' ? 'entrada' : v.tipoTermo === 'final' ? 'saida' : (v.tipoTermo || 'entrada');
+              return [['entrada', 'Entrega de chaves (Entrada)'], ['saida', 'Entrega de chaves (Saída)'], ['pontual', 'Vistoria Pontual']]
+                .map(([val, lb]) => `<option value="${val}" ${tt === val ? 'selected' : ''}>${lb}</option>`).join(''); })()}
           </select>
         </label>
-        ${campo('im-end', 'Endereço', v.endereco, 'text', 'Rua, nº - bairro, cidade/UF')}
-        ${campo('im-tipologia', 'Tipologia', v.tipologia, 'text', 'Ex.: Casa residencial')}
+        ${campo('im-end', 'Endereço do imóvel', v.endereco, 'text', 'Rua, nº - bairro, cidade/UF')}
+        ${campo('im-tipologia', 'Tipologia', v.tipologia, 'text', 'Ex.: Casa, Apartamento, Sala comercial')}
         ${campo('im-area', 'Área construída', v.areaConstruida, 'text', 'Ex.: 106,60 m²')}
-        ${campo('im-locacao', 'Tipo de locação', v.tipoLocacao, 'text', 'Ex.: Residencial')}
+        <label class="field"><span>Tipo do imóvel</span>
+          <select id="im-locacao">
+            ${[['Residencial', 'Residencial'], ['Comercial', 'Comercial']]
+              .map(([val, lb]) => `<option value="${val}" ${(v.tipoLocacao || 'Residencial') === val ? 'selected' : ''}>${lb}</option>`).join('')}
+          </select>
+        </label>
         ${campo('im-locadora', 'Locadora', v.locadora)}
         ${campo('im-locataria', 'Locatária', v.locataria)}
         ${campo('im-fiadora', 'Fiadora', v.fiadora, 'text', 'Não se aplica')}
@@ -1252,7 +1270,7 @@ const App = (() => {
     const ambs = atual.ambientes || [];
     const nItens = ambs.reduce((s, a) => s + (a.itens || []).length, 0);
     const finalizada = atual.status === 'finalizada';
-    const tipoLabel = atual.tipoTermo === 'final' ? 'Vistoria Final (saída)' : 'Vistoria Inicial (entrada)';
+    const tipoLabel = TERMO_LABEL[atual.tipoTermo] || 'Vistoria';
     root().innerHTML = `${barra(atual.endereco || 'Vistoria de imóvel', '/')}
       <main class="container">
         <div class="hub-head"><div class="muted">${esc(atual.locataria || '')} · ${esc(tipoLabel)}</div>
@@ -3613,7 +3631,7 @@ const App = (() => {
       });
     } catch (e) {}
     await Auth.carregarSessao();
-    carregarEmpresaAtiva();
+    await carregarEmpresaAtiva();
     window.addEventListener('hashchange', router);
     ensureLocais();
     router();

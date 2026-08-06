@@ -1375,14 +1375,22 @@ const PDFLaudo = (() => {
 
     /* ---- página 1: cabeçalho do imóvel ---- */
     cabecalho();
-    const tipoT = v.tipoTermo === 'final' ? 'FINAL' : 'INICIAL';
+    const tipoT = (v.tipoTermo === 'saida' || v.tipoTermo === 'final') ? 'SAÍDA' : v.tipoTermo === 'pontual' ? 'PONTUAL' : 'ENTRADA';
     doc.setFont('helvetica', 'bold'); doc.setFontSize(18); doc.setTextColor(...COR.preto);
-    doc.text('TERMO DE VISTORIA ' + tipoT, M, y + 5); y += 14;
+    doc.text('TERMO DE VISTORIA — ' + tipoT, M, y + 5); y += 14;
     [['Endereço', v.endereco], ['Tipologia', v.tipologia], ['Área construída', v.areaConstruida],
      ['Locadora', v.locadora], ['Locatária', v.locataria], ['Fiadora', v.fiadora],
-     ['Tipo de locação', v.tipoLocacao], ['Data da vistoria', fmt(v.dataVistoria)],
+     ['Tipo do imóvel', v.tipoLocacao], ['Data da vistoria', fmt(v.dataVistoria)],
      ['Início do contrato', fmt(v.contratoInicio)], ['Final do contrato', fmt(v.contratoFim)]]
       .forEach(([l, val]) => campoLinha(l, val));
+    // link do Google Maps com o endereço
+    if (v.endereco) {
+      garantir(7);
+      const url = 'https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent(v.endereco);
+      doc.setFont('helvetica', 'bold'); doc.setFontSize(9); doc.setTextColor(...COR.azulClaro);
+      doc.textWithLink('Ver localização no Google Maps', M, y + 4, { url });
+      y += 8;
+    }
     y += 3;
     titulo('Parâmetros de avaliação', 'Condição / estado do imóvel');
     [['Novo', 'Nunca foi utilizado / imóvel novo'], ['Bom', 'Apresenta pouco desgaste'],
