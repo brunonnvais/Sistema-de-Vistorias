@@ -4,7 +4,7 @@
  * ========================================================================= */
 
 const App = (() => {
-  const APP_VERSION = 'v50'; // marcador de versão (aparece no rodapé da home)
+  const APP_VERSION = 'v51'; // marcador de versão (aparece no rodapé da home)
   const root = () => document.getElementById('app');
   let atual = null; // vistoria carregada em memória
 
@@ -2002,8 +2002,8 @@ const App = (() => {
       </label>
       <span class="field-label">Situação</span>
       <div class="toggle-2" id="ge-sit">
-        <button class="tg" data-sit="Conforme">✓ Conforme</button>
-        <button class="tg" data-sit="NaoConforme">✕ Não Conforme</button>
+        <button class="tg" data-v="Conforme">✓ Conforme</button>
+        <button class="tg" data-v="NaoConforme">✕ Não Conforme</button>
       </div>
       <span class="field-label" style="margin-top:10px">Grau de risco / criticidade * (bolinha em cada foto)</span>
       <div class="chips" id="ge-risco">
@@ -2023,7 +2023,7 @@ const App = (() => {
     const pinta = () => {
       back.querySelectorAll('#ge-risco .chip').forEach((c) => c.classList.toggle('sel', c.dataset.r === risco));
       back.querySelectorAll('#ge-resp .chip').forEach((c) => c.classList.toggle('sel', c.dataset.rp === resp));
-      back.querySelectorAll('#ge-sit .tg').forEach((c) => c.classList.toggle('sel', c.dataset.sit === situacao));
+      back.querySelectorAll('#ge-sit .tg').forEach((c) => c.classList.toggle('sel', c.dataset.v === situacao));
     };
     pinta();
     back.querySelectorAll('#ge-risco .chip').forEach((c) => {
@@ -2033,7 +2033,7 @@ const App = (() => {
       c.onclick = () => { resp = resp === c.dataset.rp ? null : c.dataset.rp; pinta(); };
     });
     back.querySelectorAll('#ge-sit .tg').forEach((c) => {
-      c.onclick = () => { situacao = c.dataset.sit; if (situacao === 'Conforme') risco = 'Minimo'; pinta(); };
+      c.onclick = () => { situacao = c.dataset.v; if (situacao === 'Conforme') risco = 'Minimo'; pinta(); };
     });
     back.querySelector('[data-m="del"]').onclick = () => {
       rascunho.gruposFoto.splice(gi, 1);
