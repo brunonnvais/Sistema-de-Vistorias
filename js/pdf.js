@@ -1508,7 +1508,10 @@ const PDFLaudo = (() => {
     /* ============ CAPA (flui direto para o corpo) ============ */
     cabecalho();
     if (IMG.logo && IMG.logo.data) {
-      try { desenharMarca(doc, A4.w / 2, y, Math.min(60, 34 * logoRatio())); y += 26; } catch (e) { y += 4; }
+      try {
+        const hLogo = desenharMarca(doc, A4.w / 2, y, Math.min(60, 34 * logoRatio()));
+        y += (hLogo || 26) + 10;
+      } catch (e) { y += 4; }
     }
     doc.setFont('helvetica', 'bold'); doc.setFontSize(20); doc.setTextColor(...COR.preto);
     doc.splitTextToSize(tipoInfo.titulo, LARG).forEach((ln) => { doc.text(ln, A4.w / 2, y + 6, { align: 'center' }); y += 9; });
@@ -1621,7 +1624,7 @@ const PDFLaudo = (() => {
     if (mapaImg) {
       const { w, h } = imagemAjustada(mapaImg, LARG, 90);
       garantir(h + 4);
-      try { doc.addImage(mapaImg.data, mapaImg.fmt, M, y, w, h, undefined, 'FAST'); } catch (e) {}
+      try { doc.addImage(mapaImg.data, mapaImg.fmt, M + (LARG - w) / 2, y, w, h, undefined, 'FAST'); } catch (e) {}
       y += h + 4;
     }
     if (v.geoLink || v.endereco) {
@@ -1636,10 +1639,12 @@ const PDFLaudo = (() => {
 
     /* ---- planta baixa ---- */
     y += 2;
+    // A planta precisa de espaço de verdade: com menos de 90 mm sobrando,
+    // leva o título junto para a próxima página.
+    if (plantaImg && BASE - y < 90 + 14) novaPagina();
     secao((MOD && MOD.tituloPlanta) || 'PLANTA BAIXA DO IMÓVEL / ÁREA LOCADA', 12);
     if (plantaImg) {
       const { w, h } = imagemAjustada(plantaImg, LARG, BASE - y - 4);
-      garantir(h);
       try { doc.addImage(plantaImg.data, plantaImg.fmt, M + (LARG - w) / 2, y, w, h, undefined, 'FAST'); } catch (e) {}
       y += h + 4;
     } else {
@@ -1738,11 +1743,13 @@ const PDFLaudo = (() => {
       const conf = nc ? 'NÃO CONFORME' + (it.responsavel ? ' (' + it.responsavel + ')' : '') : 'CONFORME';
       doc.text(doc.splitTextToSize(conf, cardW - wG - 8)[0], x + wG + 6, cy + 4.5);
       cy += 6 + 1;
-      // foto
+      // foto — encaixada na moldura sem distorcer
       const img = (fotosItem[it.id] || [])[0];
-      if (img) { try { doc.addImage(img.data, img.fmt, x, cy, cardW, fotoH, undefined, 'FAST'); } catch (e) {} }
-      else {
-        doc.setFillColor(...COR.cinzaClaro); doc.rect(x, cy, cardW, fotoH, 'F');
+      doc.setFillColor(...COR.cinzaClaro); doc.rect(x, cy, cardW, fotoH, 'F');
+      if (img) {
+        const { w, h } = imagemAjustada(img, cardW, fotoH);
+        try { doc.addImage(img.data, img.fmt, x + (cardW - w) / 2, cy + (fotoH - h) / 2, w, h, undefined, 'FAST'); } catch (e) {}
+      } else {
         doc.setFont('helvetica', 'normal'); doc.setFontSize(8); doc.setTextColor(...COR.cinzaMed);
         doc.text('sem foto', x + cardW / 2, cy + fotoH / 2, { align: 'center' });
       }
