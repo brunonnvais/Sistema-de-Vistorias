@@ -4,7 +4,7 @@
  * ========================================================================= */
 
 const App = (() => {
-  const APP_VERSION = 'v52'; // marcador de versão (aparece no rodapé da home)
+  const APP_VERSION = 'v53'; // marcador de versão (aparece no rodapé da home)
   const root = () => document.getElementById('app');
   let atual = null; // vistoria carregada em memória
 
@@ -352,6 +352,7 @@ const App = (() => {
       const sub = partes[2];
       // MODO IMÓVEL (VRI): fluxo próprio, isolado do predial
       if (atual.modo === 'imovel') {
+        migrarImovel(atual);
         if (!sub) return telaHubImovel();
         if (sub === 'cabecalho') return telaFormImovel(atual);
         if (sub === 'amb' && partes[3] && partes[4] === 'item') return telaItemImovel(partes[3], partes[5] || null);
@@ -476,10 +477,10 @@ const App = (() => {
           return `
         <button class="card vist-card" data-go="/v/${v.id}">
           <div class="vist-card-top">
-            <strong>${esc(v.endereco || v.empreendimento || 'Imóvel')}</strong>${badge}
+            <strong>${esc([v.codigoImovel, v.areaLocada].filter(Boolean).join(' · ') || v.endereco || v.empreendimento || 'Imóvel')}</strong>${badge}
           </div>
-          <div class="muted">${esc(v.locataria || v.cliente || '')} · ${v.tipoTermo === 'final' ? 'Vistoria Final' : 'Vistoria Inicial'}</div>
-          <div class="vist-card-stats"><span>${(v.ambientes || []).length} ambientes</span></div>
+          <div class="muted">${esc(v.locataria || v.cliente || '')} · ${esc(TERMO_LABEL[v.tipoTermo] || 'Termo de Vistoria')}</div>
+          <div class="vist-card-stats"><span>${(v.ambientes || []).length} ambientes</span><span>${(v.ambientes || []).reduce((n, a) => n + (a.itens || []).length, 0)} itens</span></div>
         </button>`;
         }
         const st = estatisticas(v);
@@ -1207,63 +1208,245 @@ const App = (() => {
 
   /* ======================= MODO IMÓVEL (VRI) ========================= */
   const ESTADOS_IMOVEL = [['Novo', '#16a34a'], ['Bom', '#22a06b'], ['Regular', '#d97706'], ['Ruim', '#dc2626']];
-  const TERMO_LABEL = { entrada: 'Entrega de chaves (Entrada)', saida: 'Entrega de chaves (Saída)', pontual: 'Vistoria Pontual', inicial: 'Entrega de chaves (Entrada)', final: 'Entrega de chaves (Saída)' };
+  const TERMO_LABEL = { entrada: 'Termo de Vistoria Inicial', saida: 'Termo de Vistoria Final', pontual: 'Termo de Vistoria Pontual', inicial: 'Termo de Vistoria Inicial', final: 'Termo de Vistoria Final' };
   const corEstado = (e) => (ESTADOS_IMOVEL.find((x) => x[0] === e) || [, '#9aa5b1'])[1];
-  const ITENS_SUG = ['Piso', 'Rodapé', 'Parede', 'Pintura', 'Teto / forro', 'Porta', 'Fechadura', 'Janela', 'Vidro', 'Tomada', 'Interruptor', 'Luminária', 'Lâmpada', 'Pia', 'Torneira', 'Vaso sanitário', 'Box', 'Chuveiro', 'Armário', 'Bancada', 'Telhado', 'Muro', 'Portão', 'Grade'];
-  const CONC_CAMPOS = [['concessionaria', 'Concessionária'], ['codigo', 'Código do cliente'], ['relogio', 'Nº do relógio'], ['leitura', 'Leitura atual'], ['situacao', 'Situação'], ['titularidade', 'Titularidade'], ['documento', 'CPF/CNPJ'], ['classificacao', 'Classificação'], ['debitos', 'Débitos']];
+  const ITENS_SUG = ['Piso', 'Rodapé', 'Parede', 'Pintura', 'Teto / forro', 'Porta', 'Fechadura', 'Janela', 'Vidro', 'Tomada', 'Interruptor', 'Luminária', 'Lâmpada', 'Pia', 'Torneira', 'Vaso sanitário', 'Box', 'Chuveiro', 'Armário', 'Bancada', 'Telhado', 'Muro', 'Portão', 'Grade', 'Vista Geral'];
+  // Sistemas construtivos da área locada (numeração 1.x.x do relatório fotográfico).
+  const SISTEMAS_VRI = (typeof MODELO_VRI !== 'undefined' ? MODELO_VRI.sistemas.map((s) => s.nome) : ['GERAL']);
+  const RESPONSAVEIS_VRI = (typeof MODELO_VRI !== 'undefined' ? MODELO_VRI.responsaveis : ['Proprietário', 'Locatário', 'Ambos']);
+  // Anexos de imagem do termo: [chave, título, texto de ajuda, ícone].
+  const ANEXOS_IMOVEL = [
+    ['fotoCapa', 'Foto de capa', 'Sem foto de capa. Se não anexar, o termo usa a primeira foto da vistoria.', '🏠'],
+    ['mapaImagem', 'Mapa da localização', 'Sem imagem do mapa. Opcional — entra junto do link do Google Maps.', '🗺️'],
+    ['plantaBaixa', 'Planta baixa do imóvel / área locada', 'Sem planta anexada. Opcional — entra na seção "Planta baixa" do termo.', '📐'],
+  ];
+  const TIPOS_AREA_LOCADA = ['Kitnet', 'Casa', 'Apartamento', 'Sobrado', 'Sala comercial', 'Loja', 'Galpão', 'Barracão', 'Terreno', 'Vaga de garagem'];
+  const MEDIDOR_TIPOS = [['energia', 'Energia', '⚡'], ['agua', 'Água', '💧'], ['gas', 'Gás', '🔥']];
+  // Campos de um medidor. 'concessionaria' e 'codigo' só se aplicam quando o
+  // medidor é da concessionária — em medidor privativo eles nem aparecem.
+  const MEDIDOR_CAMPOS = [['concessionaria', 'Concessionária', 'conc'], ['codigo', 'Código do cliente', 'conc'],
+    ['numero', 'Nº do medidor', 'sempre'], ['leitura', 'Leitura na data da vistoria', 'sempre'],
+    ['classificacao', 'Classificação', 'sempre'], ['situacao', 'Situação', 'sempre']];
+
+  /* Normaliza uma vistoria de imóvel para o formato novo (chaves em lista,
+   * medidores em lista, sistema por ambiente). Roda ao abrir a vistoria, sem
+   * perder nada do que já foi coletado no formato antigo. */
+  function migrarImovel(v) {
+    if (!v || v.modo !== 'imovel') return v;
+    v.resumo = v.resumo || {};
+    const r = v.resumo;
+    // chaves: texto livre ("1 - Portão social") -> lista {quantidade, descricao}
+    if (!Array.isArray(r.chaves)) {
+      r.chaves = (r.chavesTexto || '').split(/\r?\n/).map((l) => l.trim()).filter(Boolean).map((l) => {
+        const m = l.match(/^(\d+)\s*[-–—x×]\s*(.+)$/i);
+        return m ? { id: uid(), quantidade: m[1], descricao: m[2].trim() } : { id: uid(), quantidade: '1', descricao: l };
+      });
+    }
+    // medidores: 3 objetos fixos -> lista (permite 2 medidores de energia, etc.)
+    if (!Array.isArray(r.medidores)) {
+      r.medidores = [];
+      MEDIDOR_TIPOS.forEach(([k]) => {
+        const o = r[k === 'energia' ? 'energia' : k] || {};
+        const temDado = Object.keys(o).some((x) => String(o[x] == null ? '' : o[x]).trim());
+        if (temDado) {
+          r.medidores.push({
+            id: uid(), tipo: k, origem: 'concessionaria',
+            concessionaria: o.concessionaria || '', codigo: o.codigo || '', numero: o.relogio || '',
+            leitura: o.leitura || '', classificacao: o.classificacao || '', situacao: o.situacao || '',
+          });
+        }
+      });
+    }
+    (v.ambientes || []).forEach((a) => {
+      if (!a.sistema) a.sistema = 'GERAL';
+      (a.itens || []).forEach((it) => {
+        if (!it.conformidade) it.conformidade = 'Conforme';
+        if (it.conformidade === 'NaoConforme' && !it.responsavel) it.responsavel = 'Proprietário';
+      });
+    });
+    return v;
+  }
+
+  // Numeração 1.1.1 = sistema . ambiente (dentro do sistema) . item.
+  function numerarImovel(v) {
+    const mapa = {};
+    const sistemasUsados = [];
+    (v.ambientes || []).forEach((a) => {
+      const s = a.sistema || 'GERAL';
+      if (!sistemasUsados.includes(s)) sistemasUsados.push(s);
+    });
+    sistemasUsados.forEach((s, si) => {
+      let ai = 0;
+      (v.ambientes || []).forEach((a) => {
+        if ((a.sistema || 'GERAL') !== s) return;
+        ai++;
+        (a.itens || []).forEach((it, ii) => { mapa[it.id] = `${si + 1}.${ai}.${ii + 1}`; });
+      });
+    });
+    return { mapa, sistemas: sistemasUsados };
+  }
+
+  // Estatísticas do termo de imóvel: conformidade e distribuição de grau.
+  function estatisticasImovel(v) {
+    const itens = (v.ambientes || []).flatMap((a) => (a.itens || []).map((it) => ({ ...it, _amb: a })));
+    const st = { total: itens.length, conforme: 0, naoConforme: 0, Novo: 0, Bom: 0, Regular: 0, Ruim: 0, naoConformes: [] };
+    itens.forEach((it) => {
+      if (it.conformidade === 'NaoConforme') { st.naoConforme++; st.naoConformes.push(it); }
+      else st.conforme++;
+      if (st[it.estado] !== undefined) st[it.estado]++;
+    });
+    return st;
+  }
+  const pct = (n, t) => (t ? Math.round((n / t) * 100) : 0);
+
+  /* Helpers de formulário do modo imóvel (textarea, select e input com sugestões). */
+  function campoArea(id, label, valor, rows, ph) {
+    return `<label class="field"><span>${label}</span>
+      <textarea id="${id}" rows="${rows || 3}" placeholder="${esc(ph || '')}">${esc(valor || '')}</textarea></label>`;
+  }
+  function campoSel(id, label, valor, opcoes) {
+    const ops = opcoes.map((o) => {
+      const [val, lb] = Array.isArray(o) ? o : [o, o];
+      return `<option value="${esc(val)}" ${String(valor || '') === String(val) ? 'selected' : ''}>${esc(lb)}</option>`;
+    }).join('');
+    return `<label class="field"><span>${label}</span><select id="${id}">${ops}</select></label>`;
+  }
+  function campoLista(id, label, valor, lista, ph) {
+    return `<label class="field"><span>${label}</span>
+      <input id="${id}" list="${id}-dl" value="${esc(valor || '')}" placeholder="${esc(ph || '')}">
+      <datalist id="${id}-dl">${lista.map((o) => `<option value="${esc(o)}">`).join('')}</datalist></label>`;
+  }
 
   async function telaFormImovel(v) {
     const editando = !!v;
     v = v || {};
+    // Imagens anexadas ao termo: capa, mapa da localizacao e planta baixa.
+    const imgs = { fotoCapa: v.fotoCapa || null, mapaImagem: v.mapaImagem || null, plantaBaixa: v.plantaBaixa || null };
+    const tt = v.tipoTermo === 'inicial' ? 'entrada' : v.tipoTermo === 'final' ? 'saida' : (v.tipoTermo || 'entrada');
+    const meu = Auth.atual() || {};
+
+    const render = () => {
     root().innerHTML = `${barra(editando ? 'Editar cabeçalho' : 'Nova vistoria de imóvel', editando ? `/v/${v.id}` : '/')}
-      <main class="container">
-        <label class="field"><span>Tipo de vistoria</span>
-          <select id="im-tipo">
-            ${(() => { const tt = v.tipoTermo === 'inicial' ? 'entrada' : v.tipoTermo === 'final' ? 'saida' : (v.tipoTermo || 'entrada');
-              return [['entrada', 'Entrega de chaves (Entrada)'], ['saida', 'Entrega de chaves (Saída)'], ['pontual', 'Vistoria Pontual']]
-                .map(([val, lb]) => `<option value="${val}" ${tt === val ? 'selected' : ''}>${lb}</option>`).join(''); })()}
-          </select>
-        </label>
-        ${campo('im-end', 'Endereço do imóvel', v.endereco, 'text', 'Rua, nº - bairro, cidade/UF')}
-        ${campo('im-tipologia', 'Tipologia', v.tipologia, 'text', 'Ex.: Casa, Apartamento, Sala comercial')}
-        ${campo('im-area', 'Área construída', v.areaConstruida, 'text', 'Ex.: 106,60 m²')}
-        <label class="field"><span>Tipo do imóvel</span>
-          <select id="im-locacao">
-            ${[['Residencial', 'Residencial'], ['Comercial', 'Comercial']]
-              .map(([val, lb]) => `<option value="${val}" ${(v.tipoLocacao || 'Residencial') === val ? 'selected' : ''}>${lb}</option>`).join('')}
-          </select>
-        </label>
-        ${campo('im-locadora', 'Locadora', v.locadora)}
-        ${campo('im-locataria', 'Locatária', v.locataria)}
-        ${campo('im-fiadora', 'Fiadora', v.fiadora, 'text', 'Não se aplica')}
-        <div class="row">${campo('im-cini', 'Início do contrato', v.contratoInicio, 'date')}${campo('im-cfim', 'Final do contrato', v.contratoFim, 'date')}</div>
-        ${campo('im-data', 'Data da vistoria', v.dataVistoria, 'date')}
-        ${campo('im-vist', 'Vistoriador', editando ? v.vistoriador : (v.vistoriador || (Auth.atual() && Auth.atual().nome) || ''))}
+      <main class="container form-item">
+        <section class="bloco"><h3>Identificação</h3>
+          ${campoSel('im-tipo', 'Tipo de vistoria', tt, [['entrada', 'Inicial — entrega da área locada ao locatário'], ['saida', 'Final — devolução da área locada à locadora'], ['pontual', 'Pontual — verificação na vigência do contrato']])}
+          <div class="row">
+            ${campo('im-codigo', 'Código do imóvel', v.codigoImovel, 'text', 'Ex.: RJM267')}
+            ${campo('im-arealocada', 'Área locada', v.areaLocada, 'text', 'Ex.: Kitnet 6')}
+          </div>
+          ${campo('im-end', 'Endereço do imóvel', v.endereco, 'text', 'Rua, nº, bairro, CEP, cidade/UF')}
+          ${campo('im-geo', 'Link do Google Maps ou latitude/longitude', v.geoLink, 'text', 'Cole o link ou -22.97, -46.99')}
+        </section>
+
+        <section class="bloco"><h3>Área locada</h3>
+          ${campoSel('im-locacao', 'Tipo de locação', v.tipoLocacao || 'Residencial', ['Residencial', 'Comercial'])}
+          ${campoLista('im-tipoarea', 'Tipo da área locada', v.tipoAreaLocada || v.tipologia, TIPOS_AREA_LOCADA, 'Ex.: Kitnet')}
+          <div class="row">
+            ${campo('im-area', 'Construção (m²)', v.areaConstruida, 'text', 'Ex.: 30m²')}
+            ${campo('im-terreno', 'Terreno (m²)', v.areaTerreno, 'text', 'Ex.: 30m²')}
+          </div>
+        </section>
+
+        <section class="bloco"><h3>Contrato e partes</h3>
+          ${campo('im-locadora', 'Locadora', v.locadora)}
+          ${campo('im-locataria', 'Locatária', v.locataria)}
+          ${campo('im-fiadora', 'Fiador(a)', v.fiadora, 'text', 'Não se aplica')}
+          <div class="row">
+            ${campo('im-cnum', 'Nº do contrato de locação', v.contratoNumero)}
+            ${campo('im-cdata', 'Data do contrato', v.contratoData, 'date')}
+          </div>
+          <div class="row">
+            ${campo('im-cini', 'Início do contrato', v.contratoInicio, 'date')}
+            ${campo('im-cfim', 'Final do contrato', v.contratoFim, 'date')}
+          </div>
+        </section>
+
+        <section class="bloco"><h3>Vistoria</h3>
+          <div class="row">
+            ${campo('im-data', 'Data da vistoria (de)', v.dataVistoria, 'date')}
+            ${campo('im-datafim', 'Data da vistoria (até)', v.dataVistoriaFim, 'date')}
+          </div>
+          ${campo('im-vist', 'Vistoriador', editando ? v.vistoriador : (v.vistoriador || meu.nome || ''))}
+          <div class="row">
+            ${campo('im-vtel', 'Telefone', v.vistoriadorTel, 'text', '11-3912-6411')}
+            ${campo('im-vcel', 'Celular', v.vistoriadorCel, 'text', '11-98408-3750')}
+          </div>
+          ${campo('im-vmail', 'E-mail do vistoriador', editando ? v.vistoriadorEmail : (v.vistoriadorEmail || meu.email || ''), 'text')}
+          ${campoArea('im-replocador', 'Representante do locador(a) na vistoria', v.repLocador, 2, 'ausente — ou nome, CPF, celular e e-mail')}
+          ${campoArea('im-replocataria', 'Representante do locatário(a) na vistoria', v.repLocatario, 2, 'ausente — ou nome, CPF, celular e e-mail')}
+          ${campo('im-cidade', 'Cidade (fecho do documento)', v.cidadeAssinatura, 'text', 'Ex.: Valinhos')}
+          ${campoArea('im-obs', 'Observações', v.observacoes, 3, 'Texto livre que aparece no resumo do termo')}
+        </section>
+
+        ${ANEXOS_IMOVEL.map(([chave, tit, ajuda, icone]) => `
+        <section class="bloco"><h3>${tit}</h3>
+          ${imgs[chave] ? `<div class="planta-prev"><img src="${imgs[chave]}"><button type="button" class="btn btn-danger-ghost btn-sm" data-img-del="${chave}">Remover</button></div>`
+                        : `<p class="muted">${ajuda}</p>`}
+          <input type="file" data-img-inp="${chave}" accept="image/*" hidden>
+          <button type="button" class="btn btn-ghost btn-block" data-img-add="${chave}">${icone} ${imgs[chave] ? 'Trocar imagem' : 'Anexar imagem'}</button>
+        </section>`).join('')}
+
         <button class="btn btn-primary btn-block btn-lg" id="im-salvar">${editando ? 'Salvar alterações' : 'Criar e iniciar'}</button>
       </main>`;
     bindBack();
-    document.getElementById('im-salvar').onclick = async () => {
-      const g = (id) => document.getElementById(id).value.trim();
-      const endereco = g('im-end');
-      if (!endereco) return toast('Informe o endereço');
-      const dataV = g('im-data');
-      const campos = {
-        tipoTermo: document.getElementById('im-tipo').value,
-        endereco, tipologia: g('im-tipologia'), areaConstruida: g('im-area'), tipoLocacao: g('im-locacao'),
-        locadora: g('im-locadora'), locataria: g('im-locataria'), fiadora: g('im-fiadora'),
-        contratoInicio: g('im-cini'), contratoFim: g('im-cfim'), dataVistoria: dataV, vistoriador: g('im-vist'),
-        empreendimento: endereco, cliente: g('im-locataria'), mesAnoRef: mesAnoDe(dataV),
+
+    root().querySelectorAll('[data-img-add]').forEach((b) => {
+      b.onclick = () => root().querySelector(`[data-img-inp="${b.dataset.imgAdd}"]`).click();
+    });
+    root().querySelectorAll('[data-img-inp]').forEach((inp) => {
+      inp.onchange = async (e) => {
+        if (!e.target.files.length) return;
+        capturar(); toast('Processando imagem...');
+        try { const urls = await ImageUtil.comprimirVarios([e.target.files[0]]); imgs[inp.dataset.imgInp] = urls[0]; render(); }
+        catch (err) { toast('Erro ao processar imagem'); }
+        e.target.value = '';
       };
+    });
+    root().querySelectorAll('[data-img-del]').forEach((b) => {
+      b.onclick = () => { capturar(); imgs[b.dataset.imgDel] = null; render(); };
+    });
+
+    document.getElementById('im-salvar').onclick = async () => {
+      const campos = capturar();
+      if (!campos.endereco) return toast('Informe o endereço');
       if (editando) { Object.assign(atual, campos); await persistir(); toast('Cabeçalho atualizado'); return nav('/v/' + atual.id); }
       const nova = {
         id: uid(), modo: 'imovel', empresaId: empresaAlvoId(), ...campos, status: 'em_andamento',
-        ambientes: [], resumo: { chavesTexto: '', energia: {}, agua: {}, gas: {} },
+        ambientes: [], resumo: { chaves: [], medidores: [] },
         assinaturas: { locadora: null, locataria: null, vistoriador: null, testemunha1: null, testemunha2: null },
         criadoEm: new Date().toISOString(),
       };
       await DB.salvar(nova); atual = nova; try { Sync.push(nova); } catch (e) {}
       toast('Vistoria criada'); nav('/v/' + nova.id + '/amb');
     };
+
+    // Lê o formulário inteiro. Também é usado antes de re-renderizar (planta),
+    // para não perder o que já foi digitado.
+    function capturar() {
+      const g = (id) => { const el = document.getElementById(id); return el ? el.value.trim() : ''; };
+      const dataV = g('im-data');
+      const tipoArea = g('im-tipoarea');
+      const c = {
+        tipoTermo: g('im-tipo'),
+        codigoImovel: g('im-codigo'), areaLocada: g('im-arealocada'),
+        endereco: g('im-end'), geoLink: g('im-geo'),
+        tipoLocacao: g('im-locacao'), tipoAreaLocada: tipoArea, tipologia: tipoArea,
+        areaConstruida: g('im-area'), areaTerreno: g('im-terreno'),
+        locadora: g('im-locadora'), locataria: g('im-locataria'), fiadora: g('im-fiadora'),
+        contratoNumero: g('im-cnum'), contratoData: g('im-cdata'),
+        contratoInicio: g('im-cini'), contratoFim: g('im-cfim'),
+        dataVistoria: dataV, dataVistoriaFim: g('im-datafim'),
+        vistoriador: g('im-vist'), vistoriadorTel: g('im-vtel'), vistoriadorCel: g('im-vcel'), vistoriadorEmail: g('im-vmail'),
+        repLocador: g('im-replocador'), repLocatario: g('im-replocataria'),
+        cidadeAssinatura: g('im-cidade'), observacoes: g('im-obs'),
+        fotoCapa: imgs.fotoCapa, mapaImagem: imgs.mapaImagem, plantaBaixa: imgs.plantaBaixa,
+        empreendimento: g('im-codigo') || g('im-end'), cliente: g('im-locataria'), mesAnoRef: mesAnoDe(dataV),
+      };
+      Object.assign(v, c);
+      return c;
+    }
+    };
+    render();
   }
 
   function telaHubImovel() {
@@ -1271,11 +1454,14 @@ const App = (() => {
     const nItens = ambs.reduce((s, a) => s + (a.itens || []).length, 0);
     const finalizada = atual.status === 'finalizada';
     const tipoLabel = TERMO_LABEL[atual.tipoTermo] || 'Vistoria';
-    root().innerHTML = `${barra(atual.endereco || 'Vistoria de imóvel', '/')}
+    const stI = estatisticasImovel(atual);
+    const titulo = [atual.codigoImovel, atual.areaLocada].filter(Boolean).join(' · ') || atual.endereco || 'Vistoria de imóvel';
+    root().innerHTML = `${barra(titulo, '/')}
       <main class="container">
         <div class="hub-head"><div class="muted">${esc(atual.locataria || '')} · ${esc(tipoLabel)}</div>
           <span class="badge ${finalizada ? 'badge-ok' : 'badge-prog'}">${finalizada ? 'Finalizada' : 'Em andamento'}</span></div>
-        <div class="resumo-mini"><div><b>${ambs.length}</b><span>ambientes</span></div><div><b>${nItens}</b><span>itens</span></div></div>
+        <div class="resumo-mini"><div><b>${ambs.length}</b><span>ambientes</span></div><div><b>${nItens}</b><span>itens</span></div>
+          <div><b>${stI.conforme}</b><span>conformes</span></div><div><b>${stI.naoConforme}</b><span>não conf.</span></div></div>
         <button class="btn btn-primary btn-block btn-xl" data-go="/v/${atual.id}/amb">🏠 Ambientes</button>
         <div class="hub-grid">
           <button class="card hub-tile" data-go="/v/${atual.id}/resumo">🔑<span>Resumo</span></button>
@@ -1302,16 +1488,22 @@ const App = (() => {
 
   function telaAmbientes() {
     const ambs = atual.ambientes || [];
+    const num = numerarImovel(atual);
     const cards = ambs
-      .map((a) => `
+      .map((a) => {
+        const si = num.sistemas.indexOf(a.sistema || 'GERAL') + 1;
+        const ai = ambs.filter((x) => (x.sistema || 'GERAL') === (a.sistema || 'GERAL')).indexOf(a) + 1;
+        return `
       <div class="card user-row" data-go="/v/${atual.id}/amb/${a.id}">
-        <div class="ur-info"><b>🏠 ${esc(a.nome)}</b><div class="muted">${(a.itens || []).length} item(ns)</div></div>
+        <div class="ur-info"><b>🏠 ${si}.${ai} ${esc(a.nome)}</b>
+          <div class="muted">${esc(a.sistema || 'GERAL')} · ${(a.itens || []).length} item(ns)</div></div>
         <span class="tag" style="--c:#1C4F9A">Abrir ›</span>
-      </div>`)
+      </div>`;
+      })
       .join('');
     root().innerHTML = `${barra('Ambientes', `/v/${atual.id}`)}
       <main class="container">
-        <p class="muted">Cada ambiente tem seus itens (piso, parede, etc.) com estado e fotos.</p>
+        <p class="muted">Cada ambiente pertence a um sistema construtivo e tem seus itens (piso, parede, etc.) com grau, conformidade e fotos.</p>
         <button class="btn btn-primary btn-block btn-lg" id="novo-amb">+ Novo ambiente</button>
         ${ambs.length ? cards : '<p class="muted center">Nenhum ambiente ainda.</p>'}
       </main>`;
@@ -1321,7 +1513,9 @@ const App = (() => {
       const nome = await pedirTexto('Nome do ambiente:', { titulo: 'Novo ambiente', placeholder: 'Ex.: Sala, Cozinha, Quarto 1' });
       if (!nome) return;
       atual.ambientes = atual.ambientes || [];
-      const a = { id: uid(), nome, itens: [] };
+      // Herda o sistema do último ambiente criado (quase sempre GERAL).
+      const ult = atual.ambientes[atual.ambientes.length - 1];
+      const a = { id: uid(), nome, sistema: (ult && ult.sistema) || 'GERAL', itens: [] };
       atual.ambientes.push(a);
       await persistir();
       nav('/v/' + atual.id + '/amb/' + a.id);
@@ -1331,19 +1525,23 @@ const App = (() => {
   function telaAmbiente(ambId) {
     const amb = (atual.ambientes || []).find((a) => a.id === ambId);
     if (!amb) { toast('Ambiente não encontrado'); return nav('/v/' + atual.id + '/amb'); }
+    const num = numerarImovel(atual);
     const linhas = (amb.itens || [])
       .map((it) => {
         const foto = (it.fotos && it.fotos[0]) || '';
+        const nc = it.conformidade === 'NaoConforme';
         return `
       <div class="sub-row" data-go="/v/${atual.id}/amb/${ambId}/item/${it.id}">
         ${foto ? `<img class="ir-foto" src="${foto}">` : '<div class="ir-foto vazio">—</div>'}
-        <div class="ir-info"><div class="ir-sub">${esc(it.nome)}</div><div class="muted">${esc((it.descricao || '').slice(0, 60))}</div></div>
+        <div class="ir-info"><div class="ir-sub">${esc(num.mapa[it.id] || '')} ${esc(it.nome)}</div>
+          <div class="muted">${nc ? '✕ Não conforme' + (it.responsavel ? ' · ' + esc(it.responsavel) : '') : '✓ Conforme'}${it.descricao ? ' · ' + esc(it.descricao.slice(0, 40)) : ''}</div></div>
         <span class="tag" style="--c:${corEstado(it.estado)}">${esc(it.estado || '—')}</span>
       </div>`;
       })
       .join('');
     root().innerHTML = `${barra(amb.nome, `/v/${atual.id}/amb`)}
       <main class="container">
+        ${campoSel('amb-sistema', 'Sistema construtivo', amb.sistema || 'GERAL', SISTEMAS_VRI)}
         <div class="hub-actions" style="margin-top:4px">
           <button class="btn btn-ghost btn-sm" id="amb-ren">Renomear</button>
           <button class="btn btn-danger-ghost btn-sm" id="amb-del">Excluir ambiente</button>
@@ -1354,6 +1552,9 @@ const App = (() => {
       </main>`;
     bindGo();
     bindBack();
+    document.getElementById('amb-sistema').onchange = async (e) => {
+      amb.sistema = e.target.value; await persistir(); telaAmbiente(ambId);
+    };
     document.getElementById('amb-ren').onclick = async () => {
       const n = await pedirTexto('Nome do ambiente:', { titulo: 'Renomear', valor: amb.nome });
       if (!n) return;
@@ -1370,20 +1571,30 @@ const App = (() => {
     const amb = (atual.ambientes || []).find((a) => a.id === ambId);
     if (!amb) { toast('Ambiente não encontrado'); return nav('/v/' + atual.id + '/amb'); }
     const existente = itemId ? (amb.itens || []).find((i) => i.id === itemId) : null;
-    const it = existente ? JSON.parse(JSON.stringify(existente)) : { id: uid(), nome: '', estado: 'Bom', descricao: '', fotos: [] };
+    const it = existente ? JSON.parse(JSON.stringify(existente))
+      : { id: uid(), nome: '', estado: 'Bom', conformidade: 'Conforme', responsavel: '', descricao: '', fotos: [] };
     const render = () => {
       const fotos = (it.fotos || [])
         .map((u, i) => `<div class="foto-thumb"><img src="${u}"><button class="foto-del" data-del="${i}">✕</button></div>`)
         .join('') || '<span class="muted">Sem foto.</span>';
+      const nc = it.conformidade === 'NaoConforme';
       root().innerHTML = `${barra(existente ? 'Editar item' : 'Novo item', `/v/${atual.id}/amb/${ambId}`)}
       <main class="container form-item">
-        <section class="bloco"><h3>${esc(amb.nome)}</h3></section>
+        <section class="bloco"><h3>${esc(amb.sistema || 'GERAL')} / ${esc(amb.nome)}</h3></section>
         <section class="bloco"><h3>Item</h3>
           <input class="modal-input" id="im-item-nome" list="itens-sug" value="${esc(it.nome)}" placeholder="Ex.: Piso, Parede, Tomada...">
           <datalist id="itens-sug">${ITENS_SUG.map((s) => `<option value="${esc(s)}">`).join('')}</datalist>
         </section>
-        <section class="bloco"><h3>Estado</h3>
+        <section class="bloco"><h3>Grau da condição</h3>
           <div class="chips" id="im-estado">${ESTADOS_IMOVEL.map(([e, c]) => `<button class="chip ${it.estado === e ? 'sel' : ''}" data-e="${e}" style="--c:${c}">${e}</button>`).join('')}</div>
+        </section>
+        <section class="bloco"><h3>Conformidade</h3>
+          <div class="chips" id="im-conf">
+            <button class="chip ${!nc ? 'sel' : ''}" data-c="Conforme" style="--c:#16a34a">✓ Conforme</button>
+            <button class="chip ${nc ? 'sel' : ''}" data-c="NaoConforme" style="--c:#dc2626">✕ Não Conforme</button>
+          </div>
+          ${nc ? `<span class="field-label">Responsabilidade</span>
+          <div class="chips" id="im-resp">${RESPONSAVEIS_VRI.map((rr) => `<button class="chip ${it.responsavel === rr ? 'sel' : ''}" data-r="${esc(rr)}" style="--c:#1C4F9A">${esc(rr)}</button>`).join('')}</div>` : ''}
         </section>
         <section class="bloco"><h3>Descrição</h3><textarea id="im-desc" rows="3" placeholder="Ex.: Cerâmico bege, com trincas no canto">${esc(it.descricao || '')}</textarea></section>
         <section class="bloco"><h3>Fotos</h3>
@@ -1399,6 +1610,16 @@ const App = (() => {
       bindBack();
       const capturar = () => { it.nome = document.getElementById('im-item-nome').value.trim(); it.descricao = document.getElementById('im-desc').value; };
       root().querySelectorAll('#im-estado .chip').forEach((c) => { c.onclick = () => { capturar(); it.estado = c.dataset.e; render(); }; });
+      root().querySelectorAll('#im-conf .chip').forEach((c) => {
+        c.onclick = () => {
+          capturar();
+          it.conformidade = c.dataset.c;
+          // Conforme não tem responsável; não conforme começa no proprietário.
+          it.responsavel = it.conformidade === 'NaoConforme' ? (it.responsavel || 'Proprietário') : '';
+          render();
+        };
+      });
+      root().querySelectorAll('#im-resp .chip').forEach((c) => { c.onclick = () => { capturar(); it.responsavel = c.dataset.r; render(); }; });
       root().querySelectorAll('[data-del]').forEach((b) => { b.onclick = () => { capturar(); it.fotos.splice(Number(b.dataset.del), 1); render(); }; });
       document.getElementById('im-addfoto').onclick = () => document.getElementById('im-inp').click();
       document.getElementById('im-inp').onchange = async (e) => {
@@ -1429,26 +1650,108 @@ const App = (() => {
   function telaResumoImovel() {
     atual.resumo = atual.resumo || {};
     const r = atual.resumo;
-    const bloco = (pref, titulo, obj) =>
-      `<section class="card"><h3>${titulo}</h3>${CONC_CAMPOS.map(([k, l]) => campo(pref + '_' + k, l, (obj && obj[k]) || '')).join('')}</section>`;
-    root().innerHTML = `${barra('Resumo da vistoria', `/v/${atual.id}`)}
-      <main class="container">
-        <section class="card"><h3>🔑 Chaves</h3>
-          <label class="field"><span>Chaves (uma por linha: quantidade - local)</span>
-            <textarea id="rs-chaves" rows="4" placeholder="1 - Porta da Sala&#10;1 - Portão social">${esc(r.chavesTexto || '')}</textarea>
-          </label>
+    let chaves = JSON.parse(JSON.stringify(r.chaves || []));
+    let medidores = JSON.parse(JSON.stringify(r.medidores || []));
+
+    const labelTipo = (t) => (MEDIDOR_TIPOS.find((x) => x[0] === t) || [, 'Medidor', '•'])[1];
+    const iconeTipo = (t) => (MEDIDOR_TIPOS.find((x) => x[0] === t) || [, , '•'])[2];
+    // Nº do medidor dentro do seu tipo (Energia 1, Energia 2, Água 1...).
+    const ordemNoTipo = (m, i) => medidores.slice(0, i + 1).filter((x) => x.tipo === m.tipo).length;
+
+    const render = () => {
+      const linhasChaves = chaves.map((c, i) => `
+        <div class="chave-row">
+          <input class="chave-qtd" data-ch-qtd="${i}" value="${esc(c.quantidade || '')}" inputmode="numeric" placeholder="1">
+          <input class="chave-desc" data-ch-desc="${i}" value="${esc(c.descricao || '')}" placeholder="Ex.: Chave do portão de entrada">
+          <button type="button" class="chave-del" data-ch-del="${i}">✕</button>
+        </div>`).join('');
+
+      const blocosMed = medidores.map((m, i) => {
+        const priv = m.origem === 'privativo';
+        const campos = MEDIDOR_CAMPOS
+          .filter(([, , escopo]) => escopo === 'sempre' || !priv) // AA1: privativo não abre concessionária/código
+          .map(([k, l]) => campo('md-' + i + '-' + k, l, m[k] || '')).join('');
+        return `
+        <section class="bloco medidor-bloco">
+          <div class="medidor-top">
+            <h3>${iconeTipo(m.tipo)} Medidor de ${labelTipo(m.tipo)} ${ordemNoTipo(m, i)}</h3>
+            <button type="button" class="btn btn-danger-ghost btn-sm" data-md-del="${i}">Remover</button>
+          </div>
+          ${campoSel('md-' + i + '-origem', 'Tipo do medidor', m.origem || 'concessionaria',
+            [['concessionaria', 'Concessionária'], ['privativo', 'Medidor privado interno dedicado à área locada']])}
+          ${priv ? '<p class="muted" style="margin:-6px 0 12px">Medidor privativo: sem concessionária e sem código de cliente.</p>' : ''}
+          ${campos}
+        </section>`;
+      }).join('');
+
+      root().innerHTML = `${barra('Resumo da vistoria', `/v/${atual.id}`)}
+      <main class="container form-item">
+        <section class="bloco"><h3>🔑 Chaves do imóvel</h3>
+          <p class="muted">Quantidade e local de cada chave entregue.</p>
+          <div class="chave-head"><span>Qtd.</span><span>Local da chave</span><span></span></div>
+          ${linhasChaves || '<p class="muted center">Nenhuma chave lançada.</p>'}
+          <button type="button" class="btn btn-ghost btn-block btn-sm" id="ch-add">+ Adicionar chave</button>
         </section>
-        ${bloco('en', '⚡ Padrão de energia', r.energia || {})}
-        ${bloco('ag', '💧 Padrão de água', r.agua || {})}
-        ${bloco('gs', '🔥 Padrão de gás', r.gas || {})}
+
+        <h2 class="section-title">Medidores</h2>
+        <p class="muted">Sem medidor de um tipo? Não adicione — o termo informa <b>N/A</b> automaticamente.</p>
+        ${blocosMed}
+        <section class="bloco"><h3>Adicionar medidor</h3>
+          <div class="row">
+            ${MEDIDOR_TIPOS.map(([k, l, ic]) => `<button type="button" class="btn btn-ghost btn-sm" data-md-add="${k}">${ic} ${l}</button>`).join('')}
+          </div>
+        </section>
+
         <div class="acoes-fixas"><button class="btn btn-ok btn-lg" id="rs-salvar">Salvar</button></div>
       </main>`;
-    bindBack();
-    document.getElementById('rs-salvar').onclick = async () => {
-      const col = (pref) => { const o = {}; CONC_CAMPOS.forEach(([k]) => (o[k] = document.getElementById(pref + '_' + k).value.trim())); return o; };
-      atual.resumo = { chavesTexto: document.getElementById('rs-chaves').value, energia: col('en'), agua: col('ag'), gas: col('gs') };
-      await persistir(); toast('Resumo salvo'); nav('/v/' + atual.id);
+      bindBack();
+
+      // Lê o que está na tela antes de qualquer re-render, para não perder digitação.
+      const capturar = () => {
+        chaves.forEach((c, i) => {
+          const q = document.querySelector(`[data-ch-qtd="${i}"]`);
+          const d = document.querySelector(`[data-ch-desc="${i}"]`);
+          if (q) c.quantidade = q.value.trim();
+          if (d) c.descricao = d.value.trim();
+        });
+        medidores.forEach((m, i) => {
+          const o = document.getElementById('md-' + i + '-origem');
+          if (o) m.origem = o.value;
+          MEDIDOR_CAMPOS.forEach(([k]) => {
+            const el = document.getElementById('md-' + i + '-' + k);
+            if (el) m[k] = el.value.trim();
+          });
+        });
+      };
+
+      document.getElementById('ch-add').onclick = () => { capturar(); chaves.push({ id: uid(), quantidade: '1', descricao: '' }); render(); };
+      root().querySelectorAll('[data-ch-del]').forEach((b) => (b.onclick = () => { capturar(); chaves.splice(Number(b.dataset.chDel), 1); render(); }));
+      root().querySelectorAll('[data-md-add]').forEach((b) => (b.onclick = () => {
+        capturar();
+        medidores.push({ id: uid(), tipo: b.dataset.mdAdd, origem: 'concessionaria', concessionaria: '', codigo: '', numero: '', leitura: '', classificacao: '', situacao: '' });
+        render();
+      }));
+      root().querySelectorAll('[data-md-del]').forEach((b) => (b.onclick = async () => {
+        if (!(await confirmar('Remover este medidor?', { titulo: 'Remover medidor', okLabel: 'Remover', perigo: true }))) return;
+        capturar(); medidores.splice(Number(b.dataset.mdDel), 1); render();
+      }));
+      // Trocar concessionária <-> privativo redesenha o bloco (AA1).
+      medidores.forEach((m, i) => {
+        const o = document.getElementById('md-' + i + '-origem');
+        if (o) o.onchange = () => { capturar(); render(); };
+      });
+
+      document.getElementById('rs-salvar').onclick = async () => {
+        capturar();
+        atual.resumo = {
+          chaves: chaves.filter((c) => (c.descricao || '').trim()),
+          medidores,
+          chavesTexto: chaves.filter((c) => (c.descricao || '').trim()).map((c) => `${c.quantidade || '1'} - ${c.descricao}`).join('\n'),
+        };
+        await persistir(); toast('Resumo salvo'); nav('/v/' + atual.id);
+      };
     };
+    render();
   }
 
   function telaAssinaturasImovel() {
@@ -1457,13 +1760,15 @@ const App = (() => {
     const blocos = [['locadora', 'Locadora'], ['locataria', 'Locatária'], ['vistoriador', 'Vistoriador'], ['testemunha1', 'Testemunha 1'], ['testemunha2', 'Testemunha 2']];
     root().innerHTML = `${barra('Assinaturas', `/v/${atual.id}`)}
       <main class="container">
-        <p class="ciencia">As partes declaram estar cientes e assinam o presente Termo de Vistoria.</p>
+        <p class="ciencia">${esc((typeof MODELO_VRI !== 'undefined' && MODELO_VRI.cienciaInLoco) || 'As partes declaram estar cientes e assinam o presente Termo de Vistoria.')}</p>
         ${blocos.map(([k, t]) => {
           const s = a[k] || {};
+          // Pré-preenche com o que já foi informado no cabeçalho da vistoria.
+          const padrao = k === 'vistoriador' ? atual.vistoriador : k === 'locadora' ? atual.locadora : k === 'locataria' ? atual.locataria : '';
           return `
           <h3 class="section-title">${t}</h3>
-          ${campo('as-' + k + '-nome', 'Nome', s.nome || (k === 'vistoriador' ? atual.vistoriador : ''))}
-          ${campo('as-' + k + '-doc', 'CPF/documento (opcional)', s.documento)}
+          ${campo('as-' + k + '-nome', 'Nome', s.nome || padrao)}
+          ${campo('as-' + k + '-doc', 'CPF', s.documento, 'text', '000.000.000-00')}
           <span class="field-label">Assinatura</span>
           <div class="sign-wrap"><canvas id="cv-${k}" class="sign-canvas"></canvas></div>
           <button class="btn btn-ghost btn-sm" data-limpar="${k}">Limpar</button>
@@ -1494,7 +1799,7 @@ const App = (() => {
     }
     toast('Gerando PDF...');
     try {
-      await PDFLaudo.gerarImovel(atual, { ...brandingEmpresa() });
+      await PDFLaudo.gerarImovel(atual, { ...brandingEmpresa(), numerarImovel, estatisticasImovel });
     } catch (e) {
       console.error(e);
       toast('Erro ao gerar PDF: ' + ((e && e.message) || ''));

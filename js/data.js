@@ -310,3 +310,128 @@ const MODELO_LAUDO = {
     { titulo: 'SISTEMA PREVENÇÃO E COMBATE A INCÊNDIO', itens: ['SDA', 'Válvulas de Governo e Alarme (VGAs)', 'Bombas', 'Portas corta-fogo (PFCs)', 'Sprinklers', 'Alarmes de Incêndio'] },
   ],
 };
+
+/* =========================================================================
+ * MODELO_VRI — Conteúdo-padrão do TERMO DE VISTORIA de imóvel locado (VRI).
+ * Segue o modelo aprovado pela VRI Negócios e Participações: nota de
+ * confidencialidade, objetivo, parâmetros de grau/conformidade, sistemas
+ * construtivos e o texto jurídico da página de assinaturas in loco.
+ * ========================================================================= */
+const MODELO_VRI = {
+  // Tipos de termo: rótulo da capa e do corpo do documento.
+  tiposTermo: {
+    entrada: {
+      titulo: 'TERMO DE VISTORIA INICIAL',
+      subtitulo: 'ENTREGA DA ÁREA LOCADA AO LOCATÁRIO(A)',
+      rotuloResumo: 'Inicial (entrega da área locada ao locatário(a))',
+      objetivo:
+        'Este trabalho tem como objetivo constatar como a ÁREA LOCADA está sendo entregue ' +
+        'pela LOCADORA à LOCATÁRIA.',
+    },
+    saida: {
+      titulo: 'TERMO DE VISTORIA FINAL',
+      subtitulo: 'DEVOLUÇÃO DA ÁREA LOCADA À LOCADORA',
+      rotuloResumo: 'Final (devolução da área locada à locadora)',
+      objetivo:
+        'Este trabalho tem como objetivo constatar como a ÁREA LOCADA está sendo devolvida ' +
+        'pela LOCATÁRIA à LOCADORA.',
+    },
+    pontual: {
+      titulo: 'TERMO DE VISTORIA PONTUAL',
+      subtitulo: 'VERIFICAÇÃO DA ÁREA LOCADA NA VIGÊNCIA DO CONTRATO',
+      rotuloResumo: 'Pontual (verificação na vigência do contrato)',
+      objetivo:
+        'Este trabalho tem como objetivo constatar o estado de conservação e de uso da ÁREA ' +
+        'LOCADA durante a vigência do contrato de locação.',
+    },
+  },
+
+  tituloConfidencialidade: 'NOTA DE CONFIDENCIALIDADE',
+  confidencialidade: [
+    'Este documento contém informações confidenciais e protegidas pela Lei Geral de Proteção de Dados (LGPD).',
+    'Qualquer reprodução total ou parcial, compartilhamento ou uso impróprio deste conteúdo sem autorização é expressamente proibido.',
+  ],
+
+  tituloObjetivo: 'OBJETIVO DA VISTORIA',
+
+  tituloParametros:
+    'PARÂMETROS DE AVALIAÇÃO DO GRAU DA CONDIÇÃO EM QUE O ITEM VISTORIADO SE ENCONTRA ' +
+    '(ou DO GRAU DE RISCO EM QUE O ITEM VISTORIADO SE ENCONTRA)',
+  // Texto exatamente como no modelo aprovado (inclusive a variação de redação
+  // entre as linhas — não normalizar).
+  graus: [
+    { nome: 'NOVO', desc: 'nunca foi utilizado (primeiro uso) / se grau de risco >> MÍNIMO' },
+    { nome: 'BOM', desc: 'apresenta pouco desgaste / se grau de risco >> MÉDIO' },
+    { nome: 'REGULAR', desc: 'apresenta sinais de desgastes aparentes >> eliminar' },
+    { nome: 'RUIM', desc: 'apresenta grandes sinais de deterioração >> CRÍTICO' },
+  ],
+
+  tituloConformidade: 'CONFORMIDADE QUE O ITEM VISTORIADO SE ENCONTRA',
+  conformidades: [
+    { nome: 'CONFORME', desc: 'item está funcional' },
+    { nome: 'NÃO CONFORME', desc: 'Item não está funcional' },
+  ],
+
+  exemplosAvaliacao: [
+    'Exemplo de uma avaliação combinada 1: luminária é classificada como NOVA (primeiro uso), mas não está funcionando (NÃO CONFORME).',
+    'Exemplo de uma avaliação combinada 2: na vistoria inicial a porta está classificada como BOM, mas na vistoria de saída do locatário a porta está classifica como RUIM, gerando uma classificação de NÃO CONFORME.',
+  ],
+
+  tituloSistemas: 'SISTEMAS CONSTRUTIVOS INSPECIONADOS',
+  // Sistemas construtivos que podem ser inspecionados na área locada.
+  sistemas: [
+    { nome: 'GERAL', desc: 'toda a área locada e suas benfeitorias, instalações e equipamentos pertencentes ao LOCADOR.' },
+    { nome: 'CIVIL', desc: 'estrutura, alvenaria, revestimentos, pisos, forros, esquadrias e cobertura da área locada.' },
+    { nome: 'ELÉTRICO', desc: 'entrada de energia, quadros, circuitos, tomadas, interruptores e iluminação da área locada.' },
+    { nome: 'ÁREA FRIA', desc: 'áreas molhadas da área locada: cozinha, banheiros, área de serviço, hidráulica e esgoto.' },
+    { nome: 'PREVENÇÃO E COMBATE INCÊNDIO', desc: 'extintores, sinalização, iluminação de emergência e rotas de fuga da área locada.' },
+  ],
+  // Complemento que aparece após o primeiro sistema, como no modelo.
+  sistemasAlternativas: '(ou Civil ou Elétrico ou Área Fria ou Prevenção e Combate Incêndio)',
+
+  tituloResumo: 'RESUMO DA VISTORIA, DO IMÓVEL, DA ÁREA LOCADA E DO CONTRATO',
+  legendaGeo: 'Colocar aqui o link do endereço do imóvel no google e/ou latitude longitude',
+  tituloPlanta: 'PLANTA BAIXA DO IMÓVEL / ÁREA LOCADA',
+
+  tituloFotografico: 'RELATÓRIO FOTOGRÁFICO',
+  subtituloFotografico: 'VISTORIA',
+  tituloChaves: 'Chave do imóvel',
+  colunasChaves: ['Quantidade de chave', 'Local da chave'],
+
+  tituloNaoConformidades: 'RESUMO DE NÃO CONFORMIDADES',
+  colunasNaoConformidades: ['CÓD', 'ÁREA/AMB.', 'SUBÁREA/ITEM', 'GRAU', 'CONFORMIDADE', 'RESPONSABILIDADE', 'PÁG.'],
+
+  responsaveis: ['Proprietário', 'Locatário', 'Ambos'],
+
+  tituloAssinaturas: 'ASSINATURAS IN LOCO',
+  cienciaInLoco:
+    'Declaro, para os devidos fins, que acompanhei a vistoria técnica in loco e tomei ciência ' +
+    'das constatações registradas neste relatório.',
+
+  // Cláusulas exclusivas do TERMO DE VISTORIA INICIAL (comentário AA4).
+  clausulasIniciais: [
+    'A LOCATÁRIA terá o prazo de 15 (quinze) dias, contados a partir desta data, para, em querendo, ' +
+      'apresentar contestação dos itens constantes deste termo. A aludida contestação deverá ser ' +
+      'apresentada por escrito à LOCADORA. Transcorrido o prazo de 15 (quinze) dias, sem que haja a ' +
+      'apresentação de contestação, presumir-se-á que a LOCATÁRIA aceitou todos os dados constantes ' +
+      'deste {TERMO}.',
+    'A LOCATÁRIA declara para todos os fins de direito, que recebeu o imóvel, de acordo com o descrito ' +
+      'neste {TERMO}, se comprometendo a devolvê-lo da mesma forma, ressalvada ' +
+      'qualquer deterioração advinda do uso normal do imóvel, conforme estabelece o Artigo 23, inciso ' +
+      'III da lei nº 8.245 de 18 de outubro de 1991.',
+  ],
+
+  // {CONTRATO} e {DATA_CONTRATO} são substituídos na geração do PDF.
+  clausulaContrato:
+    'O presente {TERMO} faz parte integrante do CONTRATO DE LOCAÇÃO {CONTRATO}, datado de ' +
+    '{DATA_CONTRATO}, a partir da data da sua assinatura.',
+
+  clausulaVias:
+    'Sendo assim, as partes assinam o presente {TERMO} em 02 (duas) vias, de igual forma e teor, para ' +
+    'que surta os seus regulares e jurídicos efeitos, na presença das 02 (duas) testemunhas abaixo ou, ' +
+    'alternativamente, em 1 (uma) via digital podendo, neste caso, se utilizar processo de certificação ' +
+    'disponibilizado pela Infraestrutura de Chaves Públicas – ICP-Brasil, ou por meio de outra plataforma ' +
+    'de assinatura eletrônica utilizados como meio de comprovação de autoria e integridade de documentos ' +
+    'em forma eletrônica, produzindo todos os seus efeitos em relação aos signatários, conforme parágrafo ' +
+    '1º do artigo 10º da Medida Provisória 2.200-2, de 24 de agosto de 2001, e artigo 219, do Código Civil.',
+};

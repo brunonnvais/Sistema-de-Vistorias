@@ -433,3 +433,26 @@ section.card { margin-bottom: 14px; }
 
 .gf-preview { display: flex; gap: 6px; margin-bottom: 12px; }
 .gf-preview img { width: 64px; height: 64px; object-fit: cover; border-radius: 8px; border: 1px solid var(--linha); }
+
+/* ------------------- termo de vistoria de imóvel (VRI) ------------------ */
+.chave-head {
+  display: grid; grid-template-columns: 70px 1fr 40px; gap: 8px;
+  font-size: .75rem; font-weight: 700; color: var(--muted);
+  text-transform: uppercase; letter-spacing: .04em; margin: 10px 0 4px;
+}
+.chave-row { display: grid; grid-template-columns: 70px 1fr 40px; gap: 8px; margin-bottom: 8px; }
+.chave-row input { min-height: 44px; padding: 8px 10px; }
+.chave-qtd { text-align: center; }
+.chave-del {
+  min-height: 44px; border: 1.5px solid var(--linha); border-radius: 10px;
+  background: #fff; color: #dc2626; font-size: 1rem; cursor: pointer; padding: 0;
+}
+.medidor-bloco { border-left: 3px solid var(--azul2); }
+.medidor-top { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.medidor-top h3 { margin: 0 0 10px; }
+.planta-prev { margin-bottom: 10px; }
+.planta-prev img {
+  width: 100%; max-height: 240px; object-fit: contain;
+  border: 1px solid var(--linha); border-radius: 10px; background: #fff; display: block;
+}
+.planta-prev .btn { margin-top: 8px; }
