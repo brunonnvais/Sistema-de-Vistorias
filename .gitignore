@@ -14,3 +14,6 @@ Thumbs.db
 *.tmp
 out.txt
 result.txt
+
+# Export de dados (contem dados reais e fotos)
+backup-vistoria-vs/
