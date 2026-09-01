@@ -318,32 +318,104 @@ const MODELO_LAUDO = {
  * construtivos e o texto jurídico da página de assinaturas in loco.
  * ========================================================================= */
 const MODELO_VRI = {
-  // Tipos de termo: rótulo da capa e do corpo do documento.
+  /* ---------------------------------------------------------------------
+   * Tipos de vistoria. Cada tipo tem comportamento próprio, definido nas
+   * "Orientações Gerais" do Antonio Augusto e na reunião (BLOCO 1):
+   *   conformidadePadrao — como o item nasce (o oposto é a exceção)
+   *   responsavelPadrao  — quem responde quando é NÃO CONFORME
+   *   escala             — 'conservacao' (Novo/Bom/Regular/Ruim),
+   *                        'risco' (Crítico/Médio/Mínimo) ou 'nenhuma'
+   *   responsaveis       — opções de responsabilidade oferecidas
+   * A escala é configurável por empresa na tela de Configuração do termo.
+   * ------------------------------------------------------------------- */
   tiposTermo: {
-    entrada: {
+    inicial: {
+      ordem: 1,
+      nome: 'Inicial',
       titulo: 'TERMO DE VISTORIA INICIAL',
       subtitulo: 'ENTREGA DA ÁREA LOCADA AO LOCATÁRIO(A)',
       rotuloResumo: 'Inicial (entrega da área locada ao locatário(a))',
-      objetivo:
-        'Este trabalho tem como objetivo constatar como a ÁREA LOCADA está sendo entregue ' +
-        'pela LOCADORA à LOCATÁRIA.',
+      rotuloApp: 'Inicial — entrega da área locada ao locatário',
+      objetivo: 'Este trabalho tem como objetivo constatar como a ÁREA LOCADA está sendo entregue pela LOCADORA à LOCATÁRIA.',
+      conformidadePadrao: 'Conforme',
+      responsavelPadrao: 'Proprietário',
+      responsaveis: ['Proprietário', 'Locatário'],
+      escala: 'conservacao',
+      temTextoFinal: true,
     },
-    saida: {
+    intermediaria: {
+      ordem: 2,
+      nome: 'Intermediária',
+      titulo: 'TERMO DE VISTORIA INTERMEDIÁRIA',
+      subtitulo: 'VISTORIA DE NÃO CONFORMIDADE',
+      rotuloResumo: 'Intermediária (identificação de não conformidades na vigência do contrato)',
+      rotuloApp: 'Intermediária / Periódica — identificar não conformidades',
+      objetivo: 'Este trabalho tem como objetivo identificar eventuais não conformidades na ÁREA LOCADA, sejam de responsabilidade da LOCATÁRIA ou da LOCADORA.',
+      conformidadePadrao: 'NaoConforme',
+      responsavelPadrao: 'Locatário',
+      responsaveis: ['Locatário', 'Proprietário'],
+      escala: 'risco',
+      temTextoFinal: false,
+    },
+    final: {
+      ordem: 3,
+      nome: 'Final',
       titulo: 'TERMO DE VISTORIA FINAL',
-      subtitulo: 'DEVOLUÇÃO DA ÁREA LOCADA À LOCADORA',
+      subtitulo: 'ENTREGA DA ÁREA LOCADA DA LOCATÁRIA AO LOCADOR',
       rotuloResumo: 'Final (devolução da área locada à locadora)',
-      objetivo:
-        'Este trabalho tem como objetivo constatar como a ÁREA LOCADA está sendo devolvida ' +
-        'pela LOCATÁRIA à LOCADORA.',
+      rotuloApp: 'Final — devolução da área locada à locadora',
+      objetivo: 'Este trabalho tem como objetivo constatar como a ÁREA LOCADA está sendo recebida pela LOCADORA da LOCATÁRIA.',
+      conformidadePadrao: 'NaoConforme',
+      responsavelPadrao: 'Locatário',
+      responsaveis: ['Locatário', 'Proprietário'],
+      // BLOCO 1 pede Novo/Bom/Regular/Ruim; as Orientações dispensam escala.
+      // Fica configurável na tela de Configuração do termo.
+      escala: 'conservacao',
+      temTextoFinal: true,
+      comparativa: true, // traz os itens da vistoria inicial para o antes x depois
     },
-    pontual: {
-      titulo: 'TERMO DE VISTORIA PONTUAL',
-      subtitulo: 'VERIFICAÇÃO DA ÁREA LOCADA NA VIGÊNCIA DO CONTRATO',
-      rotuloResumo: 'Pontual (verificação na vigência do contrato)',
-      objetivo:
-        'Este trabalho tem como objetivo constatar o estado de conservação e de uso da ÁREA ' +
-        'LOCADA durante a vigência do contrato de locação.',
+    obra: {
+      ordem: 4,
+      nome: 'Obra / Reforma',
+      titulo: 'TERMO DE VISTORIA DE OBRA / REFORMA',
+      subtitulo: 'ENTREGA DA OBRA AO PROPRIETÁRIO',
+      rotuloResumo: 'Obra / Reforma (recebimento da obra pelo contratante)',
+      rotuloApp: 'Obra / Reforma — recebimento da obra pelo contratante',
+      objetivo: 'Este trabalho tem como objetivo constatar como uma reforma/obra está sendo recebida pelo contratante/proprietário da contratada e identificar eventuais não conformidades, sejam de responsabilidade da contratada ou do contratante/proprietário.',
+      conformidadePadrao: 'NaoConforme',
+      responsavelPadrao: 'Contratada',
+      responsaveis: ['Contratada', 'Proprietário'],
+      escala: 'nenhuma',
+      temTextoFinal: true,
     },
+  },
+
+  // Tipos antigos -> novos, para não perder vistorias já criadas.
+  aliasTipos: { entrada: 'inicial', saida: 'final', pontual: 'intermediaria', periodica: 'intermediaria' },
+
+  /* ------------------------------ escalas ------------------------------ */
+  escalas: {
+    conservacao: {
+      rotulo: 'Grau da condição',
+      titulo: 'PARÂMETROS DE AVALIAÇÃO DO GRAU DA CONDIÇÃO EM QUE O ITEM VISTORIADO SE ENCONTRA (ou DO GRAU DE RISCO EM QUE O ITEM VISTORIADO SE ENCONTRA)',
+      // Texto exatamente como no modelo aprovado — não normalizar a redação.
+      valores: [
+        { nome: 'NOVO', chave: 'Novo', cor: '#16a34a', desc: 'nunca foi utilizado (primeiro uso) / se grau de risco >> MÍNIMO' },
+        { nome: 'BOM', chave: 'Bom', cor: '#22a06b', desc: 'apresenta pouco desgaste / se grau de risco >> MÉDIO' },
+        { nome: 'REGULAR', chave: 'Regular', cor: '#d97706', desc: 'apresenta sinais de desgastes aparentes >> eliminar' },
+        { nome: 'RUIM', chave: 'Ruim', cor: '#dc2626', desc: 'apresenta grandes sinais de deterioração >> CRÍTICO' },
+      ],
+    },
+    risco: {
+      rotulo: 'Grau de risco',
+      titulo: 'PARÂMETROS DE AVALIAÇÃO DO GRAU DE RISCO DA NÃO CONFORMIDADE',
+      valores: [
+        { nome: 'CRÍTICO', chave: 'Critico', cor: '#dc2626', desc: 'exige correção imediata — risco à segurança, à saúde ou ao patrimônio' },
+        { nome: 'MÉDIO', chave: 'Medio', cor: '#d97706', desc: 'exige correção programada — pode evoluir para crítico se não tratado' },
+        { nome: 'MÍNIMO', chave: 'Minimo', cor: '#16a34a', desc: 'correção programável — sem risco imediato' },
+      ],
+    },
+    nenhuma: { rotulo: '', titulo: '', valores: [] },
   },
 
   tituloConfidencialidade: 'NOTA DE CONFIDENCIALIDADE',
@@ -351,20 +423,10 @@ const MODELO_VRI = {
     'Este documento contém informações confidenciais e protegidas pela Lei Geral de Proteção de Dados (LGPD).',
     'Qualquer reprodução total ou parcial, compartilhamento ou uso impróprio deste conteúdo sem autorização é expressamente proibido.',
   ],
+  // Versão curta, para o rodapé de todas as páginas.
+  confidencialidadeRodape: 'Documento confidencial protegido pela LGPD — reprodução ou compartilhamento sem autorização é proibido.',
 
   tituloObjetivo: 'OBJETIVO DA VISTORIA',
-
-  tituloParametros:
-    'PARÂMETROS DE AVALIAÇÃO DO GRAU DA CONDIÇÃO EM QUE O ITEM VISTORIADO SE ENCONTRA ' +
-    '(ou DO GRAU DE RISCO EM QUE O ITEM VISTORIADO SE ENCONTRA)',
-  // Texto exatamente como no modelo aprovado (inclusive a variação de redação
-  // entre as linhas — não normalizar).
-  graus: [
-    { nome: 'NOVO', desc: 'nunca foi utilizado (primeiro uso) / se grau de risco >> MÍNIMO' },
-    { nome: 'BOM', desc: 'apresenta pouco desgaste / se grau de risco >> MÉDIO' },
-    { nome: 'REGULAR', desc: 'apresenta sinais de desgastes aparentes >> eliminar' },
-    { nome: 'RUIM', desc: 'apresenta grandes sinais de deterioração >> CRÍTICO' },
-  ],
 
   tituloConformidade: 'CONFORMIDADE QUE O ITEM VISTORIADO SE ENCONTRA',
   conformidades: [
@@ -378,16 +440,16 @@ const MODELO_VRI = {
   ],
 
   tituloSistemas: 'SISTEMAS CONSTRUTIVOS INSPECIONADOS',
-  // Sistemas construtivos que podem ser inspecionados na área locada.
+  // Cinco sistemas; o usuário escolhe quais vistoriar na abertura da vistoria
+  // e o relatório traz apenas os escolhidos.
   sistemas: [
     { nome: 'GERAL', desc: 'toda a área locada e suas benfeitorias, instalações e equipamentos pertencentes ao LOCADOR.' },
     { nome: 'CIVIL', desc: 'estrutura, alvenaria, revestimentos, pisos, forros, esquadrias e cobertura da área locada.' },
     { nome: 'ELÉTRICO', desc: 'entrada de energia, quadros, circuitos, tomadas, interruptores e iluminação da área locada.' },
-    { nome: 'ÁREA FRIA', desc: 'áreas molhadas da área locada: cozinha, banheiros, área de serviço, hidráulica e esgoto.' },
-    { nome: 'PREVENÇÃO E COMBATE INCÊNDIO', desc: 'extintores, sinalização, iluminação de emergência e rotas de fuga da área locada.' },
+    { nome: 'HIDRÁULICO', desc: 'água fria e quente, esgoto, louças, metais, reservatórios e drenagem da área locada.' },
+    { nome: 'PREVENÇÃO E COMBATE A INCÊNDIO', desc: 'extintores, hidrantes, sinalização, iluminação de emergência e rotas de fuga da área locada.' },
   ],
-  // Complemento que aparece após o primeiro sistema, como no modelo.
-  sistemasAlternativas: '(ou Civil ou Elétrico ou Área Fria ou Prevenção e Combate Incêndio)',
+  sistemasAlternativas: '(ou Civil ou Elétrico ou Hidráulico ou Prevenção e Combate a Incêndio)',
 
   tituloResumo: 'RESUMO DA VISTORIA, DO IMÓVEL, DA ÁREA LOCADA E DO CONTRATO',
   legendaGeo: 'Colocar aqui o link do endereço do imóvel no google e/ou latitude longitude',
@@ -401,27 +463,31 @@ const MODELO_VRI = {
   tituloNaoConformidades: 'RESUMO DE NÃO CONFORMIDADES',
   colunasNaoConformidades: ['CÓD', 'ÁREA/AMB.', 'SUBÁREA/ITEM', 'GRAU', 'CONFORMIDADE', 'RESPONSABILIDADE', 'PÁG.'],
 
-  responsaveis: ['Proprietário', 'Locatário', 'Ambos'],
-
   tituloAssinaturas: 'ASSINATURAS IN LOCO',
   cienciaInLoco:
     'Declaro, para os devidos fins, que acompanhei a vistoria técnica in loco e tomei ciência ' +
     'das constatações registradas neste relatório.',
 
-  // Cláusulas exclusivas do TERMO DE VISTORIA INICIAL (comentário AA4).
-  clausulasIniciais: [
-    'A LOCATÁRIA terá o prazo de 15 (quinze) dias, contados a partir desta data, para, em querendo, ' +
-      'apresentar contestação dos itens constantes deste termo. A aludida contestação deverá ser ' +
-      'apresentada por escrito à LOCADORA. Transcorrido o prazo de 15 (quinze) dias, sem que haja a ' +
-      'apresentação de contestação, presumir-se-á que a LOCATÁRIA aceitou todos os dados constantes ' +
-      'deste {TERMO}.',
-    'A LOCATÁRIA declara para todos os fins de direito, que recebeu o imóvel, de acordo com o descrito ' +
-      'neste {TERMO}, se comprometendo a devolvê-lo da mesma forma, ressalvada ' +
-      'qualquer deterioração advinda do uso normal do imóvel, conforme estabelece o Artigo 23, inciso ' +
-      'III da lei nº 8.245 de 18 de outubro de 1991.',
-  ],
+  /* --------------------- texto final por tipo de vistoria ---------------
+   * Editável na tela de Configuração do termo. {TERMO}, {CONTRATO} e
+   * {DATA_CONTRATO} são substituídos na geração do PDF.
+   * ------------------------------------------------------------------- */
+  textoFinal: {
+    inicial: [
+      'A LOCATÁRIA terá o prazo de 15 (quinze) dias, contados a partir desta data, para, em querendo, apresentar contestação dos itens constantes deste termo. A aludida contestação deverá ser apresentada por escrito à LOCADORA. Transcorrido o prazo de 15 (quinze) dias, sem que haja a apresentação de contestação, presumir-se-á que a LOCATÁRIA aceitou todos os dados constantes deste {TERMO}.',
+      'A LOCATÁRIA declara para todos os fins de direito, que recebeu o imóvel, de acordo com o descrito neste {TERMO}, se comprometendo a devolvê-lo da mesma forma, ressalvada qualquer deterioração advinda do uso normal do imóvel, conforme estabelece o Artigo 23, inciso III da lei nº 8.245 de 18 de outubro de 1991.',
+    ],
+    intermediaria: [],
+    final: [
+      'A LOCADORA declara, para todos os fins de direito, que recebeu o imóvel da LOCATÁRIA no estado descrito neste {TERMO}, ressalvadas as não conformidades apontadas, cuja responsabilidade e prazo de correção constam do resumo deste termo.',
+      'As não conformidades de responsabilidade da LOCATÁRIA deverão ser corrigidas no prazo acordado entre as partes, permanecendo os encargos locatícios durante o período de correção, conforme estabelece o Artigo 23, inciso III da lei nº 8.245 de 18 de outubro de 1991.',
+    ],
+    obra: [
+      'O CONTRATANTE declara, para todos os fins de direito, que recebeu a reforma/obra da CONTRATADA no estado descrito neste {TERMO}, ressalvadas as não conformidades apontadas.',
+      'As não conformidades de responsabilidade da CONTRATADA deverão ser corrigidas no prazo acordado entre as partes, sem prejuízo das garantias legais e contratuais aplicáveis.',
+    ],
+  },
 
-  // {CONTRATO} e {DATA_CONTRATO} são substituídos na geração do PDF.
   clausulaContrato:
     'O presente {TERMO} faz parte integrante do CONTRATO DE LOCAÇÃO {CONTRATO}, datado de ' +
     '{DATA_CONTRATO}, a partir da data da sua assinatura.',

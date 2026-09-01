@@ -1340,15 +1340,28 @@ const PDFLaudo = (() => {
     const empNome = (helpers && helpers.empresaNome) || 'VRI';
     const MOD = (typeof MODELO_VRI !== 'undefined') ? MODELO_VRI : null;
 
-    const tipoKey = (v.tipoTermo === 'saida' || v.tipoTermo === 'final') ? 'saida'
-      : v.tipoTermo === 'pontual' ? 'pontual' : 'entrada';
-    const tipoInfo = (MOD && MOD.tiposTermo[tipoKey]) || { titulo: 'TERMO DE VISTORIA', subtitulo: '', rotuloResumo: '', objetivo: '' };
-    const ehInicial = tipoKey === 'entrada';
+    const tipoInfo = (helpers && helpers.infoTipo)
+      || (MOD && MOD.tiposTermo[v.tipoTermo])
+      || { chave: 'inicial', titulo: 'TERMO DE VISTORIA', subtitulo: '', rotuloResumo: '', objetivo: '' };
+    const tipoKey = tipoInfo.chave || 'inicial';
+    // Escala em vigor (conservação, risco ou nenhuma) e cláusulas do tipo.
+    const escala = (helpers && helpers.escala) || { id: 'conservacao', rotulo: '', titulo: '', valores: [] };
+    const clausulas = (helpers && helpers.textoFinal) || [];
 
     const num = (helpers && helpers.numerarImovel) ? helpers.numerarImovel(v) : { mapa: {}, sistemas: ['GERAL'] };
     const st = (helpers && helpers.estatisticasImovel) ? helpers.estatisticasImovel(v)
-      : { total: 0, conforme: 0, naoConforme: 0, Novo: 0, Bom: 0, Regular: 0, Ruim: 0 };
+      : { total: 0, conforme: 0, naoConforme: 0, porClasse: {}, escala };
+    // Unidades avaliadas: cada foto conta como um item (decisão da reunião).
+    const unidades = (helpers && helpers.unidadesImovel) ? helpers.unidadesImovel(v) : [];
     const pc = (n) => (st.total ? Math.round((n / st.total) * 100) : 0);
+    const corDe = (chave) => {
+      const x = escala.valores.find((e) => e.chave === chave);
+      return x ? hex(x.cor) : COR.cinzaMed;
+    };
+    const rotuloDe = (chave) => {
+      const x = escala.valores.find((e) => e.chave === chave);
+      return x ? x.nome : (chave || '');
+    };
 
     let y = TOPO;
     const paginaItem = {};
@@ -1363,7 +1376,6 @@ const PDFLaudo = (() => {
       return dd + '/' + mm + '/' + String(d.getFullYear()).slice(-2);
     };
     const val = (x) => { const t = (x == null ? '' : String(x)).trim(); return t || 'N/A'; };
-    const corGrau = (e) => e === 'Novo' ? COR.verde : e === 'Bom' ? [34, 160, 107] : e === 'Regular' ? COR.amarelo : e === 'Ruim' ? COR.vermelho : COR.cinzaMed;
     const periodo = () => {
       const a = fmt(v.dataVistoria);
       if (!a) return '';
@@ -1478,13 +1490,22 @@ const PDFLaudo = (() => {
     for (const amb of v.ambientes || []) {
       for (const it of amb.itens || []) {
         const arr = [];
-        for (const u of it.fotos || []) { const r = await rast(u); if (r) arr.push(r); }
+        for (const f of it.fotos || []) {
+          const r = await rast(_url(f));
+          if (r) arr.push({
+            img: r,
+            conformidade: (f && f.conformidade) || it.conformidade,
+            responsavel: (f && f.responsavel) || it.responsavel || '',
+            classificacao: (f && f.classificacao) || it.classificacao || it.estado || '',
+            descricao: (f && f.descricao) || '',
+          });
+        }
         fotosItem[it.id] = arr;
       }
     }
     const primeiraFoto = () => {
       for (const amb of v.ambientes || []) for (const it of amb.itens || []) {
-        if ((fotosItem[it.id] || []).length) return fotosItem[it.id][0];
+        if ((fotosItem[it.id] || []).length) return fotosItem[it.id][0].img;
       }
       return null;
     };
@@ -1540,13 +1561,15 @@ const PDFLaudo = (() => {
     y += 2;
 
     /* ============ PARÂMETROS + CONFORMIDADE ============ */
-    secao((MOD && MOD.tituloParametros) || 'PARÂMETROS DE AVALIAÇÃO', 11);
-    tabela(
-      [{ w: 34, label: '', align: 'center' }, { w: LARG - 34, label: '' }],
-      ((MOD && MOD.graus) || []).map((g) => [
-        { t: g.nome, bold: true, cor: COR.branco, fill: corGrau(g.nome.charAt(0) + g.nome.slice(1).toLowerCase()) },
-        g.desc,
-      ]), { semHeader: true, fonte: 9 });
+    if (escala.valores.length) {
+      secao(escala.titulo || 'PARÂMETROS DE AVALIAÇÃO', 11);
+      tabela(
+        [{ w: 34, label: '', align: 'center' }, { w: LARG - 34, label: '' }],
+        escala.valores.map((g) => [
+          { t: g.nome, bold: true, cor: COR.branco, fill: hex(g.cor) },
+          g.desc,
+        ]), { semHeader: true, fonte: 9 });
+    }
 
     secao((MOD && MOD.tituloConformidade) || 'CONFORMIDADE', 11);
     tabela(
@@ -1556,13 +1579,18 @@ const PDFLaudo = (() => {
         c.desc,
       ]), { semHeader: true, fonte: 9 });
 
-    ((MOD && MOD.exemplosAvaliacao) || []).forEach((t) => paragrafo(t, 9.5, 5));
+    // Os exemplos combinados citam NOVA/BOM/RUIM: só fazem sentido na escala
+    // de conservação (inicial/final), não na de risco.
+    if (escala.id === 'conservacao') ((MOD && MOD.exemplosAvaliacao) || []).forEach((t) => paragrafo(t, 9.5, 5));
     y += 2;
 
     /* ============ SISTEMAS CONSTRUTIVOS ============ */
     secao((MOD && MOD.tituloSistemas) || 'SISTEMAS CONSTRUTIVOS INSPECIONADOS', 11);
     const sistemasDoc = (MOD && MOD.sistemas) || [];
-    const usados = num.sistemas.length ? num.sistemas : ['GERAL'];
+    const escolhidos = (helpers && helpers.sistemas) || v.sistemas || [];
+    // Só entram no relatório os sistemas escolhidos que têm ambiente lançado.
+    const usados = (escolhidos.length ? escolhidos.filter((x) => num.sistemas.includes(x)) : num.sistemas);
+    if (!usados.length) usados.push(num.sistemas[0] || 'GERAL');
     usados.forEach((nome, i) => {
       const info = sistemasDoc.find((x) => x.nome === nome) || { nome, desc: '' };
       const extra = (i === 0 && MOD && MOD.sistemasAlternativas) ? ' ' + MOD.sistemasAlternativas : '';
@@ -1707,70 +1735,118 @@ const PDFLaudo = (() => {
       });
     });
 
-    const cardW = (LARG - 6) / 2;
-    const fotoH = cardW * 0.75;
-    const MAX_DESC = 8;
+    const GAP = 6;
+    const cardW = (LARG - GAP) / 2;
+    const MAX_DESC = 6;
 
-    function linhasCard(it) {
-      const tit = 'Item ' + (num.mapa[it.id] || '') + ' – ' + capital(it._sistema) + ' / ' + (it._amb || '') + ' / ' + (it.nome || '');
-      doc.setFont('helvetica', 'bold'); doc.setFontSize(8);
-      const t = doc.splitTextToSize(tit, cardW - 4);
-      doc.setFont('helvetica', 'normal'); doc.setFontSize(7.5);
-      const d = it.descricao ? doc.splitTextToSize('Descrição: ' + it.descricao, cardW - 4).slice(0, MAX_DESC) : [];
-      return { titulo: t, desc: d };
-    }
-    function alturaCard(it) {
-      const l = linhasCard(it);
-      return l.titulo.length * 3.9 + 3 + 6 + 1 + fotoH + 2 + (l.desc.length ? l.desc.length * 3.5 + 2 : 0) + 5;
-    }
-    function desenharCard(it, x, yy) {
-      const l = linhasCard(it);
-      let cy = yy;
-      // faixa com o título do item
-      const hT = l.titulo.length * 3.9 + 3;
-      doc.setFillColor(...COR.azul); doc.rect(x, cy, cardW, hT, 'F');
-      doc.setFont('helvetica', 'bold'); doc.setFontSize(8); doc.setTextColor(...COR.branco);
-      l.titulo.forEach((ln, i) => doc.text(ln, x + 2, cy + 4.2 + i * 3.9));
-      cy += hT;
-      // grau + conformidade (com responsabilidade entre parênteses)
-      const nc = it.conformidade === 'NaoConforme';
-      doc.setFont('helvetica', 'bold'); doc.setFontSize(8.5);
-      doc.setTextColor(...corGrau(it.estado));
-      const grau = (it.estado || '').toUpperCase();
-      doc.text(grau, x + 2, cy + 4.5);
-      const wG = doc.getTextWidth(grau);
+    // Linha "GRAU  CONFORME/NÃO CONFORME (Responsável)" de uma foto/item.
+    function desenharAvaliacao(x, yy, larg, aval) {
+      const nc = aval.conformidade === 'NaoConforme';
+      let cx = x + 1.5;
+      doc.setFont('helvetica', 'bold'); doc.setFontSize(7.5);
+      const rot = rotuloDe(aval.classificacao);
+      if (rot) {
+        doc.setTextColor(...corDe(aval.classificacao));
+        doc.text(rot, cx, yy + 4);
+        cx += doc.getTextWidth(rot) + 3;
+      }
       doc.setTextColor(...(nc ? COR.vermelho : COR.verde));
-      const conf = nc ? 'NÃO CONFORME' + (it.responsavel ? ' (' + it.responsavel + ')' : '') : 'CONFORME';
-      doc.text(doc.splitTextToSize(conf, cardW - wG - 8)[0], x + wG + 6, cy + 4.5);
-      cy += 6 + 1;
-      // foto — encaixada na moldura sem distorcer
-      const img = (fotosItem[it.id] || [])[0];
-      doc.setFillColor(...COR.cinzaClaro); doc.rect(x, cy, cardW, fotoH, 'F');
-      if (img) {
-        const { w, h } = imagemAjustada(img, cardW, fotoH);
-        try { doc.addImage(img.data, img.fmt, x + (cardW - w) / 2, cy + (fotoH - h) / 2, w, h, undefined, 'FAST'); } catch (e) {}
-      } else {
+      const conf = nc ? 'NÃO CONFORME' + (aval.responsavel ? ' (' + aval.responsavel + ')' : '') : 'CONFORME';
+      doc.text(doc.splitTextToSize(conf, Math.max(larg - (cx - x) - 2, 10))[0], cx, yy + 4);
+    }
+
+    function tituloItem(it) {
+      return 'Item ' + (num.mapa[it.id] || '') + ' – ' + capital(it._sistema) + ' / ' + (it._amb || '') + ' / ' + (it.nome || '');
+    }
+    // Um bloco por item: largura total quando tem 2+ fotos, meia quando não.
+    function medirBloco(it, larg) {
+      const fotos = fotosItem[it.id] || [];
+      const n = Math.max(fotos.length, 1);
+      doc.setFont('helvetica', 'bold'); doc.setFontSize(8);
+      const tit = doc.splitTextToSize(tituloItem(it), larg - 4);
+      const colW = (larg - (n - 1) * 3) / n;
+      const fotoH = Math.min(colW * 0.75, 62);
+      doc.setFont('helvetica', 'normal'); doc.setFontSize(7);
+      // altura da maior legenda entre as fotos da linha
+      let hLegenda = 0;
+      (fotos.length ? fotos : [null]).forEach((f) => {
+        const txt = (f && f.descricao) || (fotos.length ? '' : (it.descricao || ''));
+        const ls = txt ? doc.splitTextToSize(txt, colW - 2).slice(0, MAX_DESC).length : 0;
+        hLegenda = Math.max(hLegenda, ls * 3.2);
+      });
+      // observação do item entra abaixo das fotos quando há mais de uma
+      doc.setFontSize(7.5);
+      const obs = (fotos.length > 1 && it.descricao) ? doc.splitTextToSize('Observação: ' + it.descricao, larg - 4).slice(0, MAX_DESC) : [];
+      const hTit = tit.length * 3.9 + 3;
+      return { tit, hTit, n, colW, fotoH, hLegenda, obs, larg,
+        total: hTit + 1 + fotoH + 1 + 5 + (hLegenda ? hLegenda + 1 : 0) + (obs.length ? obs.length * 3.6 + 2 : 0) + 5 };
+    }
+    function desenharBloco(it, x, yy, m) {
+      const fotos = fotosItem[it.id] || [];
+      let cy = yy;
+      doc.setFillColor(...COR.azul); doc.rect(x, cy, m.larg, m.hTit, 'F');
+      doc.setFont('helvetica', 'bold'); doc.setFontSize(8); doc.setTextColor(...COR.branco);
+      m.tit.forEach((ln, i) => doc.text(ln, x + 2, cy + 4.2 + i * 3.9));
+      cy += m.hTit + 1;
+
+      if (!fotos.length) {
+        // Item sem foto: a moldura vira o registro da avaliação do item.
+        doc.setFillColor(...COR.cinzaClaro); doc.rect(x, cy, m.larg, m.fotoH, 'F');
         doc.setFont('helvetica', 'normal'); doc.setFontSize(8); doc.setTextColor(...COR.cinzaMed);
-        doc.text('sem foto', x + cardW / 2, cy + fotoH / 2, { align: 'center' });
+        doc.text('sem foto', x + m.larg / 2, cy + m.fotoH / 2, { align: 'center' });
+        doc.setDrawColor(...COR.cinzaClaro); doc.setLineWidth(0.2); doc.rect(x, cy, m.larg, m.fotoH, 'S');
+        cy += m.fotoH + 1;
+        desenharAvaliacao(x, cy, m.larg, it);
+        cy += 5;
+        if (it.descricao) {
+          doc.setFont('helvetica', 'normal'); doc.setFontSize(7); doc.setTextColor(...COR.preto);
+          doc.splitTextToSize(it.descricao, m.larg - 2).slice(0, MAX_DESC)
+            .forEach((ln, i) => doc.text(ln, x + 1.5, cy + 2.6 + i * 3.2));
+        }
+        return;
       }
-      doc.setDrawColor(...COR.cinzaClaro); doc.setLineWidth(0.2); doc.rect(x, cy, cardW, fotoH, 'S');
-      cy += fotoH + 2;
-      // descrição
-      if (l.desc.length) {
+
+      fotos.forEach((f, i) => {
+        const fx = x + i * (m.colW + 3);
+        doc.setFillColor(...COR.cinzaClaro); doc.rect(fx, cy, m.colW, m.fotoH, 'F');
+        const { w, h } = imagemAjustada(f.img, m.colW, m.fotoH);
+        try { doc.addImage(f.img.data, f.img.fmt, fx + (m.colW - w) / 2, cy + (m.fotoH - h) / 2, w, h, undefined, 'FAST'); } catch (e) {}
+        doc.setDrawColor(...COR.cinzaClaro); doc.setLineWidth(0.2); doc.rect(fx, cy, m.colW, m.fotoH, 'S');
+        desenharAvaliacao(fx, cy + m.fotoH + 1, m.colW, f);
+        if (f.descricao) {
+          doc.setFont('helvetica', 'normal'); doc.setFontSize(7); doc.setTextColor(...COR.preto);
+          doc.splitTextToSize(f.descricao, m.colW - 2).slice(0, MAX_DESC)
+            .forEach((ln, j) => doc.text(ln, fx + 1.5, cy + m.fotoH + 1 + 5 + 2.6 + j * 3.2));
+        }
+      });
+      cy += m.fotoH + 1 + 5 + (m.hLegenda ? m.hLegenda + 1 : 0);
+      if (m.obs.length) {
         doc.setFont('helvetica', 'normal'); doc.setFontSize(7.5); doc.setTextColor(...COR.preto);
-        l.desc.forEach((ln, i) => doc.text(ln, x + 2, cy + 3 + i * 3.5));
+        m.obs.forEach((ln, i) => doc.text(ln, x + 1.5, cy + 3 + i * 3.6));
       }
     }
 
-    for (let i = 0; i < todosItens.length; i += 2) {
-      const par = todosItens.slice(i, i + 2);
-      const h = Math.max.apply(null, par.map(alturaCard));
-      garantir(h);
-      par.forEach((it, c) => {
-        desenharCard(it, M + c * (cardW + 6), y);
-        paginaItem[it.id] = doc.getNumberOfPages();
-      });
-      y += h;
+    // Itens com até 1 foto vão 2 por linha; com 2+ fotos ocupam a linha toda.
+    const fila = todosItens.slice();
+    while (fila.length) {
+      const a = fila.shift();
+      const nA = (fotosItem[a.id] || []).length;
+      let par = null;
+      if (nA <= 1 && fila.length && (fotosItem[fila[0].id] || []).length <= 1) par = fila.shift();
+      if (par) {
+        const mA = medirBloco(a, cardW);
+        const mB = medirBloco(par, cardW);
+        const h = Math.max(mA.total, mB.total);
+        garantir(h);
+        desenharBloco(a, M, y, mA); paginaItem[a.id] = doc.getNumberOfPages();
+        desenharBloco(par, M + cardW + GAP, y, mB); paginaItem[par.id] = doc.getNumberOfPages();
+        y += h;
+      } else {
+        const m = medirBloco(a, nA > 1 ? LARG : cardW);
+        garantir(m.total);
+        desenharBloco(a, M, y, m); paginaItem[a.id] = doc.getNumberOfPages();
+        y += m.total;
+      }
     }
 
     /* ============ RESUMO DE NÃO CONFORMIDADES ============ */
@@ -1782,31 +1858,35 @@ const PDFLaudo = (() => {
     garantir(6);
     doc.text('CONFORME = ' + st.conforme + ' (' + pc(st.conforme) + '%) / NÃO CONFORME = ' + st.naoConforme + ' (' + pc(st.naoConforme) + '%)', M, y + 3);
     y += 6;
-    garantir(6);
-    doc.text(['Novo', 'Bom', 'Regular', 'Ruim']
-      .map((g) => g.toUpperCase() + ' ' + (st[g] || 0) + ' (' + pc(st[g] || 0) + '%)').join(' / '), M, y + 3);
-    y += 9;
+    // Distribuição pela escala do tipo; some quando o tipo não tem escala.
+    if (escala.valores.length) {
+      garantir(6);
+      doc.setFont('helvetica', 'normal'); doc.setFontSize(10); doc.setTextColor(...COR.preto);
+      const linha = escala.valores
+        .map((e) => e.nome + ' ' + ((st.porClasse || {})[e.chave] || 0) + ' (' + pc((st.porClasse || {})[e.chave] || 0) + '%)')
+        .join(' / ');
+      doc.splitTextToSize(linha, LARG).forEach((ln) => { garantir(5); doc.text(ln, M, y + 3); y += 5; });
+    }
+    y += 4;
 
     const rotNC = (MOD && MOD.colunasNaoConformidades) || ['CÓD', 'ÁREA/AMB.', 'SUBÁREA/ITEM', 'GRAU', 'CONFORMIDADE', 'RESPONSABILIDADE', 'PÁG.'];
     const wNC = [17, 30, 36, 19, 28, 34, 14];
     const colsNC = rotNC.map((label, i) => ({ w: wNC[i], label, align: i === 0 || i === 3 || i === 4 || i === 6 ? 'center' : 'left' }));
     usados.forEach((sistema) => {
-      const ncs = [];
-      (v.ambientes || []).filter((amb) => (amb.sistema || 'GERAL') === sistema).forEach((amb) => {
-        (amb.itens || []).forEach((it) => { if (it.conformidade === 'NaoConforme') ncs.push({ it, amb }); });
-      });
+      // Uma linha por UNIDADE avaliada (foto), como conta o resumo estatístico.
+      const ncs = unidades.filter((u) => (u.amb.sistema || 'GERAL') === sistema && u.conformidade === 'NaoConforme');
       garantir(24);
       doc.setFont('helvetica', 'bold'); doc.setFontSize(10.5); doc.setTextColor(...COR.preto);
       doc.text('Sistema ' + sistema, M, y + 4); y += 8;
       if (!ncs.length) { paragrafo('Nenhuma não conformidade registrada neste sistema.', 9.5, 5, COR.cinza); return; }
-      tabela(colsNC, ncs.map(({ it, amb }) => [
-        { t: num.mapa[it.id] || '' },
-        amb.nome || '',
-        it.nome || '',
-        it.estado || '',
+      tabela(colsNC, ncs.map((u) => [
+        { t: num.mapa[u.it.id] || '' },
+        u.amb.nome || '',
+        u.it.nome || '',
+        rotuloDe(u.classificacao),
         { t: 'Não', bold: true, cor: COR.vermelho },
-        it.responsavel || '',
-        { t: paginaItem[it.id] ? String(paginaItem[it.id]) : '' },
+        u.responsavel || '',
+        { t: paginaItem[u.it.id] ? String(paginaItem[u.it.id]) : '' },
       ]), { fonte: 7.5 });
     });
 
@@ -1823,7 +1903,8 @@ const PDFLaudo = (() => {
       .replace(/\{CONTRATO\}/g, v.contratoNumero || 'XXXXXXX')
       .replace(/\{DATA_CONTRATO\}/g, fmt(v.contratoData) || 'xx/xx/xxxx');
     // AA4: estas cláusulas são exclusivas do TERMO DE VISTORIA INICIAL.
-    if (ehInicial) ((MOD && MOD.clausulasIniciais) || []).forEach((t) => paragrafo(sub(t), 10, 5.3));
+    // Cláusulas do tipo de vistoria, configuráveis por empresa.
+    clausulas.forEach((t) => paragrafo(sub(t), 10, 5.3));
     if (MOD && MOD.clausulaContrato) paragrafo(sub(MOD.clausulaContrato), 10, 5.3);
     if (MOD && MOD.clausulaVias) paragrafo(sub(MOD.clausulaVias), 10, 5.3);
 
@@ -1884,10 +1965,16 @@ const PDFLaudo = (() => {
 
     /* ---- rodapés ---- */
     const total = doc.getNumberOfPages();
+    const notaRodape = (MOD && MOD.confidencialidadeRodape) || '';
     for (let i = 1; i <= total; i++) {
       doc.setPage(i);
+      // Nota de confidencialidade no rodapé de todas as páginas.
+      if (notaRodape) {
+        doc.setFont('helvetica', 'normal'); doc.setFontSize(6); doc.setTextColor(...COR.cinzaMed);
+        doc.text(doc.splitTextToSize(notaRodape, LARG)[0], M, 287);
+      }
       doc.setFont('helvetica', 'normal'); doc.setFontSize(7.5); doc.setTextColor(...COR.cinzaMed);
-      doc.text(String(i), A4.w / 2, 291, { align: 'center' });
+      doc.text(String(i), A4.w / 2, 292, { align: 'center' });
     }
     const nome = (v.codigoImovel || v.endereco || v.empreendimento || 'termo').replace(/[^\w]+/g, '_').toLowerCase().slice(0, 40);
     doc.save(`laudo_${nome}.pdf`);

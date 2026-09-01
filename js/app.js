@@ -4,7 +4,7 @@
  * ========================================================================= */
 
 const App = (() => {
-  const APP_VERSION = 'v54'; // marcador de versão (aparece no rodapé da home)
+  const APP_VERSION = 'v55'; // marcador de versão (aparece no rodapé da home)
   const root = () => document.getElementById('app');
   let atual = null; // vistoria carregada em memória
 
@@ -297,6 +297,10 @@ const App = (() => {
 
     if (partes.length === 0) return telaHome();
     if (partes[0] === 'nova') return modoImovel() ? telaFormImovel() : telaFormVistoria();
+    if (partes[0] === 'config-termo') {
+      if (!modoImovel() || !Auth.pode('gerenciar_usuarios')) return telaHome();
+      return telaConfigTermo();
+    }
     if (partes[0] === 'locais') return telaLocais();
     if (partes[0] === 'local') return telaLocalForm(partes[1] || null);
     // Rotas de administração (somente admin/dev)
@@ -352,6 +356,7 @@ const App = (() => {
       const sub = partes[2];
       // MODO IMÓVEL (VRI): fluxo próprio, isolado do predial
       if (atual.modo === 'imovel') {
+        await carregarCfgVRI();
         migrarImovel(atual);
         if (!sub) return telaHubImovel();
         if (sub === 'cabecalho') return telaFormImovel(atual);
@@ -479,7 +484,7 @@ const App = (() => {
           <div class="vist-card-top">
             <strong>${esc([v.codigoImovel, v.areaLocada].filter(Boolean).join(' · ') || v.endereco || v.empreendimento || 'Imóvel')}</strong>${badge}
           </div>
-          <div class="muted">${esc(v.locataria || v.cliente || '')} · ${esc(TERMO_LABEL[v.tipoTermo] || 'Termo de Vistoria')}</div>
+          <div class="muted">${esc(v.locataria || v.cliente || '')} · ${esc(TERMO_LABEL_DE(v))}</div>
           <div class="vist-card-stats"><span>${(v.ambientes || []).length} ambientes</span><span>${(v.ambientes || []).reduce((n, a) => n + (a.itens || []).length, 0)} itens</span></div>
         </button>`;
         }
@@ -1207,20 +1212,18 @@ const App = (() => {
   }
 
   /* ======================= MODO IMÓVEL (VRI) ========================= */
-  const ESTADOS_IMOVEL = [['Novo', '#16a34a'], ['Bom', '#22a06b'], ['Regular', '#d97706'], ['Ruim', '#dc2626']];
-  const TERMO_LABEL = { entrada: 'Termo de Vistoria Inicial', saida: 'Termo de Vistoria Final', pontual: 'Termo de Vistoria Pontual', inicial: 'Termo de Vistoria Inicial', final: 'Termo de Vistoria Final' };
-  const corEstado = (e) => (ESTADOS_IMOVEL.find((x) => x[0] === e) || [, '#9aa5b1'])[1];
+  const MV = () => (typeof MODELO_VRI !== 'undefined' ? MODELO_VRI : null);
   const ITENS_SUG = ['Piso', 'Rodapé', 'Parede', 'Pintura', 'Teto / forro', 'Porta', 'Fechadura', 'Janela', 'Vidro', 'Tomada', 'Interruptor', 'Luminária', 'Lâmpada', 'Pia', 'Torneira', 'Vaso sanitário', 'Box', 'Chuveiro', 'Armário', 'Bancada', 'Telhado', 'Muro', 'Portão', 'Grade', 'Vista Geral'];
-  // Sistemas construtivos da área locada (numeração 1.x.x do relatório fotográfico).
-  const SISTEMAS_VRI = (typeof MODELO_VRI !== 'undefined' ? MODELO_VRI.sistemas.map((s) => s.nome) : ['GERAL']);
-  const RESPONSAVEIS_VRI = (typeof MODELO_VRI !== 'undefined' ? MODELO_VRI.responsaveis : ['Proprietário', 'Locatário', 'Ambos']);
+  const TIPOS_AREA_LOCADA = ['Kitnet', 'Casa', 'Apartamento', 'Sobrado', 'Sala comercial', 'Loja', 'Balcão', 'Indústria', 'Galpão', 'Barracão', 'Terreno', 'Vaga de garagem'];
+  const MAX_FOTOS_ITEM = 5; // até 5 fotos por item, lado a lado no relatório
+
   // Anexos de imagem do termo: [chave, título, texto de ajuda, ícone].
   const ANEXOS_IMOVEL = [
     ['fotoCapa', 'Foto de capa', 'Sem foto de capa. Se não anexar, o termo usa a primeira foto da vistoria.', '🏠'],
     ['mapaImagem', 'Mapa da localização', 'Sem imagem do mapa. Opcional — entra junto do link do Google Maps.', '🗺️'],
-    ['plantaBaixa', 'Planta baixa do imóvel / área locada', 'Sem planta anexada. Opcional — entra na seção "Planta baixa" do termo.', '📐'],
+    ['plantaBaixa', 'Planta baixa do imóvel / área locada', 'Sem planta anexada. Opcional — entra em página própria do termo.', '📐'],
   ];
-  const TIPOS_AREA_LOCADA = ['Kitnet', 'Casa', 'Apartamento', 'Sobrado', 'Sala comercial', 'Loja', 'Galpão', 'Barracão', 'Terreno', 'Vaga de garagem'];
+
   const MEDIDOR_TIPOS = [['energia', 'Energia', '⚡'], ['agua', 'Água', '💧'], ['gas', 'Gás', '🔥']];
   // Campos de um medidor. 'concessionaria' e 'codigo' só se aplicam quando o
   // medidor é da concessionária — em medidor privativo eles nem aparecem.
@@ -1228,13 +1231,108 @@ const App = (() => {
     ['numero', 'Nº do medidor', 'sempre'], ['leitura', 'Leitura na data da vistoria', 'sempre'],
     ['classificacao', 'Classificação', 'sempre'], ['situacao', 'Situação', 'sempre']];
 
-  /* Normaliza uma vistoria de imóvel para o formato novo (chaves em lista,
-   * medidores em lista, sistema por ambiente). Roda ao abrir a vistoria, sem
-   * perder nada do que já foi coletado no formato antigo. */
+  /* -------------------- tipos de vistoria e escalas -------------------- */
+  // Normaliza o tipo gravado na vistoria (aceita os nomes antigos).
+  function tipoChave(v) {
+    const bruto = (v && (v.tipoTermo || v.tipo)) || 'inicial';
+    const mv = MV();
+    if (mv && mv.tiposTermo[bruto]) return bruto;
+    const alias = mv && mv.aliasTipos && mv.aliasTipos[bruto];
+    return alias || 'inicial';
+  }
+  const TIPOS_VRI = () => {
+    const mv = MV();
+    if (!mv) return [];
+    return Object.keys(mv.tiposTermo)
+      .map((k) => ({ chave: k, ...mv.tiposTermo[k] }))
+      .sort((a, b) => a.ordem - b.ordem);
+  };
+  const TERMO_LABEL_DE = (chaveOuVistoria) => {
+    const k = typeof chaveOuVistoria === 'string' ? tipoChave({ tipoTermo: chaveOuVistoria }) : tipoChave(chaveOuVistoria);
+    const mv = MV();
+    return (mv && mv.tiposTermo[k] && ('Termo de Vistoria ' + mv.tiposTermo[k].nome)) || 'Termo de Vistoria';
+  };
+
+  /* Configuração do termo por empresa: sobrepõe o padrão do MODELO_VRI.
+   * Guardada em empresas.config_vistoria (Supabase) e espelhada no aparelho
+   * para funcionar offline. */
+  let configVRI = null;
+  const chaveCfgLocal = () => 'vs_cfg_termo_' + (empresaAlvoId() || 'default');
+  function cfgVRI() {
+    if (configVRI) return configVRI;
+    try { configVRI = JSON.parse(localStorage.getItem(chaveCfgLocal()) || '{}'); }
+    catch (e) { configVRI = {}; }
+    return configVRI;
+  }
+  function setCfgVRI(cfg) {
+    configVRI = cfg || {};
+    try { localStorage.setItem(chaveCfgLocal(), JSON.stringify(configVRI)); } catch (e) {}
+  }
+  async function carregarCfgVRI() {
+    const id = empresaAlvoId();
+    if (!id || !navigator.onLine) return cfgVRI();
+    try {
+      const { data } = await Auth.client().from('empresas').select('config_vistoria').eq('id', id).single();
+      if (data && data.config_vistoria) setCfgVRI(data.config_vistoria);
+    } catch (e) { /* offline ou coluna ainda não criada: segue com o padrão */ }
+    return cfgVRI();
+  }
+  async function salvarCfgVRI(cfg) {
+    setCfgVRI(cfg);
+    try { await Auth.client().from('empresas').update({ config_vistoria: cfg }).eq('id', empresaAlvoId()); }
+    catch (e) { toast('Salvo neste aparelho; sincroniza quando a nuvem responder'); }
+  }
+
+  // Tipo com a configuração da empresa já aplicada.
+  function infoTipo(vOuChave) {
+    const k = typeof vOuChave === 'string' ? vOuChave : tipoChave(vOuChave);
+    const mv = MV();
+    const base = (mv && mv.tiposTermo[k]) || {};
+    const over = (cfgVRI().tipos || {})[k] || {};
+    return { chave: k, ...base, ...over };
+  }
+  // Escala em vigor para a vistoria: lista de {nome, chave, cor, desc}.
+  function escalaDe(vOuChave) {
+    const mv = MV();
+    const info = infoTipo(vOuChave);
+    const esc = (mv && mv.escalas[info.escala]) || { rotulo: '', valores: [] };
+    return { id: info.escala, rotulo: esc.rotulo, titulo: esc.titulo, valores: esc.valores || [] };
+  }
+  const corClassificacao = (vOuChave, chave) => {
+    const v = escalaDe(vOuChave).valores.find((x) => x.chave === chave);
+    return (v && v.cor) || '#9aa5b1';
+  };
+  const rotuloClassificacao = (vOuChave, chave) => {
+    const v = escalaDe(vOuChave).valores.find((x) => x.chave === chave);
+    return (v && v.nome) || chave || '';
+  };
+  const responsaveisDe = (vOuChave) => infoTipo(vOuChave).responsaveis || ['Proprietário', 'Locatário'];
+  // Sistemas construtivos escolhidos na abertura da vistoria.
+  const sistemasDaVistoria = (v) => (v && v.sistemas && v.sistemas.length) ? v.sistemas : ['GERAL'];
+  const TODOS_SISTEMAS = () => ((MV() && MV().sistemas) || [{ nome: 'GERAL' }]).map((x) => x.nome);
+  // Texto final (cláusulas) do tipo, já considerando a configuração da empresa.
+  function textoFinalDe(vOuChave) {
+    const k = typeof vOuChave === 'string' ? vOuChave : tipoChave(vOuChave);
+    const over = (cfgVRI().textoFinal || {})[k];
+    if (Array.isArray(over)) return over;
+    return ((MV() && MV().textoFinal) || {})[k] || [];
+  }
+
+  /* Normaliza uma vistoria de imóvel para o formato atual. Roda ao abrir,
+   * sem perder nada do que já foi coletado nas versões anteriores. */
   function migrarImovel(v) {
     if (!v || v.modo !== 'imovel') return v;
     v.resumo = v.resumo || {};
     const r = v.resumo;
+    // tipo: nomes antigos (entrada/saida/pontual) -> inicial/final/intermediaria
+    v.tipoTermo = tipoChave(v);
+    const info = infoTipo(v);
+    // sistemas construtivos escolhidos na abertura
+    if (!Array.isArray(v.sistemas) || !v.sistemas.length) {
+      const usados = [];
+      (v.ambientes || []).forEach((a) => { const sx = a.sistema || 'GERAL'; if (!usados.includes(sx)) usados.push(sx); });
+      v.sistemas = usados.length ? usados : ['GERAL'];
+    }
     // chaves: texto livre ("1 - Portão social") -> lista {quantidade, descricao}
     if (!Array.isArray(r.chaves)) {
       r.chaves = (r.chavesTexto || '').split(/\r?\n/).map((l) => l.trim()).filter(Boolean).map((l) => {
@@ -1246,7 +1344,7 @@ const App = (() => {
     if (!Array.isArray(r.medidores)) {
       r.medidores = [];
       MEDIDOR_TIPOS.forEach(([k]) => {
-        const o = r[k === 'energia' ? 'energia' : k] || {};
+        const o = r[k] || {};
         const temDado = Object.keys(o).some((x) => String(o[x] == null ? '' : o[x]).trim());
         if (temDado) {
           r.medidores.push({
@@ -1258,10 +1356,17 @@ const App = (() => {
       });
     }
     (v.ambientes || []).forEach((a) => {
-      if (!a.sistema) a.sistema = 'GERAL';
+      if (!a.sistema) a.sistema = v.sistemas[0] || 'GERAL';
       (a.itens || []).forEach((it) => {
-        if (!it.conformidade) it.conformidade = 'Conforme';
-        if (it.conformidade === 'NaoConforme' && !it.responsavel) it.responsavel = 'Proprietário';
+        if (!it.conformidade) it.conformidade = info.conformidadePadrao || 'Conforme';
+        if (it.conformidade === 'NaoConforme' && !it.responsavel) it.responsavel = info.responsavelPadrao || 'Proprietário';
+        // 'estado' (Novo/Bom/...) passou a ser 'classificacao', para caber
+        // também o grau de risco das vistorias intermediárias.
+        if (!it.classificacao) it.classificacao = it.estado || '';
+        // fotos: lista de dataURL -> lista de objetos com avaliação própria
+        it.fotos = (it.fotos || []).map((f) => (typeof f === 'string'
+          ? { id: uid(), url: f, conformidade: it.conformidade, responsavel: it.responsavel || '', classificacao: it.classificacao || '', descricao: '' }
+          : f));
       });
     });
     return v;
@@ -1286,35 +1391,60 @@ const App = (() => {
     return { mapa, sistemas: sistemasUsados };
   }
 
-  // Estatísticas do termo de imóvel: conformidade e distribuição de grau.
+  /* Unidades avaliadas: cada FOTO conta como um item avaliado (decisão da
+   * reunião — "total de itens avaliados (item = foto)"). Item sem foto conta
+   * como uma unidade, com a avaliação do próprio item. */
+  function unidadesImovel(v) {
+    const out = [];
+    (v.ambientes || []).forEach((amb) => {
+      (amb.itens || []).forEach((it) => {
+        const fotos = it.fotos || [];
+        if (!fotos.length) {
+          out.push({ amb, it, foto: null, conformidade: it.conformidade, responsavel: it.responsavel, classificacao: it.classificacao || it.estado || '', descricao: it.descricao || '' });
+          return;
+        }
+        fotos.forEach((f) => out.push({
+          amb, it, foto: f,
+          conformidade: f.conformidade || it.conformidade,
+          responsavel: f.responsavel || it.responsavel,
+          classificacao: f.classificacao || it.classificacao || it.estado || '',
+          descricao: f.descricao || '',
+        }));
+      });
+    });
+    return out;
+  }
+
+  // Estatísticas do termo: conformidade e distribuição pela escala do tipo.
   function estatisticasImovel(v) {
-    const itens = (v.ambientes || []).flatMap((a) => (a.itens || []).map((it) => ({ ...it, _amb: a })));
-    const st = { total: itens.length, conforme: 0, naoConforme: 0, Novo: 0, Bom: 0, Regular: 0, Ruim: 0, naoConformes: [] };
-    itens.forEach((it) => {
-      if (it.conformidade === 'NaoConforme') { st.naoConforme++; st.naoConformes.push(it); }
-      else st.conforme++;
-      if (st[it.estado] !== undefined) st[it.estado]++;
+    const uni = unidadesImovel(v);
+    const st = { total: uni.length, conforme: 0, naoConforme: 0, porClasse: {}, escala: escalaDe(v) };
+    st.escala.valores.forEach((x) => { st.porClasse[x.chave] = 0; });
+    uni.forEach((u) => {
+      if (u.conformidade === 'NaoConforme') st.naoConforme++; else st.conforme++;
+      if (st.porClasse[u.classificacao] !== undefined) st.porClasse[u.classificacao]++;
     });
     return st;
   }
-  const pct = (n, t) => (t ? Math.round((n / t) * 100) : 0);
 
-  /* Helpers de formulário do modo imóvel (textarea, select e input com sugestões). */
-  function campoArea(id, label, valor, rows, ph) {
-    return `<label class="field"><span>${label}</span>
-      <textarea id="${id}" rows="${rows || 3}" placeholder="${esc(ph || '')}">${esc(valor || '')}</textarea></label>`;
+  // Resumo em uma linha de como o tipo escolhido se comporta.
+  function regraDoTipo(chave) {
+    const info = infoTipo(chave);
+    const esc2 = escalaDe(chave);
+    const conf = info.conformidadePadrao === 'NaoConforme' ? 'Não conforme' : 'Conforme';
+    const partes = [`Itens nascem como ${conf}`, `responsabilidade padrão ${info.responsavelPadrao}`];
+    partes.push(esc2.valores.length ? `escala ${esc2.rotulo.toLowerCase()}` : 'sem escala de classificação');
+    return partes.join(' · ') + '.';
   }
-  function campoSel(id, label, valor, opcoes) {
-    const ops = opcoes.map((o) => {
-      const [val, lb] = Array.isArray(o) ? o : [o, o];
-      return `<option value="${esc(val)}" ${String(valor || '') === String(val) ? 'selected' : ''}>${esc(lb)}</option>`;
-    }).join('');
-    return `<label class="field"><span>${label}</span><select id="${id}">${ops}</select></label>`;
-  }
-  function campoLista(id, label, valor, lista, ph) {
-    return `<label class="field"><span>${label}</span>
-      <input id="${id}" list="${id}-dl" value="${esc(valor || '')}" placeholder="${esc(ph || '')}">
-      <datalist id="${id}-dl">${lista.map((o) => `<option value="${esc(o)}">`).join('')}</datalist></label>`;
+
+  // Bloco de representante: "Ausente" (padrão) ou nome com contato.
+  function blocoRepresentante(chave, titulo, ausente, valor) {
+    return `<span class="field-label">${titulo}</span>
+      <div class="chips" style="margin-bottom:10px">
+        <button type="button" class="chip ${ausente ? 'sel' : ''}" data-rep-ausente="${chave}" data-valor="1" style="--c:#64748b">Ausente</button>
+        <button type="button" class="chip ${ausente ? '' : 'sel'}" data-rep-ausente="${chave}" data-valor="0" style="--c:#1C4F9A">Presente</button>
+      </div>
+      ${ausente ? '' : `<textarea id="im-rep${chave}" rows="2" placeholder="Nome, CPF, celular e e-mail">${esc(valor && valor.toLowerCase() !== 'ausente' ? valor : '')}</textarea>`}`;
   }
 
   async function telaFormImovel(v) {
@@ -1322,20 +1452,34 @@ const App = (() => {
     v = v || {};
     // Imagens anexadas ao termo: capa, mapa da localizacao e planta baixa.
     const imgs = { fotoCapa: v.fotoCapa || null, mapaImagem: v.mapaImagem || null, plantaBaixa: v.plantaBaixa || null };
-    const tt = v.tipoTermo === 'inicial' ? 'entrada' : v.tipoTermo === 'final' ? 'saida' : (v.tipoTermo || 'entrada');
+    let tt = tipoChave(v);
+    let sistemas = (v.sistemas && v.sistemas.length) ? v.sistemas.slice() : ['GERAL'];
     const meu = Auth.atual() || {};
+    // Representante ausente é o caso mais comum — guardamos o "ausente" à parte
+    // do nome/contato para o relatório sair como o modelo pede.
+    const repAusente = { locador: v.repLocadorAusente !== false, locataria: v.repLocatarioAusente !== false };
+    if (v.repLocador && v.repLocador.trim() && v.repLocador.trim().toLowerCase() !== 'ausente') repAusente.locador = false;
+    if (v.repLocatario && v.repLocatario.trim() && v.repLocatario.trim().toLowerCase() !== 'ausente') repAusente.locataria = false;
 
     const render = () => {
     root().innerHTML = `${barra(editando ? 'Editar cabeçalho' : 'Nova vistoria de imóvel', editando ? `/v/${v.id}` : '/')}
       <main class="container form-item">
         <section class="bloco"><h3>Identificação</h3>
-          ${campoSel('im-tipo', 'Tipo de vistoria', tt, [['entrada', 'Inicial — entrega da área locada ao locatário'], ['saida', 'Final — devolução da área locada à locadora'], ['pontual', 'Pontual — verificação na vigência do contrato']])}
+          ${campoSel('im-tipo', 'Tipo de vistoria', tt, TIPOS_VRI().map((t) => [t.chave, t.rotuloApp]))}
+          <p class="muted regra-tipo" id="im-regra">${esc(regraDoTipo(tt))}</p>
           <div class="row">
             ${campo('im-codigo', 'Código do imóvel', v.codigoImovel, 'text', 'Ex.: RJM267')}
             ${campo('im-arealocada', 'Área locada', v.areaLocada, 'text', 'Ex.: Kitnet 6')}
           </div>
           ${campo('im-end', 'Endereço do imóvel', v.endereco, 'text', 'Rua, nº, bairro, CEP, cidade/UF')}
           ${campo('im-geo', 'Link do Google Maps ou latitude/longitude', v.geoLink, 'text', 'Cole o link ou -22.97, -46.99')}
+        </section>
+
+        <section class="bloco"><h3>Sistemas construtivos a vistoriar</h3>
+          <p class="muted">O relatório traz apenas os sistemas marcados. O 1º dígito do código do item vem daqui.</p>
+          <div class="chips" id="im-sistemas">
+            ${TODOS_SISTEMAS().map((n) => `<button type="button" class="chip ${sistemas.includes(n) ? 'sel' : ''}" data-sis="${esc(n)}" style="--c:#1C4F9A">${esc(n)}</button>`).join('')}
+          </div>
         </section>
 
         <section class="bloco"><h3>Área locada</h3>
@@ -1372,8 +1516,8 @@ const App = (() => {
             ${campo('im-vcel', 'Celular', v.vistoriadorCel, 'text', '11-98408-3750')}
           </div>
           ${campo('im-vmail', 'E-mail do vistoriador', editando ? v.vistoriadorEmail : (v.vistoriadorEmail || meu.email || ''), 'text')}
-          ${campoArea('im-replocador', 'Representante do locador(a) na vistoria', v.repLocador, 2, 'ausente — ou nome, CPF, celular e e-mail')}
-          ${campoArea('im-replocataria', 'Representante do locatário(a) na vistoria', v.repLocatario, 2, 'ausente — ou nome, CPF, celular e e-mail')}
+          ${blocoRepresentante('locador', 'Representante do locador(a) na vistoria', repAusente.locador, v.repLocador)}
+          ${blocoRepresentante('locataria', 'Representante do locatário(a) na vistoria', repAusente.locataria, v.repLocatario)}
           ${campo('im-cidade', 'Cidade (fecho do documento)', v.cidadeAssinatura, 'text', 'Ex.: Valinhos')}
           ${campoArea('im-obs', 'Observações', v.observacoes, 3, 'Texto livre que aparece no resumo do termo')}
         </section>
@@ -1390,6 +1534,23 @@ const App = (() => {
       </main>`;
     bindBack();
 
+    document.getElementById('im-tipo').onchange = (e) => {
+      capturar(); tt = e.target.value; render();
+    };
+    root().querySelectorAll('#im-sistemas .chip').forEach((c) => {
+      c.onclick = () => {
+        capturar();
+        const n = c.dataset.sis;
+        if (sistemas.includes(n)) {
+          if (sistemas.length === 1) return toast('Escolha ao menos um sistema');
+          sistemas = sistemas.filter((x) => x !== n);
+        } else sistemas.push(n);
+        render();
+      };
+    });
+    root().querySelectorAll('[data-rep-ausente]').forEach((b) => {
+      b.onclick = () => { capturar(); repAusente[b.dataset.repAusente] = b.dataset.valor === '1'; render(); };
+    });
     root().querySelectorAll('[data-img-add]').forEach((b) => {
       b.onclick = () => root().querySelector(`[data-img-inp="${b.dataset.imgAdd}"]`).click();
     });
@@ -1412,7 +1573,7 @@ const App = (() => {
       if (editando) { Object.assign(atual, campos); await persistir(); toast('Cabeçalho atualizado'); return nav('/v/' + atual.id); }
       const nova = {
         id: uid(), modo: 'imovel', empresaId: empresaAlvoId(), ...campos, status: 'em_andamento',
-        ambientes: [], resumo: { chaves: [], medidores: [] },
+        ambientes: [], resumo: { chaves: [], medidores: [] }, sistemas: sistemas.slice(),
         assinaturas: { locadora: null, locataria: null, vistoriador: null, testemunha1: null, testemunha2: null },
         criadoEm: new Date().toISOString(),
       };
@@ -1428,6 +1589,8 @@ const App = (() => {
       const tipoArea = g('im-tipoarea');
       const c = {
         tipoTermo: g('im-tipo'),
+        sistemas: sistemas.slice(),
+        repLocadorAusente: repAusente.locador, repLocatarioAusente: repAusente.locataria,
         codigoImovel: g('im-codigo'), areaLocada: g('im-arealocada'),
         endereco: g('im-end'), geoLink: g('im-geo'),
         tipoLocacao: g('im-locacao'), tipoAreaLocada: tipoArea, tipologia: tipoArea,
@@ -1437,7 +1600,8 @@ const App = (() => {
         contratoInicio: g('im-cini'), contratoFim: g('im-cfim'),
         dataVistoria: dataV, dataVistoriaFim: g('im-datafim'),
         vistoriador: g('im-vist'), vistoriadorTel: g('im-vtel'), vistoriadorCel: g('im-vcel'), vistoriadorEmail: g('im-vmail'),
-        repLocador: g('im-replocador'), repLocatario: g('im-replocataria'),
+        repLocador: repAusente.locador ? 'ausente' : g('im-replocador'),
+        repLocatario: repAusente.locataria ? 'ausente' : g('im-replocataria'),
         cidadeAssinatura: g('im-cidade'), observacoes: g('im-obs'),
         fotoCapa: imgs.fotoCapa, mapaImagem: imgs.mapaImagem, plantaBaixa: imgs.plantaBaixa,
         empreendimento: g('im-codigo') || g('im-end'), cliente: g('im-locataria'), mesAnoRef: mesAnoDe(dataV),
@@ -1453,7 +1617,7 @@ const App = (() => {
     const ambs = atual.ambientes || [];
     const nItens = ambs.reduce((s, a) => s + (a.itens || []).length, 0);
     const finalizada = atual.status === 'finalizada';
-    const tipoLabel = TERMO_LABEL[atual.tipoTermo] || 'Vistoria';
+    const tipoLabel = TERMO_LABEL_DE(atual);
     const stI = estatisticasImovel(atual);
     const titulo = [atual.codigoImovel, atual.areaLocada].filter(Boolean).join(' · ') || atual.endereco || 'Vistoria de imóvel';
     root().innerHTML = `${barra(titulo, '/')}
@@ -1467,6 +1631,7 @@ const App = (() => {
           <button class="card hub-tile" data-go="/v/${atual.id}/resumo">🔑<span>Resumo</span></button>
           <button class="card hub-tile" data-go="/v/${atual.id}/assinaturas">✍️<span>Assinaturas</span></button>
           <button class="card hub-tile" data-go="/v/${atual.id}/cabecalho">⚙️<span>Cabeçalho</span></button>
+          ${Auth.pode('gerenciar_usuarios') ? '<button class="card hub-tile" data-go="/config-termo">📐<span>Config. do termo</span></button>' : ''}
           ${Auth.pode('finalizar_exportar') ? `<button class="card hub-tile" id="im-pdf">📄<span>Gerar PDF</span></button>` : ''}
         </div>
         <div class="hub-actions">
@@ -1526,22 +1691,24 @@ const App = (() => {
     const amb = (atual.ambientes || []).find((a) => a.id === ambId);
     if (!amb) { toast('Ambiente não encontrado'); return nav('/v/' + atual.id + '/amb'); }
     const num = numerarImovel(atual);
+    const opcoesSis = sistemasDaVistoria(atual);
     const linhas = (amb.itens || [])
       .map((it) => {
-        const foto = (it.fotos && it.fotos[0]) || '';
+        const foto = (it.fotos && it.fotos[0] && it.fotos[0].url) || '';
         const nc = it.conformidade === 'NaoConforme';
+        const nf = (it.fotos || []).length;
         return `
       <div class="sub-row" data-go="/v/${atual.id}/amb/${ambId}/item/${it.id}">
         ${foto ? `<img class="ir-foto" src="${foto}">` : '<div class="ir-foto vazio">—</div>'}
         <div class="ir-info"><div class="ir-sub">${esc(num.mapa[it.id] || '')} ${esc(it.nome)}</div>
-          <div class="muted">${nc ? '✕ Não conforme' + (it.responsavel ? ' · ' + esc(it.responsavel) : '') : '✓ Conforme'}${it.descricao ? ' · ' + esc(it.descricao.slice(0, 40)) : ''}</div></div>
-        <span class="tag" style="--c:${corEstado(it.estado)}">${esc(it.estado || '—')}</span>
+          <div class="muted">${nc ? '✕ Não conforme' + (it.responsavel ? ' · ' + esc(it.responsavel) : '') : '✓ Conforme'}${nf ? ' · ' + nf + ' foto(s)' : ''}</div></div>
+        ${it.classificacao ? `<span class="tag" style="--c:${corClassificacao(atual, it.classificacao)}">${esc(rotuloClassificacao(atual, it.classificacao))}</span>` : ''}
       </div>`;
       })
       .join('');
     root().innerHTML = `${barra(amb.nome, `/v/${atual.id}/amb`)}
       <main class="container">
-        ${campoSel('amb-sistema', 'Sistema construtivo', amb.sistema || 'GERAL', SISTEMAS_VRI)}
+        ${opcoesSis.length > 1 ? campoSel('amb-sistema', 'Sistema construtivo', amb.sistema || opcoesSis[0], opcoesSis) : ''}
         <div class="hub-actions" style="margin-top:4px">
           <button class="btn btn-ghost btn-sm" id="amb-ren">Renomear</button>
           <button class="btn btn-danger-ghost btn-sm" id="amb-del">Excluir ambiente</button>
@@ -1552,9 +1719,8 @@ const App = (() => {
       </main>`;
     bindGo();
     bindBack();
-    document.getElementById('amb-sistema').onchange = async (e) => {
-      amb.sistema = e.target.value; await persistir(); telaAmbiente(ambId);
-    };
+    const selSis = document.getElementById('amb-sistema');
+    if (selSis) selSis.onchange = async (e) => { amb.sistema = e.target.value; await persistir(); telaAmbiente(ambId); };
     document.getElementById('amb-ren').onclick = async () => {
       const n = await pedirTexto('Nome do ambiente:', { titulo: 'Renomear', valor: amb.nome });
       if (!n) return;
@@ -1570,74 +1736,182 @@ const App = (() => {
   function telaItemImovel(ambId, itemId) {
     const amb = (atual.ambientes || []).find((a) => a.id === ambId);
     if (!amb) { toast('Ambiente não encontrado'); return nav('/v/' + atual.id + '/amb'); }
+    const info = infoTipo(atual);
+    const escala = escalaDe(atual);
+    const resps = responsaveisDe(atual);
     const existente = itemId ? (amb.itens || []).find((i) => i.id === itemId) : null;
-    const it = existente ? JSON.parse(JSON.stringify(existente))
-      : { id: uid(), nome: '', estado: 'Bom', conformidade: 'Conforme', responsavel: '', descricao: '', fotos: [] };
+    const it = existente ? JSON.parse(JSON.stringify(existente)) : {
+      id: uid(), nome: '',
+      conformidade: info.conformidadePadrao || 'Conforme',
+      responsavel: info.conformidadePadrao === 'NaoConforme' ? (info.responsavelPadrao || '') : '',
+      classificacao: '', descricao: '', fotos: [],
+    };
+    let aberta = null; // id da foto com o painel de avaliação aberto
+
+    // Chips reutilizáveis: conformidade, escala e responsabilidade.
+    const chipsConf = (val, attr) => `
+      <div class="chips" ${attr}>
+        <button type="button" class="chip ${val !== 'NaoConforme' ? 'sel' : ''}" data-c="Conforme" style="--c:#16a34a">✓ Conforme</button>
+        <button type="button" class="chip ${val === 'NaoConforme' ? 'sel' : ''}" data-c="NaoConforme" style="--c:#dc2626">✕ Não Conforme</button>
+      </div>`;
+    const chipsEscala = (val, attr) => (!escala.valores.length ? '' : `
+      <span class="field-label">${escala.rotulo}</span>
+      <div class="chips" ${attr}>
+        ${escala.valores.map((e) => `<button type="button" class="chip ${val === e.chave ? 'sel' : ''}" data-e="${esc(e.chave)}" style="--c:${e.cor}">${esc(e.nome)}</button>`).join('')}
+      </div>`);
+    const chipsResp = (val, attr) => `
+      <span class="field-label">Responsabilidade <b class="obrig">obrigatória</b></span>
+      <div class="chips" ${attr}>
+        ${resps.map((rr) => `<button type="button" class="chip ${val === rr ? 'sel' : ''}" data-r="${esc(rr)}" style="--c:#1C4F9A">${esc(rr)}</button>`).join('')}
+      </div>`;
+
     const render = () => {
-      const fotos = (it.fotos || [])
-        .map((u, i) => `<div class="foto-thumb"><img src="${u}"><button class="foto-del" data-del="${i}">✕</button></div>`)
-        .join('') || '<span class="muted">Sem foto.</span>';
       const nc = it.conformidade === 'NaoConforme';
+      const fotos = it.fotos || [];
+      const blocosFoto = fotos.map((f, i) => {
+        const fnc = (f.conformidade || it.conformidade) === 'NaoConforme';
+        const ab = aberta === f.id;
+        return `
+        <div class="foto-card ${ab ? 'aberta' : ''}">
+          <div class="foto-card-top" data-abrir="${f.id}">
+            <img src="${f.url}">
+            <div class="foto-card-info">
+              <b>Foto ${i + 1}</b>
+              <div class="muted">${fnc ? '✕ Não conforme' + ((f.responsavel || it.responsavel) ? ' · ' + esc(f.responsavel || it.responsavel) : '') : '✓ Conforme'}${f.classificacao ? ' · ' + esc(rotuloClassificacao(atual, f.classificacao)) : ''}</div>
+              ${f.descricao ? `<div class="muted">${esc(f.descricao.slice(0, 50))}</div>` : ''}
+            </div>
+            <span class="foto-card-seta">${ab ? '▾' : '›'}</span>
+          </div>
+          ${ab ? `
+          <div class="foto-card-corpo">
+            ${chipsConf(f.conformidade || it.conformidade, `data-fconf="${f.id}"`)}
+            ${fnc ? chipsResp(f.responsavel || it.responsavel, `data-fresp="${f.id}"`) : ''}
+            ${chipsEscala(f.classificacao, `data-fesc="${f.id}"`)}
+            <span class="field-label">Descrição desta foto</span>
+            <textarea data-fdesc="${f.id}" rows="2" placeholder="Escreva só o que a foto não mostra">${esc(f.descricao || '')}</textarea>
+            <button type="button" class="btn btn-danger-ghost btn-sm btn-block" data-fdel="${f.id}">Remover foto</button>
+          </div>` : ''}
+        </div>`;
+      }).join('');
+
       root().innerHTML = `${barra(existente ? 'Editar item' : 'Novo item', `/v/${atual.id}/amb/${ambId}`)}
       <main class="container form-item">
         <section class="bloco"><h3>${esc(amb.sistema || 'GERAL')} / ${esc(amb.nome)}</h3></section>
         <section class="bloco"><h3>Item</h3>
           <input class="modal-input" id="im-item-nome" list="itens-sug" value="${esc(it.nome)}" placeholder="Ex.: Piso, Parede, Tomada...">
-          <datalist id="itens-sug">${ITENS_SUG.map((s) => `<option value="${esc(s)}">`).join('')}</datalist>
+          <datalist id="itens-sug">${ITENS_SUG.map((x) => `<option value="${esc(x)}">`).join('')}</datalist>
         </section>
-        <section class="bloco"><h3>Grau da condição</h3>
-          <div class="chips" id="im-estado">${ESTADOS_IMOVEL.map(([e, c]) => `<button class="chip ${it.estado === e ? 'sel' : ''}" data-e="${e}" style="--c:${c}">${e}</button>`).join('')}</div>
+
+        <section class="bloco"><h3>Avaliação do item</h3>
+          <p class="muted">${fotos.length ? 'Vale para as fotos que não tiverem avaliação própria.' : 'Item sem foto conta como uma avaliação.'}</p>
+          ${chipsConf(it.conformidade, 'id="im-conf"')}
+          ${nc ? chipsResp(it.responsavel, 'id="im-resp"') : ''}
+          ${chipsEscala(it.classificacao, 'id="im-escala"')}
         </section>
-        <section class="bloco"><h3>Conformidade</h3>
-          <div class="chips" id="im-conf">
-            <button class="chip ${!nc ? 'sel' : ''}" data-c="Conforme" style="--c:#16a34a">✓ Conforme</button>
-            <button class="chip ${nc ? 'sel' : ''}" data-c="NaoConforme" style="--c:#dc2626">✕ Não Conforme</button>
-          </div>
-          ${nc ? `<span class="field-label">Responsabilidade</span>
-          <div class="chips" id="im-resp">${RESPONSAVEIS_VRI.map((rr) => `<button class="chip ${it.responsavel === rr ? 'sel' : ''}" data-r="${esc(rr)}" style="--c:#1C4F9A">${esc(rr)}</button>`).join('')}</div>` : ''}
+
+        <section class="bloco"><h3>Observação do item</h3>
+          <textarea id="im-desc" rows="3" placeholder="Escreva só o que as fotos não mostram">${esc(it.descricao || '')}</textarea>
         </section>
-        <section class="bloco"><h3>Descrição</h3><textarea id="im-desc" rows="3" placeholder="Ex.: Cerâmico bege, com trincas no canto">${esc(it.descricao || '')}</textarea></section>
-        <section class="bloco"><h3>Fotos</h3>
-          <div class="fotos-row" id="im-fotos">${fotos}</div>
+
+        <section class="bloco"><h3>Fotos (${fotos.length}/${MAX_FOTOS_ITEM})</h3>
+          <p class="muted">Saem lado a lado no relatório, com o mesmo código. Toque numa foto para avaliá-la.</p>
+          ${blocosFoto || '<p class="muted center">Sem foto.</p>'}
           <input type="file" id="im-inp" accept="image/*" capture="environment" multiple hidden>
-          <button type="button" class="btn btn-foto btn-block btn-lg" id="im-addfoto">📷 Adicionar foto</button>
+          ${fotos.length < MAX_FOTOS_ITEM ? '<button type="button" class="btn btn-foto btn-block btn-lg" id="im-addfoto">📷 Adicionar foto</button>' : '<p class="muted center">Limite de 5 fotos atingido.</p>'}
         </section>
+
         <div class="acoes-fixas">
           ${existente ? '<button class="btn btn-danger-ghost btn-lg" id="im-del">Excluir</button>' : ''}
           <button class="btn btn-ok btn-lg" id="im-salvar-item">Salvar</button>
         </div>
       </main>`;
       bindBack();
-      const capturar = () => { it.nome = document.getElementById('im-item-nome').value.trim(); it.descricao = document.getElementById('im-desc').value; };
-      root().querySelectorAll('#im-estado .chip').forEach((c) => { c.onclick = () => { capturar(); it.estado = c.dataset.e; render(); }; });
+
+      // Lê os campos livres antes de qualquer re-render.
+      const capturar = () => {
+        const n = document.getElementById('im-item-nome'); if (n) it.nome = n.value.trim();
+        const d = document.getElementById('im-desc'); if (d) it.descricao = d.value;
+        (it.fotos || []).forEach((f) => {
+          const t = root().querySelector(`[data-fdesc="${f.id}"]`);
+          if (t) f.descricao = t.value;
+        });
+      };
+      const foto = (id) => (it.fotos || []).find((f) => f.id === id);
+
+      // --- avaliação do item ---
       root().querySelectorAll('#im-conf .chip').forEach((c) => {
         c.onclick = () => {
           capturar();
           it.conformidade = c.dataset.c;
-          // Conforme não tem responsável; não conforme começa no proprietário.
-          it.responsavel = it.conformidade === 'NaoConforme' ? (it.responsavel || 'Proprietário') : '';
+          // Não conforme exige responsabilidade; já entra com o padrão do tipo.
+          it.responsavel = it.conformidade === 'NaoConforme' ? (it.responsavel || info.responsavelPadrao || resps[0]) : '';
           render();
         };
       });
       root().querySelectorAll('#im-resp .chip').forEach((c) => { c.onclick = () => { capturar(); it.responsavel = c.dataset.r; render(); }; });
-      root().querySelectorAll('[data-del]').forEach((b) => { b.onclick = () => { capturar(); it.fotos.splice(Number(b.dataset.del), 1); render(); }; });
-      document.getElementById('im-addfoto').onclick = () => document.getElementById('im-inp').click();
+      root().querySelectorAll('#im-escala .chip').forEach((c) => { c.onclick = () => { capturar(); it.classificacao = it.classificacao === c.dataset.e ? '' : c.dataset.e; render(); }; });
+
+      // --- avaliação por foto ---
+      root().querySelectorAll('[data-abrir]').forEach((b) => {
+        b.onclick = () => { capturar(); aberta = aberta === b.dataset.abrir ? null : b.dataset.abrir; render(); };
+      });
+      root().querySelectorAll('[data-fconf] .chip').forEach((c) => {
+        c.onclick = () => {
+          capturar();
+          const f = foto(c.parentElement.dataset.fconf); if (!f) return;
+          f.conformidade = c.dataset.c;
+          f.responsavel = f.conformidade === 'NaoConforme' ? (f.responsavel || it.responsavel || info.responsavelPadrao || resps[0]) : '';
+          render();
+        };
+      });
+      root().querySelectorAll('[data-fresp] .chip').forEach((c) => {
+        c.onclick = () => { capturar(); const f = foto(c.parentElement.dataset.fresp); if (f) f.responsavel = c.dataset.r; render(); };
+      });
+      root().querySelectorAll('[data-fesc] .chip').forEach((c) => {
+        c.onclick = () => {
+          capturar(); const f = foto(c.parentElement.dataset.fesc); if (!f) return;
+          f.classificacao = f.classificacao === c.dataset.e ? '' : c.dataset.e; render();
+        };
+      });
+      root().querySelectorAll('[data-fdel]').forEach((b) => {
+        b.onclick = () => { capturar(); it.fotos = (it.fotos || []).filter((f) => f.id !== b.dataset.fdel); aberta = null; render(); };
+      });
+
+      // --- fotos ---
+      const add = document.getElementById('im-addfoto');
+      if (add) add.onclick = () => document.getElementById('im-inp').click();
       document.getElementById('im-inp').onchange = async (e) => {
         if (!e.target.files.length) return;
         capturar(); toast('Processando foto...');
-        try { const urls = await ImageUtil.comprimirVarios(e.target.files); it.fotos = (it.fotos || []).concat(urls); render(); }
-        catch (err) { toast('Erro ao processar foto'); }
+        try {
+          const urls = await ImageUtil.comprimirVarios(e.target.files);
+          const espaco = MAX_FOTOS_ITEM - (it.fotos || []).length;
+          if (urls.length > espaco) toast(`Só cabem mais ${espaco} foto(s) neste item`);
+          urls.slice(0, espaco).forEach((u) => it.fotos.push({
+            id: uid(), url: u,
+            conformidade: it.conformidade,
+            responsavel: it.conformidade === 'NaoConforme' ? (it.responsavel || info.responsavelPadrao || '') : '',
+            classificacao: it.classificacao || '', descricao: '',
+          }));
+          render();
+        } catch (err) { toast('Erro ao processar foto'); }
         e.target.value = '';
       };
+
       const del = document.getElementById('im-del');
       if (del) del.onclick = async () => {
         if (!(await confirmar('Excluir este item?', { titulo: 'Excluir item', okLabel: 'Excluir', perigo: true }))) return;
         amb.itens = (amb.itens || []).filter((i) => i.id !== it.id);
         await persistir(); nav('/v/' + atual.id + '/amb/' + ambId);
       };
+
       document.getElementById('im-salvar-item').onclick = async () => {
         capturar();
         if (!it.nome) return toast('Informe o item');
+        // Responsabilidade é obrigatória sempre que houver não conformidade.
+        if (it.conformidade === 'NaoConforme' && !it.responsavel) return toast('Escolha a responsabilidade da não conformidade');
+        const semResp = (it.fotos || []).find((f) => (f.conformidade || it.conformidade) === 'NaoConforme' && !(f.responsavel || it.responsavel));
+        if (semResp) { aberta = semResp.id; render(); return toast('Escolha a responsabilidade da foto não conforme'); }
         amb.itens = amb.itens || [];
         const idx = amb.itens.findIndex((i) => i.id === it.id);
         if (idx >= 0) amb.itens[idx] = it; else amb.itens.push(it);
@@ -1793,13 +2067,83 @@ const App = (() => {
     };
   }
 
+  /* Configuração do termo por empresa: escala de classificação de cada tipo
+   * de vistoria, textos de objetivo/subtítulo e as cláusulas finais.
+   * Existe porque a reunião e as Orientações divergiam sobre a escala da
+   * vistoria Final — agora quem decide é a operação, sem mexer no código. */
+  async function telaConfigTermo() {
+    root().innerHTML = `${barra('Configuração do termo', '/')}<main class="container"><p class="muted center">Carregando...</p></main>`;
+    bindBack();
+    await carregarCfgVRI();
+    const cfg = JSON.parse(JSON.stringify(cfgVRI()));
+    cfg.tipos = cfg.tipos || {};
+    cfg.textoFinal = cfg.textoFinal || {};
+    const mv = MV();
+    const escalasOps = Object.keys((mv && mv.escalas) || {}).map((k) => [k, (mv.escalas[k].rotulo || 'Sem escala')]);
+
+    const render = () => {
+      root().innerHTML = `${barra('Configuração do termo', '/')}
+      <main class="container form-item">
+        <p class="muted">Vale para todas as vistorias desta empresa. Os campos em branco usam o texto padrão do modelo.</p>
+        ${TIPOS_VRI().map((t) => {
+          const o = cfg.tipos[t.chave] || {};
+          const escolhida = o.escala || t.escala;
+          const tf = cfg.textoFinal[t.chave];
+          const textoAtual = Array.isArray(tf) ? tf.join('\n\n') : (((mv && mv.textoFinal) || {})[t.chave] || []).join('\n\n');
+          return `
+        <section class="bloco">
+          <h3>${esc(t.nome)}</h3>
+          <p class="muted">${esc(regraDoTipo(t.chave))}</p>
+          ${campoSel('cf-esc-' + t.chave, 'Escala de classificação do item', escolhida, escalasOps)}
+          ${campo('cf-sub-' + t.chave, 'Subtítulo do termo', o.subtitulo !== undefined ? o.subtitulo : t.subtitulo)}
+          ${campoArea('cf-obj-' + t.chave, 'Objetivo da vistoria', o.objetivo !== undefined ? o.objetivo : t.objetivo, 3)}
+          ${campoArea('cf-txt-' + t.chave, 'Cláusulas da página de assinaturas (uma por parágrafo, linha em branco entre elas)', textoAtual, 5, 'Deixe vazio para não imprimir cláusulas neste tipo')}
+        </section>`;
+        }).join('')}
+        <div class="acoes-fixas">
+          <button class="btn btn-ghost btn-lg" id="cf-reset">Restaurar padrão</button>
+          <button class="btn btn-ok btn-lg" id="cf-salvar">Salvar</button>
+        </div>
+      </main>`;
+      bindBack();
+
+      document.getElementById('cf-salvar').onclick = async () => {
+        const g = (id) => { const el = document.getElementById(id); return el ? el.value : ''; };
+        const novo = { tipos: {}, textoFinal: {} };
+        TIPOS_VRI().forEach((t) => {
+          novo.tipos[t.chave] = {
+            escala: g('cf-esc-' + t.chave),
+            subtitulo: g('cf-sub-' + t.chave).trim(),
+            objetivo: g('cf-obj-' + t.chave).trim(),
+          };
+          novo.textoFinal[t.chave] = g('cf-txt-' + t.chave)
+            .split(/\n\s*\n/).map((x) => x.trim()).filter(Boolean);
+        });
+        await salvarCfgVRI(novo);
+        toast('Configuração salva');
+        nav('/');
+      };
+      document.getElementById('cf-reset').onclick = async () => {
+        if (!(await confirmar('Voltar todos os tipos ao texto e à escala padrão do modelo?', { titulo: 'Restaurar padrão', okLabel: 'Restaurar' }))) return;
+        await salvarCfgVRI({});
+        toast('Configuração restaurada');
+        nav('/config-termo');
+      };
+    };
+    render();
+  }
+
   async function gerarPDFImovel() {
     if (typeof PDFLaudo.gerarImovel !== 'function') {
       return toast('PDF do Termo de Vistoria: em preparação (próxima etapa).');
     }
     toast('Gerando PDF...');
     try {
-      await PDFLaudo.gerarImovel(atual, { ...brandingEmpresa(), numerarImovel, estatisticasImovel });
+      await PDFLaudo.gerarImovel(atual, {
+        ...brandingEmpresa(), numerarImovel, estatisticasImovel, unidadesImovel,
+        infoTipo: infoTipo(atual), escala: escalaDe(atual), textoFinal: textoFinalDe(atual),
+        sistemas: sistemasDaVistoria(atual),
+      });
     } catch (e) {
       console.error(e);
       toast('Erro ao gerar PDF: ' + ((e && e.message) || ''));
