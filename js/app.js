@@ -2220,65 +2220,276 @@ const App = (() => {
     } catch (e) { return { imoveis: [], areas: [], locs: [], endPorImovel: {} }; }
   }
 
+  // Opções de classificação da OS (Fase 2). Rótulos legíveis.
+  const OS_PRIORIDADE = [['urgente', 'Urgente'], ['alta', 'Alta'], ['media', 'Média'], ['baixa', 'Baixa']];
+  const OS_COMPLEXIDADE = [['alta', 'Alta'], ['media', 'Média'], ['baixa', 'Baixa']];
+  const OS_RECURSO = [['na', 'N/A'], ['disponivel', 'Disponível'], ['nao_disponivel', 'Não disponível']];
+  const OS_STATUS_OPCOES = [
+    ['aberta', 'Aberta'], ['em_execucao', 'Em execução'], ['pendente', 'Pendente'],
+    ['aguardando_material', 'Aguardando material'], ['aguardando_insumo', 'Aguardando insumo'],
+    ['aguardando_ferramenta', 'Aguardando ferramenta'],
+    ['parcialmente_concluida', 'Parcialmente concluída'], ['concluida', 'Concluída'],
+  ];
+  const OS_ITEM_STATUS = [['pendente', 'Pendente'], ['em_execucao', 'Em execução'], ['concluido', 'Concluído'], ['nao_concluido', 'Não concluído']];
+  const OS_RESPONSAVEIS = [['Proprietário', 'Proprietário'], ['Locatário', 'Locatário'], ['Contratada', 'Contratada']];
+  // Especialidades: cadastro semeado em supabase/os.sql (editável numa etapa futura).
+  const OS_ESPECIALIDADES = ['Pedreiro', 'Encanador', 'Eletricista', 'Calheiro', 'Carpinteiro', 'Azulejista', 'Esquadrias', 'Civil', 'Elétrica', 'Hidráulica', 'Geral / Generalista'];
+  const osItemStatusLabel = (st) => (OS_ITEM_STATUS.find((x) => x[0] === st) || [, '—'])[1];
+
+  // Cache de nomes de usuário (executor/responsável) por id, para o painel.
+  let _osPerfis = null;
+  async function osPerfis() {
+    if (_osPerfis) return _osPerfis;
+    _osPerfis = {};
+    try {
+      let q = Auth.client().from('perfis').select('id,nome,email');
+      const emp = escopoEmpresaId();
+      if (emp) q = q.eq('empresa_id', emp);
+      const { data } = await q;
+      (data || []).forEach((u) => { _osPerfis[u.id] = u.nome || u.email; });
+    } catch (e) {}
+    return _osPerfis;
+  }
+  const osNome = (id) => (_osPerfis && _osPerfis[id]) || '—';
+  const diasUteis = (ini, fim) => {
+    if (!ini || !fim) return null;
+    let d = new Date(ini + 'T00:00:00'); const f = new Date(fim + 'T00:00:00');
+    if (isNaN(d) || isNaN(f) || f < d) return null;
+    let n = 0;
+    while (d <= f) { const w = d.getDay(); if (w !== 0 && w !== 6) n++; d = new Date(d.getTime() + 86400000); }
+    return n;
+  };
+
   async function telaOSHome() {
     root().innerHTML = `${barra('Ordens de Serviço', '/')}<main class="container"><p class="muted center">Carregando...</p></main>`;
     bindBack();
-    // reenvia pendências e recarrega
-    try { OSData.sincronizar(); } catch (e) {}
+    try { await OSData.sincronizar(); } catch (e) {}
     const emp = empresaAlvoId();
-    let lista = [];
-    try { lista = (await OSData.listar()).filter((o) => !emp || o.empresaId === emp); } catch (e) {}
+    const meu = Auth.atual() || {};
+    const gestor = podeOS('gerir_os');
+    await osPerfis();
+
+    // Junta o que está no aparelho com o que está na nuvem (sem duplicar por id).
+    const porId = {};
+    try { (await OSData.listar()).forEach((o) => { if (!emp || o.empresaId === emp) porId[o.id] = o; }); } catch (e) {}
+    try {
+      if (navigator.onLine) (await OSData.baixarNuvem(emp)).forEach((r) => {
+        const o = OSData.daLinha(r);
+        if (!porId[o.id] || porId[o.id].numero) porId[o.id] = { ...porId[o.id], ...o };
+      });
+    } catch (e) {}
+    let lista = Object.values(porId);
+    // Executor sem gerir: só as OS atribuídas a ele.
+    if (!gestor && podeOS('executar_os') && !podeOS('abrir_os')) lista = lista.filter((o) => o.executorId === meu.id);
+    lista.sort((a, b) => (b.numero || 0) - (a.numero || 0));
+
+    // Destaques (reunião): urgente/alta, e início em ≤3 dias ou já vencido com OS ainda aberta.
+    const hoje = new Date().toISOString().slice(0, 10);
+    const em3 = new Date(Date.now() + 3 * 86400000).toISOString().slice(0, 10);
+    const alerta = (o) => o.status !== 'concluida' && (
+      ['urgente', 'alta'].includes(o.prioridade) ||
+      (o.previsaoInicio && o.previsaoInicio <= em3) && !['concluida', 'parcialmente_concluida'].includes(o.status));
+    const abertas = lista.filter((o) => o.status !== 'concluida');
+    const relevantes = abertas.filter(alerta);
+
     const cartao = (o) => {
+      const rascunho = !o.numero;
       const st = o.aberturaStatus === 'em_andamento' ? ['Abertura em andamento', '#d97706'] : [osStatusLabel(o.status), osStatusCor(o.status)];
-      const nItens = (o.itens || []).length;
+      const linha2 = [
+        o.areaLocada, o.locatario,
+        o.prioridade ? 'Prioridade ' + (OS_PRIORIDADE.find((x) => x[0] === o.prioridade) || [, o.prioridade])[1] : '',
+        o.executorId ? '👷 ' + osNome(o.executorId) : '',
+        o.previsaoInicio ? 'início ' + fmtData(o.previsaoInicio) : '',
+      ].filter(Boolean).join(' · ');
       return `
-      <div class="card user-row" data-go="/os/${o.id}">
+      <div class="card user-row ${alerta(o) ? 'os-alerta' : ''}" data-go="/os/${o.id}">
         <div class="ur-info">
           <b>${esc(o.codigo || 'OS (rascunho)')} · ${esc(o.imovel || o.endereco || 'Sem imóvel')}</b>
-          <div class="muted">${esc(o.areaLocada || '')}${o.locatario ? ' · ' + esc(o.locatario) : ''} · ${nItens} item(ns)</div>
+          <div class="muted">${esc(linha2)}</div>
         </div>
         <span class="tag" style="--c:${st[1]}">${esc(st[0])}</span>
       </div>`;
     };
+
     root().innerHTML = `${barra('Ordens de Serviço', '/')}
       <main class="container">
-        ${podeOS('abrir_os') || podeOS('gerir_os') ? '<button class="btn btn-primary btn-block btn-lg" data-go="/os/nova">+ Abrir OS</button>' : ''}
-        <h2 class="section-title">OS neste aparelho (${lista.length})</h2>
+        ${podeOS('abrir_os') || gestor ? '<button class="btn btn-primary btn-block btn-lg" data-go="/os/nova">+ Abrir OS</button>' : ''}
+        ${gestor && relevantes.length ? `<div class="os-destaque"><b>⚠ ${relevantes.length} OS pedem atenção</b><span class="muted"> (urgente/alta ou início próximo)</span></div>` : ''}
+        <div class="resumo-mini">
+          <div><b>${abertas.length}</b><span>abertas</span></div>
+          <div><b>${lista.filter((o) => o.status === 'em_execucao').length}</b><span>em execução</span></div>
+          <div><b>${lista.filter((o) => o.status === 'concluida').length}</b><span>concluídas</span></div>
+        </div>
+        <h2 class="section-title">${gestor ? 'Todas as OS' : (podeOS('abrir_os') ? 'OS' : 'Minhas OS')} (${lista.length})</h2>
         ${lista.length ? lista.map(cartao).join('') : '<p class="muted center">Nenhuma OS ainda.</p>'}
-        <p class="muted center" style="margin-top:14px">O painel de gestão e a execução entram nas próximas etapas.</p>
       </main>`;
     bindGo();
     bindBack();
   }
 
   async function telaOSDetalhe(id) {
-    // Nesta etapa o detalhe é só leitura; painel do gestor e execução vêm depois.
-    const os = await OSData.obter(id);
+    root().innerHTML = `${barra('OS', '/os')}<main class="container"><p class="muted center">Carregando...</p></main>`;
+    bindBack();
+    await osPerfis();
+    const os = await OSData.obterCompleto(id);
     if (!os) { toast('OS não encontrada'); return nav('/os'); }
-    const st = os.aberturaStatus === 'em_andamento' ? 'Abertura em andamento' : osStatusLabel(os.status);
-    const itens = (os.itens || []).map((it) => `
-      <div class="card"><b>${esc(it.ambiente)} · ${esc(it.item)}</b>
-        <div class="muted">${(it.fotosAntes || []).length} foto(s)${it.observacao ? ' · ' + esc(it.observacao) : ''}</div>
-        ${(it.fotosAntes || []).length ? `<div class="fotos-row" style="margin-top:6px">${it.fotosAntes.map((f) => `<div class="foto-thumb"><img src="${f.url}"></div>`).join('')}</div>` : ''}
-      </div>`).join('');
+    const meu = Auth.atual() || {};
+    const gestor = podeOS('gerir_os');
+    const souExecutor = podeOS('executar_os') && os.executorId === meu.id;
+    const emAbertura = os.aberturaStatus === 'em_andamento';
+
+    const stTxt = emAbertura ? 'Abertura em andamento' : osStatusLabel(os.status);
+    const du = diasUteis(os.previsaoInicio, os.previsaoTermino);
+
+    const itemCard = (it) => {
+      const nc = it.statusItem;
+      const cor = nc === 'concluido' ? '#16a34a' : nc === 'nao_concluido' ? '#dc2626' : nc === 'em_execucao' ? '#d97706' : '#6b7280';
+      const fotosA = (it.fotosAntes || []).map((f) => `<div class="foto-thumb"><img src="${f.url}"></div>`).join('');
+      const fotosD = (it.fotosDepois || []).map((f) => `<div class="foto-thumb"><img src="${f.url}"></div>`).join('');
+      return `
+      <div class="card">
+        <div class="vist-card-top"><strong>${esc(it.codigo ? it.codigo + ' · ' : '')}${esc(it.ambiente)} · ${esc(it.item)}</strong>
+          <span class="tag" style="--c:${cor}">${esc(osItemStatusLabel(it.statusItem))}</span></div>
+        ${it.observacao ? `<div class="muted">${esc(it.observacao)}</div>` : ''}
+        ${fotosA ? `<div class="muted" style="margin-top:6px">Antes:</div><div class="fotos-row">${fotosA}</div>` : ''}
+        ${fotosD ? `<div class="muted" style="margin-top:6px">Depois:</div><div class="fotos-row">${fotosD}</div>` : ''}
+        ${it.notaExecucao ? `<div class="muted" style="margin-top:6px">Execução: ${esc(it.notaExecucao)}</div>` : ''}
+        ${souExecutor && !emAbertura ? `<button class="btn btn-ghost btn-sm btn-block" data-exec-item="${it.id}" style="margin-top:8px">Registrar execução</button>` : ''}
+      </div>`;
+    };
+
+    // Bloco de classificação do gestor (Fase 2).
+    const opsExec = Object.entries(_osPerfis || {}).map(([id2, nome]) => [id2, nome]);
+    const blocoGestor = !gestor ? '' : `
+      <section class="bloco"><h3>Classificação (gestor)</h3>
+        ${campoSel('g-resp', 'Responsabilidade', os.responsabilidade || '', [['', '—']].concat(OS_RESPONSAVEIS))}
+        ${campoSel('g-prio', 'Prioridade', os.prioridade || '', [['', '—']].concat(OS_PRIORIDADE))}
+        ${campoSel('g-compl', 'Complexidade', os.complexidade || '', [['', '—']].concat(OS_COMPLEXIDADE))}
+        <span class="field-label">Especialidades</span>
+        <div class="chips" id="g-esp">${OS_ESPECIALIDADES.map((e) => `<button type="button" class="chip ${(os.especialidades || []).includes(e) ? 'sel' : ''}" data-esp="${esc(e)}" style="--c:#1C4F9A">${esc(e)}</button>`).join('')}</div>
+        <div class="row">
+          ${campoSel('g-ferr', 'Ferramentas', os.ferramentas || '', [['', '—']].concat(OS_RECURSO))}
+          ${campoSel('g-ins', 'Insumos', os.insumos || '', [['', '—']].concat(OS_RECURSO))}
+        </div>
+        ${campoSel('g-mdo', 'Mão de obra', os.maoDeObra || '', [['', '—']].concat(OS_RECURSO))}
+        ${campoSel('g-exec', 'Executor', os.executorId || '', [['', '—']].concat(opsExec))}
+        <div class="row">
+          ${campo('g-pini', 'Previsão início', os.previsaoInicio || '', 'date')}
+          ${campo('g-pfim', 'Previsão término', os.previsaoTermino || '', 'date')}
+        </div>
+        ${du != null ? `<p class="muted">Prazo: ${du} dia(s) útil(eis)</p>` : ''}
+        ${campoSel('g-status', 'Status da OS', os.status || 'aberta', OS_STATUS_OPCOES)}
+        <button class="btn btn-ok btn-block" id="g-salvar">Salvar classificação</button>
+      </section>`;
+
     root().innerHTML = `${barra(os.codigo || 'OS', '/os')}
-      <main class="container">
+      <main class="container form-item">
         <div class="hub-head"><div class="muted">${esc(os.imovel || os.endereco || '')}${os.areaLocada ? ' · ' + esc(os.areaLocada) : ''}</div>
-          <span class="badge">${esc(st)}</span></div>
+          <span class="badge" style="background:${osStatusCor(os.status)};color:#fff">${esc(stTxt)}</span></div>
         ${os.locatario ? `<p class="muted">Locatário: ${esc(os.locatario)}</p>` : ''}
         ${os.observacoes ? `<p>${esc(os.observacoes)}</p>` : ''}
+        ${os.executorId ? `<p class="muted">Executor: ${esc(osNome(os.executorId))}${os.prioridade ? ' · Prioridade ' + (OS_PRIORIDADE.find((x) => x[0] === os.prioridade) || [, os.prioridade])[1] : ''}</p>` : ''}
+
+        ${souExecutor && !emAbertura && os.status !== 'concluida' ? `<button class="btn btn-primary btn-block btn-lg" id="os-iniciar-exec">▶ Iniciar / registrar visita (GPS)</button>` : ''}
+
+        ${blocoGestor}
+
         <h2 class="section-title">Itens (${(os.itens || []).length})</h2>
-        ${itens || '<p class="muted center">Sem itens.</p>'}
+        ${(os.itens || []).map(itemCard).join('') || '<p class="muted center">Sem itens.</p>'}
+
         <div class="hub-actions" style="margin-top:12px">
           <button class="btn btn-ghost" id="os-sync">Sincronizar</button>
-          ${podeOS('gerir_os') || (os.aberturaStatus === 'em_andamento') ? '<button class="btn btn-danger-ghost" id="os-del">Excluir (local)</button>' : ''}
+          ${gestor || emAbertura ? '<button class="btn btn-danger-ghost" id="os-del">Excluir (local)</button>' : ''}
         </div>
       </main>`;
     bindBack();
+
     const sy = document.getElementById('os-sync');
     if (sy) sy.onclick = async () => { try { const r = await OSData.sincronizar(); toast(r.pendentes ? r.pendentes + ' pendente(s)' : 'Sincronizado'); telaOSDetalhe(id); } catch (e) { toast('Sem conexão'); } };
     const dl = document.getElementById('os-del');
     if (dl) dl.onclick = async () => { if (!(await confirmar('Excluir esta OS deste aparelho?', { titulo: 'Excluir OS', okLabel: 'Excluir', perigo: true }))) return; await OSData.excluirLocal(id); nav('/os'); };
+
+    // Gestor: salvar classificação.
+    if (gestor) {
+      let esp = (os.especialidades || []).slice();
+      root().querySelectorAll('#g-esp .chip').forEach((c) => {
+        c.onclick = () => { const n = c.dataset.esp; if (esp.includes(n)) esp = esp.filter((x) => x !== n); else esp.push(n); c.classList.toggle('sel'); };
+      });
+      document.getElementById('g-salvar').onclick = async () => {
+        const g = (x) => { const el = document.getElementById(x); return el ? el.value : ''; };
+        await OSData.atualizarCabecalho(os, {
+          responsabilidade: g('g-resp') || null, prioridade: g('g-prio') || null,
+          complexidade: g('g-compl') || null, especialidades: esp,
+          ferramentas: g('g-ferr') || null, insumos: g('g-ins') || null, maoDeObra: g('g-mdo') || null,
+          executorId: g('g-exec') || null,
+          previsaoInicio: g('g-pini') || null, previsaoTermino: g('g-pfim') || null,
+          status: g('g-status'),
+        });
+        toast('Classificação salva'); telaOSDetalhe(id);
+      };
+    }
+
+    // Executor: iniciar visita (grava sessão com GPS).
+    const ie = document.getElementById('os-iniciar-exec');
+    if (ie) ie.onclick = async () => {
+      toast('Obtendo GPS...');
+      const geo = await capturarGeo();
+      const agora = new Date().toISOString();
+      await OSData.adicionarSessao(os, { fase: 'execucao', usuarioId: meu.id, inicio: agora, fim: agora, latitude: geo && geo.latitude, longitude: geo && geo.longitude, precisaoM: geo && geo.precisaoM });
+      toast(geo ? 'Visita registrada com GPS' : 'Visita registrada (sem GPS)');
+      telaOSDetalhe(id);
+    };
+
+    // Executor: registrar execução de um item.
+    root().querySelectorAll('[data-exec-item]').forEach((b) => { b.onclick = () => execItemOS(os, b.dataset.execItem, () => telaOSDetalhe(id)); });
+  }
+
+  // Editor de execução de um item da OS (fotos do depois, nota, status).
+  function execItemOS(os, itemId, voltar) {
+    const base = (os.itens || []).find((x) => x.id === itemId);
+    if (!base) return;
+    const it = JSON.parse(JSON.stringify(base));
+    const render = () => {
+      const fotosA = (it.fotosAntes || []).map((f) => `<div class="foto-thumb"><img src="${f.url}"></div>`).join('') || '<span class="muted">Sem foto de abertura.</span>';
+      const fotosD = (it.fotosDepois || []).map((f, i) => `<div class="foto-thumb"><img src="${f.url}"><button class="foto-del" data-fdel="${i}">✕</button></div>`).join('') || '<span class="muted">Sem foto.</span>';
+      root().innerHTML = `${barra('Execução do item', '/os/' + os.id)}
+      <main class="container form-item">
+        <section class="bloco"><h3>${esc(it.ambiente)} · ${esc(it.item)}</h3>
+          ${it.observacao ? `<p class="muted">${esc(it.observacao)}</p>` : ''}
+          <div class="muted">Foto(s) da abertura:</div><div class="fotos-row">${fotosA}</div>
+        </section>
+        <section class="bloco"><h3>Situação após execução</h3>
+          <div class="chips" id="ei-status">${OS_ITEM_STATUS.map(([v, l]) => `<button type="button" class="chip ${it.statusItem === v ? 'sel' : ''}" data-s="${v}" style="--c:${v === 'concluido' ? '#16a34a' : v === 'nao_concluido' ? '#dc2626' : '#d97706'}">${l}</button>`).join('')}</div>
+        </section>
+        <section class="bloco"><h3>Fotos do depois</h3>
+          <div class="fotos-row">${fotosD}</div>
+          <input type="file" id="ei-inp" accept="image/*" capture="environment" multiple hidden>
+          <button type="button" class="btn btn-foto btn-block btn-lg" id="ei-add">📷 Adicionar foto</button>
+        </section>
+        <section class="bloco"><h3>Nota da execução</h3>
+          <textarea id="ei-nota" rows="2" placeholder="O que foi feito">${esc(it.notaExecucao || '')}</textarea></section>
+        <div class="acoes-fixas"><button class="btn btn-ok btn-lg" id="ei-salvar">Salvar execução</button></div>
+      </main>`;
+      bindBack();
+      const cap = () => { const n = document.getElementById('ei-nota'); if (n) it.notaExecucao = n.value; };
+      root().querySelectorAll('#ei-status .chip').forEach((c) => { c.onclick = () => { cap(); it.statusItem = c.dataset.s; render(); }; });
+      root().querySelectorAll('[data-fdel]').forEach((b) => { b.onclick = () => { cap(); it.fotosDepois.splice(Number(b.dataset.fdel), 1); render(); }; });
+      document.getElementById('ei-add').onclick = () => document.getElementById('ei-inp').click();
+      document.getElementById('ei-inp').onchange = async (e) => {
+        if (!e.target.files.length) return; cap(); toast('Processando foto...');
+        try { const urls = await ImageUtil.comprimirVarios(e.target.files); urls.forEach((u) => (it.fotosDepois = it.fotosDepois || []).push({ id: OSData.uuid(), url: u, descricao: '' })); render(); }
+        catch (err) { toast('Erro ao processar foto'); }
+        e.target.value = '';
+      };
+      document.getElementById('ei-salvar').onclick = async () => {
+        cap();
+        if (it.statusItem === 'pendente') return toast('Escolha a situação do item');
+        await OSData.atualizarItem(os, it);
+        toast('Execução registrada');
+        if (voltar) voltar();
+      };
+    };
+    render();
   }
 
   async function telaOSNova() {

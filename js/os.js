@@ -69,6 +69,10 @@ const OSData = (() => {
   // Só as colunas de cada tabela. O servidor ignora o que quem-abre não pode
   // definir (classificação, status), então mandar tudo é inofensivo.
   function linhaCabecalho(os) {
+    // Todas as colunas editáveis do cabeçalho. O servidor (supabase/os.sql)
+    // ignora, para quem-abre, os campos que só o gestor pode mudar — então
+    // mandar o conjunto completo é seguro e faz a classificação do gestor
+    // persistir de fato.
     return {
       id: os.id, empresa_id: os.empresaId, origem: os.origem || 'manual',
       vistoria_id: os.vistoriaId || null,
@@ -77,8 +81,15 @@ const OSData = (() => {
       observacoes: os.observacoes || null,
       abertura_status: os.aberturaStatus || 'em_andamento',
       aberta_em: os.abertaEm || new Date().toISOString(),
+      status: os.status || 'aberta',
       responsabilidade: os.responsabilidade || null,
       prioridade: os.prioridade || null,
+      complexidade: os.complexidade || null,
+      especialidades: os.especialidades || [],
+      ferramentas: os.ferramentas || null,
+      insumos: os.insumos || null,
+      mao_de_obra: os.maoDeObra || null,
+      executor_id: os.executorId || null,
       previsao_inicio: os.previsaoInicio || null,
       previsao_termino: os.previsaoTermino || null,
     };
@@ -199,9 +210,92 @@ const OSData = (() => {
     return data || [];
   }
 
+  // Converte uma linha do banco (snake) para o agregado local (camel).
+  function daLinha(r) {
+    return {
+      id: r.id, empresaId: r.empresa_id, numero: r.numero, codigo: r.codigo,
+      origem: r.origem, vistoriaId: r.vistoria_id,
+      imovel: r.imovel, endereco: r.endereco, areaLocada: r.area_locada,
+      locatario: r.locatario, observacoes: r.observacoes,
+      aberturaStatus: r.abertura_status, abertaEm: r.aberta_em, abertaPor: r.aberta_por,
+      status: r.status, responsabilidade: r.responsabilidade, prioridade: r.prioridade,
+      complexidade: r.complexidade, especialidades: r.especialidades || [],
+      ferramentas: r.ferramentas, insumos: r.insumos, maoDeObra: r.mao_de_obra,
+      executorId: r.executor_id, previsaoInicio: r.previsao_inicio, previsaoTermino: r.previsao_termino,
+      inicioReal: r.inicio_real, terminoReal: r.termino_real,
+      fechadaPor: r.fechada_por, fechadaEm: r.fechada_em,
+      itens: [], sessoes: [],
+    };
+  }
+  const itemDaLinha = (r) => ({
+    id: r.id, ordem: r.ordem, codigo: r.codigo, ambiente: r.ambiente, item: r.item,
+    observacao: r.observacao, classificacao: r.classificacao,
+    fotosAntes: r.fotos_antes || [], fotosDepois: r.fotos_depois || [],
+    notaExecucao: r.nota_execucao, statusItem: r.status_item,
+    statusPor: r.status_por, origemVistoriaId: r.origem_vistoria_id,
+    origemItemId: r.origem_item_id, origemFotoId: r.origem_foto_id,
+  });
+  const sessaoDaLinha = (r) => ({
+    id: r.id, fase: r.fase, usuarioId: r.usuario_id, inicio: r.inicio, fim: r.fim,
+    latitude: r.latitude, longitude: r.longitude, precisaoM: r.precisao_m,
+  });
+
+  // OS completa: usa o agregado local; se online e faltando itens, busca na
+  // nuvem (cabeçalho + itens + sessões) e atualiza o cache local.
+  async function obterCompleto(id) {
+    let os = await obter(id);
+    const sb = cliente();
+    if (sb && navigator.onLine) {
+      try {
+        const { data: cab } = await sb.from('ordens_servico').select('*').eq('id', id).single();
+        if (cab) {
+          const [{ data: its }, { data: ses }] = await Promise.all([
+            sb.from('os_itens').select('*').eq('os_id', id).order('ordem'),
+            sb.from('os_sessoes').select('*').eq('os_id', id).order('inicio'),
+          ]);
+          const nuvem = daLinha(cab);
+          nuvem.itens = (its || []).map(itemDaLinha);
+          nuvem.sessoes = (ses || []).map(sessaoDaLinha);
+          // Preserva rascunhos locais ainda não enviados (sem numero do servidor).
+          if (!os || os.numero || nuvem.numero) { await salvarLocal(nuvem); os = nuvem; }
+        }
+      } catch (e) { /* offline ou sem acesso: fica com o local */ }
+    }
+    return os;
+  }
+
+  // Gestor altera o cabeçalho (classificação, atribuição, status). Envia o
+  // cabeçalho; o servidor rejeita o que o papel não pode (supabase/os.sql).
+  async function atualizarCabecalho(os, campos) {
+    Object.assign(os, campos);
+    await salvarLocal(os);
+    await enfileirar('ordens_servico', os.id, linhaCabecalho(os));
+    sincronizar().catch(() => {});
+    return os;
+  }
+  // Executor registra a execução de um item (fotos_depois, nota, status).
+  async function atualizarItem(os, item) {
+    const i = (os.itens || []).findIndex((x) => x.id === item.id);
+    if (i >= 0) os.itens[i] = item; else (os.itens = os.itens || []).push(item);
+    await salvarLocal(os);
+    await enfileirar('os_itens', item.id, linhaItem(os, item));
+    sincronizar().catch(() => {});
+    return os;
+  }
+  // Registra uma sessão de campo (abertura ou execução) com GPS.
+  async function adicionarSessao(os, sessao) {
+    sessao.id = sessao.id || uuid();
+    (os.sessoes = os.sessoes || []).push(sessao);
+    await salvarLocal(os);
+    await enfileirar('os_sessoes', sessao.id, linhaSessao(os, sessao));
+    sincronizar().catch(() => {});
+    return sessao;
+  }
+
   return {
-    uuid, novaOS, novoItem, salvar, salvarLocal, obter, listar, excluirLocal,
+    uuid, novaOS, novoItem, salvar, salvarLocal, obter, obterCompleto, listar, excluirLocal,
     enfileirarOS, sincronizar, temPendentes, baixarNuvem,
-    linhaCabecalho, linhaItem, linhaSessao,
+    atualizarCabecalho, atualizarItem, adicionarSessao,
+    linhaCabecalho, linhaItem, linhaSessao, daLinha,
   };
 })();

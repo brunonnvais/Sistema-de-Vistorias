@@ -475,3 +475,10 @@ section.card { margin-bottom: 14px; }
 .foto-card-corpo { padding: 0 10px 10px; border-top: 1px solid var(--linha); }
 .foto-card-corpo .chips { margin-bottom: 8px; }
 .foto-card-corpo textarea { margin-bottom: 8px; }
+
+/* ------------------------- painel de OS ------------------------- */
+.os-alerta { border-left: 4px solid #dc2626; }
+.os-destaque {
+  background: #fef2f2; border: 1px solid #fecaca; color: #991b1b;
+  border-radius: 10px; padding: 10px 12px; margin-bottom: 12px; font-size: .9rem;
+}
