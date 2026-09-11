@@ -17,3 +17,4 @@ result.txt
 
 # Export de dados (contem dados reais e fotos)
 backup-vistoria-vs/
+tools/__pycache__/
