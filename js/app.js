@@ -1664,6 +1664,7 @@ const App = (() => {
           <button class="card hub-tile" data-go="/v/${atual.id}/cabecalho">⚙️<span>Cabeçalho</span></button>
           ${Auth.pode('gerenciar_usuarios') ? '<button class="card hub-tile" data-go="/config-termo">📐<span>Config. do termo</span></button>' : ''}
           ${Auth.pode('finalizar_exportar') ? `<button class="card hub-tile" id="im-pdf">📄<span>Gerar PDF</span></button>` : ''}
+          ${(Auth.pode('abrir_os') || Auth.pode('gerir_os')) && stI.naoConforme ? `<button class="card hub-tile" id="im-gerar-os">🧰<span>Gerar OS (${stI.naoConforme})</span></button>` : ''}
         </div>
         <div class="hub-actions">
           ${Auth.pode('finalizar_exportar') ? `<button class="btn btn-ghost" id="im-finalizar">${finalizada ? 'Reabrir' : 'Finalizar'}</button>` : ''}
@@ -1674,6 +1675,8 @@ const App = (() => {
     bindBack();
     const pdf = document.getElementById('im-pdf');
     if (pdf) pdf.onclick = () => gerarPDFImovel();
+    const gos = document.getElementById('im-gerar-os');
+    if (gos) gos.onclick = () => gerarOSDaVistoria(atual);
     const fin = document.getElementById('im-finalizar');
     if (fin) fin.onclick = async () => { atual.status = finalizada ? 'em_andamento' : 'finalizada'; await persistir(); router(); };
     document.getElementById('im-excluir').onclick = async () => {
@@ -2220,6 +2223,75 @@ const App = (() => {
     } catch (e) { return { imoveis: [], areas: [], locs: [], endPorImovel: {} }; }
   }
 
+  // Grau da não conformidade -> prioridade e prazo da OS (decisão da reunião:
+  // crítico na semana seguinte; mínimo em ~3 meses).
+  function grauParaPrioridade(classificacao) {
+    const c = String(classificacao || '').toLowerCase();
+    if (['critico', 'crítico', 'ruim'].includes(c)) return { ordem: 3, prioridade: 'alta', prazoDias: 7 };
+    if (['medio', 'médio', 'regular'].includes(c)) return { ordem: 2, prioridade: 'media', prazoDias: 30 };
+    return { ordem: 1, prioridade: 'baixa', prazoDias: 90 };
+  }
+  const _addDias = (n) => { const d = new Date(); d.setDate(d.getDate() + n); return d.toISOString().slice(0, 10); };
+
+  // Gera (ou completa) OS a partir das NÃO CONFORMIDADES de uma vistoria de
+  // imóvel: uma OS por responsável, vinculada à vistoria. Reexecutar só
+  // acrescenta o que ainda não virou item de OS (chave origem_item+origem_foto).
+  async function gerarOSDaVistoria(v) {
+    const uni = (unidadesImovel(v) || []).filter((u) => u.conformidade === 'NaoConforme');
+    if (!uni.length) return toast('Nenhuma não conformidade para gerar OS');
+    const num = numerarImovel(v);
+    // agrupa por responsável (padrão Proprietário)
+    const grupos = {};
+    uni.forEach((u) => { const r = u.responsavel || 'Proprietário'; (grupos[r] = grupos[r] || []).push(u); });
+
+    // OS já existentes desta vistoria neste aparelho, por responsável
+    let existentes = [];
+    try { existentes = (await OSData.listar()).filter((o) => o.vistoriaId === v.id); } catch (e) {}
+    const chaveU = (u) => (u.it.id) + ':' + ((u.foto && u.foto.id) || '');
+
+    let novas = 0, novosItens = 0;
+    for (const resp of Object.keys(grupos)) {
+      const grupo = grupos[resp];
+      let os = existentes.find((o) => (o.responsabilidade || 'Proprietário') === resp);
+      const jaTem = new Set((os && os.itens || []).map((it) => (it.origemItemId || '') + ':' + (it.origemFotoId || '')));
+      const pendentes = grupo.filter((u) => !jaTem.has(chaveU(u)));
+      if (!pendentes.length) continue;
+
+      const itens = pendentes.map((u) => OSData.novoItem(u.amb.nome, u.it.nome, {
+        codigo: num.mapa[u.it.id] || null,
+        classificacao: u.classificacao || null,
+        observacao: u.descricao || u.it.descricao || '',
+        fotosAntes: u.foto ? [{ id: u.foto.id || OSData.uuid(), url: u.foto.url, descricao: u.foto.descricao || '' }] : [],
+        origemVistoriaId: v.id, origemItemId: u.it.id, origemFotoId: (u.foto && u.foto.id) || null,
+      }));
+      // prioridade/prazo pela não conformidade mais grave do grupo
+      const pri = pendentes.map((u) => grauParaPrioridade(u.classificacao)).sort((a, b) => b.ordem - a.ordem)[0];
+
+      if (os) {
+        os.itens = (os.itens || []).concat(itens.map((it, i) => ({ ...it, ordem: (os.itens || []).length + i + 1 })));
+        // não rebaixa prioridade já definida pelo gestor
+        if (!os.prioridade) { os.prioridade = pri.prioridade; os.previsaoTermino = os.previsaoTermino || _addDias(pri.prazoDias); }
+        await OSData.salvar(os);
+      } else {
+        os = OSData.novaOS({
+          empresaId: v.empresaId || empresaAlvoId(), origem: 'vistoria', vistoriaId: v.id,
+          imovel: v.codigoImovel || '', endereco: v.endereco || '', areaLocada: v.areaLocada || '',
+          locatario: v.locataria || '', responsabilidade: resp,
+          prioridade: pri.prioridade, previsaoTermino: _addDias(pri.prazoDias),
+          itens: itens.map((it, i) => ({ ...it, ordem: i + 1 })),
+        });
+        // a abertura já nasce concluída: veio de uma vistoria, não de campo
+        os.aberturaStatus = 'concluida';
+        await OSData.salvar(os);
+        novas++;
+      }
+      novosItens += pendentes.length;
+    }
+    if (!novosItens) return toast('As não conformidades já estão em OS');
+    toast(`${novosItens} não conformidade(s) em ${novas || 'OS existente(s)'}${novas ? ' nova(s) OS' : ''}`);
+    nav('/os');
+  }
+
   // Opções de classificação da OS (Fase 2). Rótulos legíveis.
   const OS_PRIORIDADE = [['urgente', 'Urgente'], ['alta', 'Alta'], ['media', 'Média'], ['baixa', 'Baixa']];
   const OS_COMPLEXIDADE = [['alta', 'Alta'], ['media', 'Média'], ['baixa', 'Baixa']];
@@ -2759,25 +2831,45 @@ const App = (() => {
   async function iniciarVistoriaDaDemanda(d) {
     if (!d) return;
     const hoje = new Date().toISOString().slice(0, 10);
-    const nova = {
-      id: uid(),
-      empresaId: empresaAlvoId(),
-      empreendimento: d.empreendimento || d.cliente || 'Vistoria',
-      cliente: d.cliente || '',
-      localizacao: d.localizacao || '',
-      tipoImovel: (typeof PADRAO_VS !== 'undefined' && PADRAO_VS.tipoImovel) || '',
-      tipoVistoria: (typeof TIPOS_VISTORIA !== 'undefined' && TIPOS_VISTORIA[0].v) || 'anual',
-      vistoriador: (Auth.atual() && Auth.atual().nome) || '',
-      periodoInicio: hoje,
-      mesAnoRef: mesAnoDe(hoje),
-      status: 'em_andamento',
-      itens: [],
-      consideracoesFinais: '',
-      assinaturas: { responsavel: null, locador: null, vistoriador: null },
-      subareasCustom: {},
-      demanda: { id: d.id, checklist: d.checklist || [] },
-      criadoEm: new Date().toISOString(),
-    };
+    const demanda = { id: d.id, checklist: d.checklist || [] };
+    let nova;
+    if (modoImovel()) {
+      // Empresa de imóvel (VRI): a vistoria da demanda tem que ser do tipo
+      // imóvel, não predial — senão abre o fluxo errado (bug anterior).
+      nova = {
+        id: uid(), modo: 'imovel', empresaId: empresaAlvoId(),
+        tipoTermo: 'inicial', sistemas: ['GERAL'],
+        endereco: d.localizacao || '', locataria: d.cliente || '',
+        codigoImovel: d.empreendimento || '', areaLocada: '',
+        vistoriador: (Auth.atual() && Auth.atual().nome) || '',
+        dataVistoria: hoje, mesAnoRef: mesAnoDe(hoje),
+        empreendimento: d.empreendimento || d.cliente || '', cliente: d.cliente || '',
+        status: 'em_andamento',
+        ambientes: [], resumo: { chaves: [], medidores: [] },
+        assinaturas: { locadora: null, locataria: null, vistoriador: null, testemunha1: null, testemunha2: null },
+        demanda, criadoEm: new Date().toISOString(),
+      };
+    } else {
+      nova = {
+        id: uid(),
+        empresaId: empresaAlvoId(),
+        empreendimento: d.empreendimento || d.cliente || 'Vistoria',
+        cliente: d.cliente || '',
+        localizacao: d.localizacao || '',
+        tipoImovel: (typeof PADRAO_VS !== 'undefined' && PADRAO_VS.tipoImovel) || '',
+        tipoVistoria: (typeof TIPOS_VISTORIA !== 'undefined' && TIPOS_VISTORIA[0].v) || 'anual',
+        vistoriador: (Auth.atual() && Auth.atual().nome) || '',
+        periodoInicio: hoje,
+        mesAnoRef: mesAnoDe(hoje),
+        status: 'em_andamento',
+        itens: [],
+        consideracoesFinais: '',
+        assinaturas: { responsavel: null, locador: null, vistoriador: null },
+        subareasCustom: {},
+        demanda,
+        criadoEm: new Date().toISOString(),
+      };
+    }
     await DB.salvar(nova);
     atual = nova;
     try { Sync.push(nova); } catch (e) {}

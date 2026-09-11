@@ -192,7 +192,14 @@ const OSData = (() => {
           }
           await removerPend(p.chave);
         } catch (e) {
-          // deixa na fila para a próxima tentativa (offline, conflito temporário)
+          // Violação de unicidade (23505): a linha já existe no servidor — o
+          // caso de "gerar OS de novo" para uma não conformidade já exportada.
+          // Tira da fila para não reenviar para sempre.
+          const cod = e && (e.code || (e.details && e.details.code));
+          if (cod === '23505' || /duplicate key|already exists/i.test((e && e.message) || '')) {
+            await removerPend(p.chave);
+          }
+          // demais erros (offline, conflito temporário): deixa na fila
         }
       }
     } finally { _sincronizando = false; }
