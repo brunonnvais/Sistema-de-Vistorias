@@ -337,6 +337,7 @@ const App = (() => {
       if (!modoImovel() || !(Auth.pode('abrir_os') || Auth.pode('executar_os') || Auth.pode('gerir_os'))) return telaHome();
       const sub = partes[1];
       if (sub === 'nova') { if (!(Auth.pode('abrir_os') || Auth.pode('gerir_os'))) return telaHome(); return telaOSNova(); }
+      if (sub === 'especialidades') { if (!Auth.pode('gerir_os')) return telaHome(); return telaOSEspecialidades(); }
       if (sub) return telaOSDetalhe(sub);
       return telaOSHome();
     }
@@ -1678,7 +1679,16 @@ const App = (() => {
     const gos = document.getElementById('im-gerar-os');
     if (gos) gos.onclick = () => gerarOSDaVistoria(atual);
     const fin = document.getElementById('im-finalizar');
-    if (fin) fin.onclick = async () => { atual.status = finalizada ? 'em_andamento' : 'finalizada'; await persistir(); router(); };
+    if (fin) fin.onclick = async () => {
+      const vaiFinalizar = !finalizada;
+      atual.status = finalizada ? 'em_andamento' : 'finalizada';
+      await persistir();
+      // Veio de uma demanda? Ao finalizar, conclui a demanda (igual ao predial).
+      if (vaiFinalizar && atual.demanda && atual.demanda.id) {
+        try { await Auth.client().from('demandas').update({ status: 'concluida' }).eq('id', atual.demanda.id); } catch (e) {}
+      }
+      router();
+    };
     document.getElementById('im-excluir').onclick = async () => {
       if (!(await confirmar('Excluir esta vistoria?', { titulo: 'Excluir vistoria', okLabel: 'Excluir', perigo: true }))) return;
       await DB.excluir(atual.id); atual = null; nav('/');
@@ -2332,6 +2342,63 @@ const App = (() => {
     return n;
   };
 
+  // Especialidades por empresa (cadastro os_especialidades). Cache local para
+  // funcionar offline; edição é online (como usuários/departamentos).
+  let _osEsp = null;
+  function _espCacheKey() { return 'vs_os_esp_' + (empresaAlvoId() || 'x'); }
+  async function osEspecialidades(forcar) {
+    if (_osEsp && !forcar) return _osEsp;
+    // cache local primeiro (offline)
+    try { const c = JSON.parse(localStorage.getItem(_espCacheKey()) || 'null'); if (c) _osEsp = c; } catch (e) {}
+    try {
+      let q = Auth.client().from('os_especialidades').select('id,nome,ativo').order('nome');
+      const emp = escopoEmpresaId(); if (emp) q = q.eq('empresa_id', emp);
+      const { data, error } = await q;
+      if (!error && data) { _osEsp = data; try { localStorage.setItem(_espCacheKey(), JSON.stringify(data)); } catch (e) {} }
+    } catch (e) {}
+    if (!_osEsp) _osEsp = OS_ESPECIALIDADES.map((n) => ({ id: null, nome: n, ativo: true }));
+    return _osEsp;
+  }
+  const osEspNomes = async () => (await osEspecialidades()).filter((e) => e.ativo).map((e) => e.nome);
+
+  async function telaOSEspecialidades() {
+    root().innerHTML = `${barra('Especialidades', '/os')}<main class="container"><p class="muted center">Carregando...</p></main>`;
+    bindBack();
+    const lista = await osEspecialidades(true);
+    const linha = (e) => `
+      <div class="card user-row">
+        <div class="ur-info"><b>${esc(e.nome)}</b>${e.ativo ? '' : '<div class="muted">inativa</div>'}</div>
+        <div class="ur-acoes">
+          ${e.id ? `<button class="btn btn-ghost btn-sm" data-esp-tog="${e.id}" data-ativo="${e.ativo ? 1 : 0}">${e.ativo ? 'Desativar' : 'Ativar'}</button>` : '<span class="muted">padrão</span>'}
+        </div>
+      </div>`;
+    root().innerHTML = `${barra('Especialidades', '/os')}
+      <main class="container">
+        <p class="muted">As especialidades aparecem na classificação da OS. Valem só para esta empresa.</p>
+        <button class="btn btn-primary btn-block btn-lg" id="esp-nova">+ Nova especialidade</button>
+        ${lista.length ? lista.map(linha).join('') : '<p class="muted center">Nenhuma cadastrada.</p>'}
+      </main>`;
+    bindBack();
+    document.getElementById('esp-nova').onclick = async () => {
+      const nome = await pedirTexto('Nome da especialidade:', { titulo: 'Nova especialidade', placeholder: 'Ex.: Serralheiro' });
+      if (!nome) return;
+      try {
+        const { error } = await Auth.client().from('os_especialidades').insert({ empresa_id: empresaAlvoId(), nome: nome.trim() });
+        if (error) throw error;
+        toast('Especialidade adicionada'); telaOSEspecialidades();
+      } catch (e) { toast('Não foi possível salvar (offline ou já existe?)'); }
+    };
+    root().querySelectorAll('[data-esp-tog]').forEach((b) => {
+      b.onclick = async () => {
+        try {
+          const { error } = await Auth.client().from('os_especialidades').update({ ativo: b.dataset.ativo !== '1' }).eq('id', b.dataset.espTog);
+          if (error) throw error;
+          telaOSEspecialidades();
+        } catch (e) { toast('Não foi possível alterar'); }
+      };
+    });
+  }
+
   async function telaOSHome() {
     root().innerHTML = `${barra('Ordens de Serviço', '/')}<main class="container"><p class="muted center">Carregando...</p></main>`;
     bindBack();
@@ -2386,6 +2453,7 @@ const App = (() => {
     root().innerHTML = `${barra('Ordens de Serviço', '/')}
       <main class="container">
         ${podeOS('abrir_os') || gestor ? '<button class="btn btn-primary btn-block btn-lg" data-go="/os/nova">+ Abrir OS</button>' : ''}
+        ${gestor ? '<button class="btn btn-ghost btn-block" data-go="/os/especialidades">⚙️ Especialidades</button>' : ''}
         ${gestor && relevantes.length ? `<div class="os-destaque"><b>⚠ ${relevantes.length} OS pedem atenção</b><span class="muted"> (urgente/alta ou início próximo)</span></div>` : ''}
         <div class="resumo-mini">
           <div><b>${abertas.length}</b><span>abertas</span></div>
@@ -2409,6 +2477,9 @@ const App = (() => {
     const gestor = podeOS('gerir_os');
     const souExecutor = podeOS('executar_os') && os.executorId === meu.id;
     const emAbertura = os.aberturaStatus === 'em_andamento';
+    const espCadastro = gestor ? await osEspNomes() : [];
+    // inclui especialidades já atribuídas que porventura não estejam mais no cadastro
+    const espOpcoes = [...new Set(espCadastro.concat(os.especialidades || []))];
 
     const stTxt = emAbertura ? 'Abertura em andamento' : osStatusLabel(os.status);
     const du = diasUteis(os.previsaoInicio, os.previsaoTermino);
@@ -2438,7 +2509,8 @@ const App = (() => {
         ${campoSel('g-prio', 'Prioridade', os.prioridade || '', [['', '—']].concat(OS_PRIORIDADE))}
         ${campoSel('g-compl', 'Complexidade', os.complexidade || '', [['', '—']].concat(OS_COMPLEXIDADE))}
         <span class="field-label">Especialidades</span>
-        <div class="chips" id="g-esp">${OS_ESPECIALIDADES.map((e) => `<button type="button" class="chip ${(os.especialidades || []).includes(e) ? 'sel' : ''}" data-esp="${esc(e)}" style="--c:#1C4F9A">${esc(e)}</button>`).join('')}</div>
+        <div class="chips" id="g-esp">${espOpcoes.map((e) => `<button type="button" class="chip ${(os.especialidades || []).includes(e) ? 'sel' : ''}" data-esp="${esc(e)}" style="--c:#1C4F9A">${esc(e)}</button>`).join('')}</div>
+        <button type="button" class="btn btn-ghost btn-sm" data-go="/os/especialidades">Editar especialidades</button>
         <div class="row">
           ${campoSel('g-ferr', 'Ferramentas', os.ferramentas || '', [['', '—']].concat(OS_RECURSO))}
           ${campoSel('g-ins', 'Insumos', os.insumos || '', [['', '—']].concat(OS_RECURSO))}
@@ -2475,6 +2547,7 @@ const App = (() => {
         </div>
       </main>`;
     bindBack();
+    bindGo();
 
     const sy = document.getElementById('os-sync');
     if (sy) sy.onclick = async () => { try { const r = await OSData.sincronizar(); toast(r.pendentes ? r.pendentes + ' pendente(s)' : 'Sincronizado'); telaOSDetalhe(id); } catch (e) { toast('Sem conexão'); } };
