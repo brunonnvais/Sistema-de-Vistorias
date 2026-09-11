@@ -4,7 +4,7 @@
  * ========================================================================= */
 
 const App = (() => {
-  const APP_VERSION = 'v55'; // marcador de versão (aparece no rodapé da home)
+  const APP_VERSION = 'v56'; // marcador de versão (aparece no rodapé da home)
   const root = () => document.getElementById('app');
   let atual = null; // vistoria carregada em memória
 
@@ -1445,6 +1445,24 @@ const App = (() => {
         <button type="button" class="chip ${ausente ? '' : 'sel'}" data-rep-ausente="${chave}" data-valor="0" style="--c:#1C4F9A">Presente</button>
       </div>
       ${ausente ? '' : `<textarea id="im-rep${chave}" rows="2" placeholder="Nome, CPF, celular e e-mail">${esc(valor && valor.toLowerCase() !== 'ausente' ? valor : '')}</textarea>`}`;
+  }
+
+  /* Helpers de formulário do modo imóvel (textarea, select e input com sugestões). */
+  function campoArea(id, label, valor, rows, ph) {
+    return `<label class="field"><span>${label}</span>
+      <textarea id="${id}" rows="${rows || 3}" placeholder="${esc(ph || '')}">${esc(valor || '')}</textarea></label>`;
+  }
+  function campoSel(id, label, valor, opcoes) {
+    const ops = opcoes.map((o) => {
+      const [val, lb] = Array.isArray(o) ? o : [o, o];
+      return `<option value="${esc(val)}" ${String(valor || '') === String(val) ? 'selected' : ''}>${esc(lb)}</option>`;
+    }).join('');
+    return `<label class="field"><span>${label}</span><select id="${id}">${ops}</select></label>`;
+  }
+  function campoLista(id, label, valor, lista, ph) {
+    return `<label class="field"><span>${label}</span>
+      <input id="${id}" list="${id}-dl" value="${esc(valor || '')}" placeholder="${esc(ph || '')}">
+      <datalist id="${id}-dl">${lista.map((o) => `<option value="${esc(o)}">`).join('')}</datalist></label>`;
   }
 
   async function telaFormImovel(v) {
