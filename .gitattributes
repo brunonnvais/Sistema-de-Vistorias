@@ -1,0 +1,7 @@
+# Scripts de shell precisam de quebra de linha LF: com CRLF o bash falha
+# ($'\r': command not found). Este repositório é usado no Windows com
+# core.autocrlf=true, que converteria esses arquivos num clone ou checkout.
+*.sh        text eol=lf
+
+# SQL executado dentro dos containers pelo psql (ex.: restaurar-auth.sql).
+tools/*.sql text eol=lf
