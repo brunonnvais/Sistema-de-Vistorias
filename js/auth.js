@@ -71,7 +71,8 @@ const Auth = (() => {
   }
 
   // Permissões padrão por papel (usadas quando o usuário não tem 'permissoes' definidas).
-  const ACOES = ['criar_vistorias', 'ver_departamento', 'ver_todos', 'gestor_departamento', 'gerenciar_usuarios', 'gerenciar_locais', 'finalizar_exportar'];
+  const ACOES = ['criar_vistorias', 'ver_departamento', 'ver_todos', 'gestor_departamento', 'gerenciar_usuarios', 'gerenciar_locais', 'finalizar_exportar',
+    'abrir_os', 'executar_os', 'gerir_os'];
   function permsPadrao(u) {
     const gestor = !!(u && (u.plataforma || u.papel === 'dev' || u.papel === 'admin'));
     return {
@@ -82,6 +83,10 @@ const Auth = (() => {
       gerenciar_usuarios: gestor,
       gerenciar_locais: gestor,
       finalizar_exportar: true,
+      // Ordem de Serviço — mesmos padrões de public.pode_os() em supabase/os.sql.
+      abrir_os: true,
+      executar_os: true,
+      gerir_os: gestor,
     };
   }
   // Permissão efetiva: usa o valor explícito do usuário; senão o padrão do papel.

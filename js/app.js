@@ -3527,7 +3527,12 @@ const App = (() => {
       gerenciar_usuarios: 'Gerenciar usuários e departamentos (todos)',
       gerenciar_locais: 'Gerenciar locais',
       finalizar_exportar: 'Finalizar, gerar PDF e exportar',
+      abrir_os: 'Abrir ordens de serviço (OS)',
+      executar_os: 'Executar as OS atribuídas a mim',
+      gerir_os: 'Gerir OS (painel, classificar, atribuir, fechar e reabrir)',
     };
+    // As permissões de OS só existem nas empresas de imóvel (VRI).
+    const acoesVisiveis = Auth.ACOES.filter((a) => !a.endsWith('_os') || modoImovel());
     // valor atual: explícito do usuário; senão o padrão do papel
     const padrao = Auth.permsPadrao({ papel: p.papel, plataforma: p.plataforma });
     const atualPerms = {};
@@ -3541,7 +3546,7 @@ const App = (() => {
       </label>
       <span class="field-label">O que este usuário pode fazer</span>
       <div class="perm-lista">
-        ${Auth.ACOES.map(
+        ${acoesVisiveis.map(
           (a) => `<label class="perm-item"><span>${rotulos[a]}</span>
             <input type="checkbox" data-acao="${a}" ${atualPerms[a] ? 'checked' : ''}></label>`
         ).join('')}
@@ -3553,7 +3558,9 @@ const App = (() => {
       </div>`);
     back.querySelector('[data-m="cancel"]').onclick = () => _fecharModal(back);
     back.querySelector('[data-m="ok"]').onclick = async () => {
-      const permissoes = {};
+      // Parte do que já está gravado: permissões que não aparecem nesta tela
+      // (ex.: as de OS, fora da VRI) não são apagadas ao salvar.
+      const permissoes = { ...(p.permissoes || {}) };
       back.querySelectorAll('[data-acao]').forEach((c) => (permissoes[c.dataset.acao] = c.checked));
       const departamento_id = back.querySelector('#pm-dept').value || null;
       const btn = back.querySelector('[data-m="ok"]');
