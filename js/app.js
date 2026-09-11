@@ -28,10 +28,12 @@ const App = (() => {
   function entrarEmpresa(emp) {
     empresaAtiva = { id: emp.id, nome: emp.nome, logo: emp.logo || null, modo: emp.modo || 'predial' };
     try { localStorage.setItem('vs_empresa_ativa', JSON.stringify(empresaAtiva)); } catch (e) {}
+    resetCacheOS(); // caches de OS são por empresa
   }
   function sairEmpresa() {
     empresaAtiva = null;
     try { localStorage.removeItem('vs_empresa_ativa'); } catch (e) {}
+    resetCacheOS();
   }
   // Empresa a ler/escrever: plataforma usa a empresa "entrada"; demais → null (RLS resolve).
   function escopoEmpresaId() {
@@ -2319,6 +2321,8 @@ const App = (() => {
   const osItemStatusLabel = (st) => (OS_ITEM_STATUS.find((x) => x[0] === st) || [, '—'])[1];
 
   // Cache de nomes de usuário (executor/responsável) por id, para o painel.
+  // Caches de OS por empresa; limpos ao entrar/sair de empresa (dev plataforma).
+  function resetCacheOS() { _osPerfis = null; _osEsp = null; }
   let _osPerfis = null;
   async function osPerfis() {
     if (_osPerfis) return _osPerfis;
