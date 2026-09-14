@@ -1718,6 +1718,7 @@ const PDFLaudo = (() => {
         if (!priv) {
           linhas.push([{ t: 'Concessionária', bold: true }, m ? val(m.concessionaria) : 'N/A']);
           linhas.push([{ t: 'Código do Cliente', bold: true }, m ? val(m.codigo) : 'N/A']);
+          linhas.push([{ t: 'Código de Instalação', bold: true }, m ? val(m.instalacao) : 'N/A']);
         }
         linhas.push([{ t: 'Nº do Medidor', bold: true }, m ? val(m.numero) : 'N/A']);
         linhas.push([{ t: 'Leitura do Medidor na Data da Vistoria', bold: true }, m ? val(m.leitura) : 'N/A']);

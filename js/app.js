@@ -1244,6 +1244,7 @@ const App = (() => {
   // Campos de um medidor. 'concessionaria' e 'codigo' só se aplicam quando o
   // medidor é da concessionária — em medidor privativo eles nem aparecem.
   const MEDIDOR_CAMPOS = [['concessionaria', 'Concessionária', 'conc'], ['codigo', 'Código do cliente', 'conc'],
+    ['instalacao', 'Código de instalação', 'conc'],
     ['numero', 'Nº do medidor', 'sempre'], ['leitura', 'Leitura na data da vistoria', 'sempre'],
     ['classificacao', 'Classificação', 'sempre'], ['situacao', 'Situação', 'sempre']];
 
@@ -2048,7 +2049,7 @@ const App = (() => {
       root().querySelectorAll('[data-ch-del]').forEach((b) => (b.onclick = () => { capturar(); chaves.splice(Number(b.dataset.chDel), 1); render(); }));
       root().querySelectorAll('[data-md-add]').forEach((b) => (b.onclick = () => {
         capturar();
-        medidores.push({ id: uid(), tipo: b.dataset.mdAdd, origem: 'concessionaria', concessionaria: '', codigo: '', numero: '', leitura: '', classificacao: '', situacao: '' });
+        medidores.push({ id: uid(), tipo: b.dataset.mdAdd, origem: 'concessionaria', concessionaria: '', codigo: '', instalacao: '', numero: '', leitura: '', classificacao: '', situacao: '' });
         render();
       }));
       root().querySelectorAll('[data-md-del]').forEach((b) => (b.onclick = async () => {
