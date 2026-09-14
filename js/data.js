@@ -453,7 +453,7 @@ const MODELO_VRI = {
 
   tituloResumo: 'RESUMO DA VISTORIA, DO IMÓVEL, DA ÁREA LOCADA E DO CONTRATO',
   legendaGeo: 'Colocar aqui o link do endereço do imóvel no google e/ou latitude longitude',
-  tituloPlanta: 'PLANTA BAIXA DO IMÓVEL / ÁREA LOCADA',
+  tituloPlanta: 'PLANTA BAIXA / CROQUI DO IMÓVEL',
 
   tituloFotografico: 'RELATÓRIO FOTOGRÁFICO',
   subtituloFotografico: 'VISTORIA',

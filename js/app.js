@@ -1237,8 +1237,37 @@ const App = (() => {
   const ANEXOS_IMOVEL = [
     ['fotoCapa', 'Foto de capa', 'Sem foto de capa. Se não anexar, o termo usa a primeira foto da vistoria.', '🏠'],
     ['mapaImagem', 'Mapa da localização', 'Sem imagem do mapa. Opcional — entra junto do link do Google Maps.', '🗺️'],
-    ['plantaBaixa', 'Planta baixa do imóvel / área locada', 'Sem planta anexada. Opcional — entra em página própria do termo.', '📐'],
+    ['plantaBaixa', 'Planta baixa / croqui do imóvel', 'Sem planta. Anexe a planta ou desenhe um croqui à mão nomeando os ambientes.', '📐'],
   ];
+
+  // Editor de croqui em modal (para quem não tem planta): desenho à mão, fundo
+  // branco. Chama onPronto(dataURL) ao confirmar. Não substitui a tela do form.
+  function abrirCroqui(onPronto) {
+    const back = _abrirModal(`
+      <h3 class="modal-titulo">Croqui do imóvel</h3>
+      <p class="muted">Desenhe as áreas e escreva os nomes (Sala 1, Cozinha...). As fotos referenciam esses ambientes.</p>
+      <div class="croqui-wrap"><canvas id="cv-croqui" class="croqui-canvas"></canvas></div>
+      <div class="modal-acoes">
+        <button class="btn btn-ghost btn-sm" data-c="limpar">Limpar</button>
+        <button class="btn btn-ghost" data-c="cancel">Cancelar</button>
+        <button class="btn btn-primary" data-c="ok">Usar croqui</button>
+      </div>`);
+    const canvas = back.querySelector('#cv-croqui');
+    const pad = SignaturePad(canvas);
+    back.querySelector('[data-c="limpar"]').onclick = () => pad.limpar();
+    back.querySelector('[data-c="cancel"]').onclick = () => _fecharModal(back);
+    back.querySelector('[data-c="ok"]').onclick = () => {
+      if (pad.vazio) return toast('Desenhe o croqui antes');
+      // Compõe fundo branco (o traço da assinatura é transparente).
+      const tmp = document.createElement('canvas');
+      tmp.width = canvas.width; tmp.height = canvas.height;
+      const ctx = tmp.getContext('2d');
+      ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, tmp.width, tmp.height);
+      ctx.drawImage(canvas, 0, 0);
+      _fecharModal(back);
+      onPronto(tmp.toDataURL('image/jpeg', 0.85));
+    };
+  }
 
   const MEDIDOR_TIPOS = [['energia', 'Energia', '⚡'], ['agua', 'Água', '💧'], ['gas', 'Gás', '🔥']];
   // Campos de um medidor. 'concessionaria' e 'codigo' só se aplicam quando o
@@ -1563,6 +1592,7 @@ const App = (() => {
                         : `<p class="muted">${ajuda}</p>`}
           <input type="file" data-img-inp="${chave}" accept="image/*" hidden>
           <button type="button" class="btn btn-ghost btn-block" data-img-add="${chave}">${icone} ${imgs[chave] ? 'Trocar imagem' : 'Anexar imagem'}</button>
+          ${chave === 'plantaBaixa' ? `<button type="button" class="btn btn-ghost btn-block" data-croqui="1">✏️ Desenhar croqui</button>` : ''}
         </section>`).join('')}
 
         <button class="btn btn-primary btn-block btn-lg" id="im-salvar">${editando ? 'Salvar alterações' : 'Criar e iniciar'}</button>
@@ -1601,6 +1631,8 @@ const App = (() => {
     root().querySelectorAll('[data-img-del]').forEach((b) => {
       b.onclick = () => { capturar(); imgs[b.dataset.imgDel] = null; render(); };
     });
+    const croq = root().querySelector('[data-croqui]');
+    if (croq) croq.onclick = () => { capturar(); abrirCroqui((dataURL) => { imgs.plantaBaixa = dataURL; render(); }); };
 
     document.getElementById('im-salvar').onclick = async () => {
       const campos = capturar();
