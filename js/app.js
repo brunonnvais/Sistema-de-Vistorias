@@ -1365,6 +1365,61 @@ const App = (() => {
     return ((MV() && MV().textoFinal) || {})[k] || [];
   }
 
+  /* Vistoria FINAL comparativa: acha a Inicial mais recente do mesmo imóvel
+   * (mesma empresa), no aparelho e, se online, na nuvem. */
+  async function acharInicialDe(codigoImovel, empresaId, excluirId) {
+    const cod = String(codigoImovel || '').trim().toLowerCase();
+    if (!cod) return null;
+    const candidatas = [];
+    try {
+      (await DB.listar()).forEach((v) => {
+        if (v.id === excluirId || v.modo !== 'imovel') return;
+        if ((v.empresaId || null) !== (empresaId || null)) return;
+        if (tipoChave(v) !== 'inicial') return;
+        if (String(v.codigoImovel || '').trim().toLowerCase() !== cod) return;
+        candidatas.push(v);
+      });
+    } catch (e) {}
+    if (!candidatas.length && navigator.onLine) {
+      try {
+        const nuvem = await Sync.listarTodas(escopoEmpresaId());
+        // Sync.listarTodas traz metadados; para o comparativo precisamos do objeto
+        // completo, então baixamos as que casam pelo empreendimento/código.
+        for (const meta of (nuvem || [])) {
+          if (String(meta.empreendimento || '').trim().toLowerCase() !== cod) continue;
+          const full = await Sync.obter(meta.id);
+          if (full && full.modo === 'imovel' && tipoChave(full) === 'inicial') { migrarImovel(full); candidatas.push(full); }
+        }
+      } catch (e) {}
+    }
+    if (!candidatas.length) return null;
+    candidatas.sort((a, b) => (b.dataVistoria || b.criadoEm || '').localeCompare(a.dataVistoria || a.criadoEm || ''));
+    return migrarImovel(candidatas[0]);
+  }
+
+  /* Copia a estrutura da Inicial para a Final: mesmos ambientes/itens, e a
+   * primeira foto de cada item da inicial vira a referência "antes" (fotoRef).
+   * As fotos do "depois" começam vazias, para o vistoriador registrar. */
+  function importarComparativo(final, inicial) {
+    const info = infoTipo(final);
+    final.sistemas = (inicial.sistemas && inicial.sistemas.length) ? inicial.sistemas.slice() : final.sistemas;
+    final.ambientes = (inicial.ambientes || []).map((amb) => ({
+      id: uid(), nome: amb.nome, sistema: amb.sistema || 'GERAL',
+      itens: (amb.itens || []).map((it) => {
+        const fRef = (it.fotos || [])[0];
+        return {
+          id: uid(), nome: it.nome,
+          conformidade: info.conformidadePadrao || 'NaoConforme',
+          responsavel: info.conformidadePadrao === 'NaoConforme' ? (info.responsavelPadrao || '') : '',
+          classificacao: '', descricao: '', fotos: [],
+          // referência da inicial (antes)
+          fotoRef: fRef ? { url: fRef.url, descricao: fRef.descricao || '', classificacao: it.classificacao || '' } : null,
+          refItemId: it.id, revisitar: it.conformidade === 'NaoConforme',
+        };
+      }),
+    }));
+  }
+
   /* Normaliza uma vistoria de imóvel para o formato atual. Roda ao abrir,
    * sem perder nada do que já foi coletado nas versões anteriores. */
   function migrarImovel(v) {
@@ -1645,6 +1700,20 @@ const App = (() => {
         assinaturas: { locadora: null, locataria: null, vistoriador: null, testemunha1: null, testemunha2: null },
         criadoEm: new Date().toISOString(),
       };
+      // Vistoria FINAL comparativa: acha a Inicial do mesmo imóvel e traz os
+      // itens como base (foto da inicial vira o "antes"). BLOCO 1.
+      if (tipoChave(nova) === 'final' && nova.codigoImovel) {
+        const ref = await acharInicialDe(nova.codigoImovel, nova.empresaId, nova.id);
+        if (ref) {
+          const trazer = await confirmar(
+            `Encontrei a vistoria inicial de ${esc(nova.codigoImovel)} (${fmtData(ref.dataVistoria) || '—'}). Trazer os itens dela para comparar (antes × depois)?`,
+            { titulo: 'Vistoria Final', okLabel: 'Trazer itens' });
+          if (trazer) {
+            importarComparativo(nova, ref);
+            nova.comparaVistoriaId = ref.id;
+          }
+        }
+      }
       await DB.salvar(nova); atual = nova; try { Sync.push(nova); } catch (e) {}
       toast('Vistoria criada'); nav('/v/' + nova.id + '/amb');
     };
@@ -1883,7 +1952,11 @@ const App = (() => {
           <datalist id="itens-sug">${ITENS_SUG.map((x) => `<option value="${esc(x)}">`).join('')}</datalist>
         </section>
 
-        <section class="bloco"><h3>Avaliação do item</h3>
+        ${it.fotoRef ? `<section class="bloco comparativo-antes"><h3>Antes (vistoria inicial)${it.revisitar ? ' · <b class="obrig">revisitar</b>' : ''}</h3>
+          <div class="fotos-row"><div class="foto-thumb"><img src="${it.fotoRef.url}"></div></div>
+          <p class="muted">Tire a mesma foto agora (mesmo enquadramento) e registre em "Fotos" abaixo.</p></section>` : ''}
+
+        <section class="bloco"><h3>${it.fotoRef ? 'Avaliação (depois)' : 'Avaliação do item'}</h3>
           <p class="muted">${fotos.length ? 'Vale para as fotos que não tiverem avaliação própria.' : 'Item sem foto conta como uma avaliação.'}</p>
           ${chipsConf(it.conformidade, 'id="im-conf"')}
           ${nc ? chipsResp(it.responsavel, 'id="im-resp"') : ''}

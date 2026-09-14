@@ -1490,10 +1490,15 @@ const PDFLaudo = (() => {
     for (const amb of v.ambientes || []) {
       for (const it of amb.itens || []) {
         const arr = [];
+        // Vistoria FINAL comparativa: a foto da inicial entra como "Antes".
+        if (it.fotoRef && it.fotoRef.url) {
+          const r0 = await rast(it.fotoRef.url);
+          if (r0) arr.push({ img: r0, antes: true, descricao: it.fotoRef.descricao || '' });
+        }
         for (const f of it.fotos || []) {
           const r = await rast(_url(f));
           if (r) arr.push({
-            img: r,
+            img: r, depois: !!it.fotoRef,
             conformidade: (f && f.conformidade) || it.conformidade,
             responsavel: (f && f.responsavel) || it.responsavel || '',
             classificacao: (f && f.classificacao) || it.classificacao || it.estado || '',
@@ -1786,7 +1791,8 @@ const PDFLaudo = (() => {
       doc.setFontSize(7.5);
       const obs = (fotos.length > 1 && it.descricao) ? doc.splitTextToSize('Observação: ' + it.descricao, larg - 4).slice(0, MAX_DESC) : [];
       const hTit = tit.length * 3.9 + 3;
-      return { tit, hTit, n, colW, fotoH, hLegenda, obs, larg,
+      const temAntes = fotos.some((f) => f.antes);
+      return { tit, hTit, n, colW, fotoH, hLegenda, obs, larg, temAntes,
         total: hTit + 1 + fotoH + 1 + 5 + (hLegenda ? hLegenda + 1 : 0) + (obs.length ? obs.length * 3.6 + 2 : 0) + 5 };
     }
     function desenharBloco(it, x, yy, m) {
@@ -1820,7 +1826,14 @@ const PDFLaudo = (() => {
         const { w, h } = imagemAjustada(f.img, m.colW, m.fotoH);
         try { doc.addImage(f.img.data, f.img.fmt, fx + (m.colW - w) / 2, cy + (m.fotoH - h) / 2, w, h, undefined, 'FAST'); } catch (e) {}
         doc.setDrawColor(...COR.cinzaClaro); doc.setLineWidth(0.2); doc.rect(fx, cy, m.colW, m.fotoH, 'S');
-        desenharAvaliacao(fx, cy + m.fotoH + 1, m.colW, f);
+        if (f.antes) {
+          // Foto de referência da inicial: rótulo "ANTES", sem avaliação.
+          doc.setFont('helvetica', 'bold'); doc.setFontSize(7.5); doc.setTextColor(...COR.cinza);
+          doc.text('ANTES (inicial)', fx + 1.5, cy + m.fotoH + 1 + 4);
+        } else {
+          if (m.temAntes) { doc.setFont('helvetica', 'bold'); doc.setFontSize(6.5); doc.setTextColor(...COR.cinza); doc.text('DEPOIS', fx + 1.5, cy + m.fotoH - 1); }
+          desenharAvaliacao(fx, cy + m.fotoH + 1, m.colW, f);
+        }
         if (f.descricao) {
           doc.setFont('helvetica', 'normal'); doc.setFontSize(7); doc.setTextColor(...COR.preto);
           doc.splitTextToSize(f.descricao, m.colW - 2).slice(0, MAX_DESC)
