@@ -1676,6 +1676,20 @@ const PDFLaudo = (() => {
       doc.textWithLink('Ver galeria de fotos (com marca d’água)', M, y + 4, { url: helpers.galeriaUrl });
       y += 8;
     }
+    // Aprovação oficial do documento (VRI): quem aprovou e quando.
+    if (Array.isArray(v.aprovacoes) && v.aprovacoes.length) {
+      garantir(8 + v.aprovacoes.length * 5);
+      doc.setFont('helvetica', 'bold'); doc.setFontSize(9.5); doc.setTextColor(...COR.preto);
+      doc.text('Documento aprovado por:', M, y + 4); y += 6;
+      doc.setFont('helvetica', 'normal');
+      v.aprovacoes.forEach((a) => {
+        let quando = '';
+        try { quando = a.em ? new Date(a.em).toLocaleString('pt-BR') : ''; } catch (e) {}
+        doc.text('• ' + (a.nome || 'Aprovador') + (quando ? ' — ' + quando : ''), M, y + 4);
+        y += 5;
+      });
+      y += 3;
+    }
 
     /* ---- planta baixa ---- */
     y += 2;

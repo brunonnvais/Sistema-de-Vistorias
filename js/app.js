@@ -4,7 +4,7 @@
  * ========================================================================= */
 
 const App = (() => {
-  const APP_VERSION = 'v58'; // marcador de versão (aparece no rodapé da home)
+  const APP_VERSION = 'v59'; // marcador de versão (aparece no rodapé da home)
   const root = () => document.getElementById('app');
   let atual = null; // vistoria carregada em memória
 
@@ -1757,6 +1757,8 @@ const App = (() => {
     const ambs = atual.ambientes || [];
     const nItens = ambs.reduce((s, a) => s + (a.itens || []).length, 0);
     const finalizada = atual.status === 'finalizada';
+    const eu = (Auth.atual() || {}).id;
+    const jaAprovei = (atual.aprovacoes || []).some((a) => a.por === eu);
     const tipoLabel = TERMO_LABEL_DE(atual);
     const stI = estatisticasImovel(atual);
     const titulo = [atual.codigoImovel, atual.areaLocada].filter(Boolean).join(' · ') || atual.endereco || 'Vistoria de imóvel';
@@ -1764,6 +1766,7 @@ const App = (() => {
       <main class="container">
         <div class="hub-head"><div class="muted">${esc(atual.locataria || '')} · ${esc(tipoLabel)}</div>
           <span class="badge ${finalizada ? 'badge-ok' : 'badge-prog'}">${finalizada ? 'Finalizada' : 'Em andamento'}</span></div>
+        ${(atual.aprovacoes || []).length ? `<div class="aprovado-box">✔ Documento aprovado por ${esc((atual.aprovacoes || []).map((a) => a.nome).join(', '))}</div>` : ''}
         <div class="resumo-mini"><div><b>${ambs.length}</b><span>ambientes</span></div><div><b>${nItens}</b><span>itens</span></div>
           <div><b>${stI.conforme}</b><span>conformes</span></div><div><b>${stI.naoConforme}</b><span>não conf.</span></div></div>
         <button class="btn btn-primary btn-block btn-xl" data-go="/v/${atual.id}/amb">🏠 Ambientes</button>
@@ -1778,6 +1781,7 @@ const App = (() => {
         </div>
         <div class="hub-actions">
           ${Auth.pode('finalizar_exportar') ? `<button class="btn btn-ghost" id="im-finalizar">${finalizada ? 'Reabrir' : 'Finalizar'}</button>` : ''}
+          ${finalizada && Auth.pode('aprovar') ? `<button class="btn btn-ghost" id="im-aprovar">${jaAprovei ? 'Retirar aprovação' : 'Aprovar documento'}</button>` : ''}
           <button class="btn btn-danger-ghost" id="im-excluir">Excluir</button>
         </div>
       </main>`;
@@ -1796,6 +1800,20 @@ const App = (() => {
       if (vaiFinalizar && atual.demanda && atual.demanda.id) {
         try { await Auth.client().from('demandas').update({ status: 'concluida' }).eq('id', atual.demanda.id); } catch (e) {}
       }
+      router();
+    };
+    const apr = document.getElementById('im-aprovar');
+    if (apr) apr.onclick = async () => {
+      const u = Auth.atual() || {};
+      atual.aprovacoes = atual.aprovacoes || [];
+      if (jaAprovei) {
+        if (!(await confirmar('Retirar sua aprovação deste documento?', { titulo: 'Retirar aprovação', okLabel: 'Retirar' }))) return;
+        atual.aprovacoes = atual.aprovacoes.filter((a) => a.por !== u.id);
+      } else {
+        if (!(await confirmar('Aprovar este documento oficialmente? Seu nome e a data ficarão registrados no relatório.', { titulo: 'Aprovar documento', okLabel: 'Aprovar' }))) return;
+        atual.aprovacoes.push({ por: u.id, nome: u.nome || u.email || 'Aprovador', em: new Date().toISOString() });
+      }
+      await persistir();
       router();
     };
     document.getElementById('im-excluir').onclick = async () => {
@@ -4353,6 +4371,7 @@ const App = (() => {
       abrir_os: 'Abrir ordens de serviço (OS)',
       executar_os: 'Executar as OS atribuídas a mim',
       gerir_os: 'Gerir OS (painel, classificar, atribuir, fechar e reabrir)',
+      aprovar: 'Aprovar vistorias (documento oficial)',
     };
     // As permissões de OS só existem nas empresas de imóvel (VRI).
     const acoesVisiveis = Auth.ACOES.filter((a) => !a.endsWith('_os') || modoImovel());
