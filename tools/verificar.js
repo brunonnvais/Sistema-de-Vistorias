@@ -34,7 +34,8 @@ function scanArquivo(rel, externosOk) {
     'Promise Array Object String Number Boolean Date Math JSON Map Set RegExp Error parseInt parseFloat isNaN ' +
     'setTimeout setInterval clearTimeout clearInterval requestAnimationFrame fetch alert confirm prompt indexedDB ' +
     'localStorage sessionStorage document window navigator location console URL Blob FileReader Image atob btoa ' +
-    'crypto structuredClone this super do else try finally throw yield of in instanceof').split(/\s+/));
+    'crypto structuredClone this super do else try finally throw yield of in instanceof ' +
+    'encodeURIComponent decodeURIComponent encodeURI decodeURI escape unescape').split(/\s+/));
   const externos = new Set(externosOk || []);
   const suspeitos = new Set();
   // Parêntese colado ao nome (estilo do código): evita falsos positivos de

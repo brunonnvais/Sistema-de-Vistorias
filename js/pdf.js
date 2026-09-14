@@ -1664,6 +1664,13 @@ const PDFLaudo = (() => {
       doc.textWithLink(v.geoLink || 'Ver localização no Google Maps', M, y + 4, { url });
       y += 8;
     }
+    // Link para a galeria de fotos (com marca d'água) dentro do app.
+    if (helpers && helpers.galeriaUrl) {
+      garantir(8);
+      doc.setFont('helvetica', 'normal'); doc.setFontSize(9.5); doc.setTextColor(...COR.azulClaro);
+      doc.textWithLink('Ver galeria de fotos (com marca d’água)', M, y + 4, { url: helpers.galeriaUrl });
+      y += 8;
+    }
 
     /* ---- planta baixa ---- */
     y += 2;

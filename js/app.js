@@ -374,6 +374,7 @@ const App = (() => {
         if (sub === 'amb' && partes[3]) return telaAmbiente(partes[3]);
         if (sub === 'amb') return telaAmbientes();
         if (sub === 'resumo') return telaResumoImovel();
+        if (sub === 'galeria') return telaGaleriaImovel();
         if (sub === 'assinaturas') return telaAssinaturasImovel();
         return telaHubImovel();
       }
@@ -1696,6 +1697,7 @@ const App = (() => {
         <button class="btn btn-primary btn-block btn-xl" data-go="/v/${atual.id}/amb">🏠 Ambientes</button>
         <div class="hub-grid">
           <button class="card hub-tile" data-go="/v/${atual.id}/resumo">🔑<span>Resumo</span></button>
+          <button class="card hub-tile" data-go="/v/${atual.id}/galeria">🖼️<span>Galeria</span></button>
           <button class="card hub-tile" data-go="/v/${atual.id}/assinaturas">✍️<span>Assinaturas</span></button>
           <button class="card hub-tile" data-go="/v/${atual.id}/cabecalho">⚙️<span>Cabeçalho</span></button>
           ${Auth.pode('gerenciar_usuarios') ? '<button class="card hub-tile" data-go="/config-termo">📐<span>Config. do termo</span></button>' : ''}
@@ -2212,16 +2214,50 @@ const App = (() => {
     render();
   }
 
+  // Marca d'água do sistema: SVG tileável com o nome da empresa + data, usado
+  // como fundo sobreposto às fotos na galeria.
+  function marcaDaguaSVG() {
+    const b = brandingEmpresa();
+    const txt = ((b && b.empresaNome) || 'VS INSPECTA').toUpperCase() + ' · ' + new Date().toLocaleDateString('pt-BR');
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="320" height="180">
+      <text x="0" y="100" transform="rotate(-30 160 90)" font-family="Arial, sans-serif" font-size="18"
+        fill="rgba(255,255,255,0.45)" font-weight="bold">${esc(txt)}</text></svg>`;
+    return 'data:image/svg+xml;base64,' + btoa(unescape(encodeURIComponent(svg)));
+  }
+
+  // Galeria de fotos da vistoria (VRI) com marca d'água do sistema.
+  function telaGaleriaImovel() {
+    const num = numerarImovel(atual);
+    const fotos = [];
+    (atual.ambientes || []).forEach((amb) => (amb.itens || []).forEach((it) => {
+      (it.fotos || []).forEach((f) => fotos.push({ url: f.url, cod: num.mapa[it.id] || '', amb: amb.nome, item: it.nome, desc: f.descricao || '' }));
+    }));
+    const marca = marcaDaguaSVG();
+    const cards = fotos.map((f) => `
+      <figure class="galeria-item">
+        <div class="galeria-foto"><img src="${f.url}" alt=""><span class="galeria-marca" style="background-image:url('${marca}')"></span></div>
+        <figcaption>${esc([f.cod, f.amb, f.item].filter(Boolean).join(' · '))}${f.desc ? '<br><span class="muted">' + esc(f.desc) + '</span>' : ''}</figcaption>
+      </figure>`).join('');
+    root().innerHTML = `${barra('Galeria de fotos', `/v/${atual.id}`)}
+      <main class="container">
+        <p class="muted">${fotos.length} foto(s) desta vistoria, com marca d'água do sistema.</p>
+        ${fotos.length ? `<div class="galeria-grid">${cards}</div>` : '<p class="muted center">Nenhuma foto ainda.</p>'}
+      </main>`;
+    bindBack();
+  }
+
   async function gerarPDFImovel() {
     if (typeof PDFLaudo.gerarImovel !== 'function') {
       return toast('PDF do Termo de Vistoria: em preparação (próxima etapa).');
     }
     toast('Gerando PDF...');
     try {
+      // Link da galeria: usa a origem atual do app (adapta a onde estiver hospedado).
+      const galeriaUrl = (typeof location !== 'undefined' && location.origin ? location.origin + location.pathname : '') + '#/v/' + atual.id + '/galeria';
       await PDFLaudo.gerarImovel(atual, {
         ...brandingEmpresa(), numerarImovel, estatisticasImovel, unidadesImovel,
         infoTipo: infoTipo(atual), escala: escalaDe(atual), textoFinal: textoFinalDe(atual),
-        sistemas: sistemasDaVistoria(atual),
+        sistemas: sistemasDaVistoria(atual), galeriaUrl,
       });
     } catch (e) {
       console.error(e);
