@@ -4,7 +4,7 @@
  * ========================================================================= */
 
 const App = (() => {
-  const APP_VERSION = 'v59'; // marcador de versão (aparece no rodapé da home)
+  const APP_VERSION = 'v60'; // marcador de versão (aparece no rodapé da home)
   const root = () => document.getElementById('app');
   let atual = null; // vistoria carregada em memória
 
@@ -1368,55 +1368,83 @@ const App = (() => {
     return ((MV() && MV().textoFinal) || {})[k] || [];
   }
 
-  /* Vistoria FINAL comparativa: acha a Inicial mais recente do mesmo imóvel
-   * (mesma empresa), no aparelho e, se online, na nuvem. */
-  async function acharInicialDe(codigoImovel, empresaId, excluirId) {
+  /* Vistoria FINAL comparativa: acha as vistorias anteriores do mesmo imóvel
+   * (mesma empresa) de um tipo (inicial/intermediaria), no aparelho e, se
+   * online, na nuvem. Retorna a lista já ordenada da mais recente para a mais
+   * antiga. */
+  async function acharVistoriasImovel(codigoImovel, empresaId, excluirId, tipo) {
     const cod = String(codigoImovel || '').trim().toLowerCase();
-    if (!cod) return null;
+    if (!cod) return [];
     const candidatas = [];
+    const vistas = new Set();
+    const casa = (v) => v && v.modo === 'imovel' && tipoChave(v) === tipo
+      && String(v.codigoImovel || v.empreendimento || '').trim().toLowerCase() === cod;
     try {
       (await DB.listar()).forEach((v) => {
-        if (v.id === excluirId || v.modo !== 'imovel') return;
-        if ((v.empresaId || null) !== (empresaId || null)) return;
-        if (tipoChave(v) !== 'inicial') return;
-        if (String(v.codigoImovel || '').trim().toLowerCase() !== cod) return;
-        candidatas.push(v);
+        if (v.id === excluirId || (v.empresaId || null) !== (empresaId || null)) return;
+        if (casa(v)) { candidatas.push(v); vistas.add(v.id); }
       });
     } catch (e) {}
-    if (!candidatas.length && navigator.onLine) {
+    if (navigator.onLine) {
       try {
         const nuvem = await Sync.listarTodas(escopoEmpresaId());
-        // Sync.listarTodas traz metadados; para o comparativo precisamos do objeto
-        // completo, então baixamos as que casam pelo empreendimento/código.
         for (const meta of (nuvem || [])) {
+          if (meta.id === excluirId || vistas.has(meta.id)) continue;
           if (String(meta.empreendimento || '').trim().toLowerCase() !== cod) continue;
           const full = await Sync.obter(meta.id);
-          if (full && full.modo === 'imovel' && tipoChave(full) === 'inicial') { migrarImovel(full); candidatas.push(full); }
+          if (casa(full)) { migrarImovel(full); candidatas.push(full); vistas.add(full.id); }
         }
       } catch (e) {}
     }
-    if (!candidatas.length) return null;
     candidatas.sort((a, b) => (b.dataVistoria || b.criadoEm || '').localeCompare(a.dataVistoria || a.criadoEm || ''));
-    return migrarImovel(candidatas[0]);
+    return candidatas.map(migrarImovel);
+  }
+
+  // Inicial mais recente (base do comparativo).
+  async function acharInicialDe(codigoImovel, empresaId, excluirId) {
+    return (await acharVistoriasImovel(codigoImovel, empresaId, excluirId, 'inicial'))[0] || null;
+  }
+
+  /* Acha, em uma lista de vistorias, o item equivalente (mesmo ambiente + mesmo
+   * nome de item) com pelo menos uma foto. Serve para o fallback: quando a
+   * Inicial não tem foto do item, procura na Intermediária mais recente. */
+  function acharFotoAnterior(vistorias, ambNome, itemNome) {
+    const norm = (s) => (s || '').trim().toLowerCase();
+    const na = norm(ambNome), ni = norm(itemNome);
+    for (const v of vistorias) {
+      for (const amb of (v.ambientes || [])) {
+        if (norm(amb.nome) !== na) continue;
+        for (const it of (amb.itens || [])) {
+          if (norm(it.nome) !== ni) continue;
+          const f = (it.fotos || [])[0];
+          if (f && f.url) return { url: f.url, descricao: f.descricao || '', classificacao: it.classificacao || '', origem: tipoChave(v) };
+        }
+      }
+    }
+    return null;
   }
 
   /* Copia a estrutura da Inicial para a Final: mesmos ambientes/itens, e a
    * primeira foto de cada item da inicial vira a referência "antes" (fotoRef).
-   * As fotos do "depois" começam vazias, para o vistoriador registrar. */
-  function importarComparativo(final, inicial) {
+   * Quando a Inicial não tem foto do item, cai para a Intermediária mais
+   * recente que tiver. As fotos do "depois" começam vazias. */
+  function importarComparativo(final, inicial, intermediarias) {
     const info = infoTipo(final);
+    const inters = intermediarias || [];
     final.sistemas = (inicial.sistemas && inicial.sistemas.length) ? inicial.sistemas.slice() : final.sistemas;
     final.ambientes = (inicial.ambientes || []).map((amb) => ({
       id: uid(), nome: amb.nome, sistema: amb.sistema || 'GERAL',
       itens: (amb.itens || []).map((it) => {
-        const fRef = (it.fotos || [])[0];
+        const f0 = (it.fotos || [])[0];
+        // "antes": foto da inicial; se não houver, a da intermediária mais recente.
+        let fotoRef = f0 ? { url: f0.url, descricao: f0.descricao || '', classificacao: it.classificacao || '', origem: 'inicial' } : null;
+        if (!fotoRef && inters.length) fotoRef = acharFotoAnterior(inters, amb.nome, it.nome);
         return {
           id: uid(), nome: it.nome,
           conformidade: info.conformidadePadrao || 'NaoConforme',
           responsavel: info.conformidadePadrao === 'NaoConforme' ? (info.responsavelPadrao || '') : '',
           classificacao: '', descricao: '', fotos: [],
-          // referência da inicial (antes)
-          fotoRef: fRef ? { url: fRef.url, descricao: fRef.descricao || '', classificacao: it.classificacao || '' } : null,
+          fotoRef,
           refItemId: it.id, revisitar: it.conformidade === 'NaoConforme',
         };
       }),
@@ -1712,7 +1740,10 @@ const App = (() => {
             `Encontrei a vistoria inicial de ${esc(nova.codigoImovel)} (${fmtData(ref.dataVistoria) || '—'}). Trazer os itens dela para comparar (antes × depois)?`,
             { titulo: 'Vistoria Final', okLabel: 'Trazer itens' });
           if (trazer) {
-            importarComparativo(nova, ref);
+            // Intermediárias servem de fallback do "antes" quando a inicial não
+            // tiver foto de algum item.
+            const inters = await acharVistoriasImovel(nova.codigoImovel, nova.empresaId, nova.id, 'intermediaria');
+            importarComparativo(nova, ref, inters);
             nova.comparaVistoriaId = ref.id;
           }
         }
@@ -1973,9 +2004,11 @@ const App = (() => {
           <datalist id="itens-sug">${ITENS_SUG.map((x) => `<option value="${esc(x)}">`).join('')}</datalist>
         </section>
 
-        ${it.fotoRef ? `<section class="bloco comparativo-antes"><h3>Antes (vistoria inicial)${it.revisitar ? ' · <b class="obrig">revisitar</b>' : ''}</h3>
+        ${it.fotoRef ? `<section class="bloco comparativo-antes"><h3>Antes (${it.fotoRef.origem === 'intermediaria' ? 'vistoria intermediária' : 'vistoria inicial'})${it.revisitar ? ' · <b class="obrig">revisitar</b>' : ''}</h3>
           <div class="fotos-row"><div class="foto-thumb"><img src="${it.fotoRef.url}"></div></div>
-          <p class="muted">Tire a mesma foto agora (mesmo enquadramento) e registre em "Fotos" abaixo.</p></section>` : ''}
+          <p class="muted">Tire a mesma foto agora (mesmo enquadramento) e registre em "Fotos" abaixo.</p></section>`
+        : (atual.comparaVistoriaId && existente ? `<section class="bloco comparativo-antes"><h3>Item novo (não constava na inicial)</h3>
+          <p class="muted">Registrado apenas na vistoria final.</p></section>` : '')}
 
         <section class="bloco"><h3>${it.fotoRef ? 'Avaliação (depois)' : 'Avaliação do item'}</h3>
           <p class="muted">${fotos.length ? 'Vale para as fotos que não tiverem avaliação própria.' : 'Item sem foto conta como uma avaliação.'}</p>

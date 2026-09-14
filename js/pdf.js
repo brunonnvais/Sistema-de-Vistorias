@@ -1493,7 +1493,7 @@ const PDFLaudo = (() => {
         // Vistoria FINAL comparativa: a foto da inicial entra como "Antes".
         if (it.fotoRef && it.fotoRef.url) {
           const r0 = await rast(it.fotoRef.url);
-          if (r0) arr.push({ img: r0, antes: true, descricao: it.fotoRef.descricao || '' });
+          if (r0) arr.push({ img: r0, antes: true, origem: it.fotoRef.origem || 'inicial', descricao: it.fotoRef.descricao || '' });
         }
         for (const f of it.fotos || []) {
           const r = await rast(_url(f));
@@ -1783,7 +1783,9 @@ const PDFLaudo = (() => {
     }
 
     function tituloItem(it) {
-      return 'Item ' + (num.mapa[it.id] || '') + ' – ' + capital(it._sistema) + ' / ' + (it._amb || '') + ' / ' + (it.nome || '');
+      // Em uma Final comparativa, item sem "antes" foi acrescentado na final.
+      const novo = v.comparaVistoriaId && !it.fotoRef ? '  [NOVO]' : '';
+      return 'Item ' + (num.mapa[it.id] || '') + ' – ' + capital(it._sistema) + ' / ' + (it._amb || '') + ' / ' + (it.nome || '') + novo;
     }
     // Um bloco por item: largura total quando tem 2+ fotos, meia quando não.
     function medirBloco(it, larg) {
@@ -1841,9 +1843,9 @@ const PDFLaudo = (() => {
         try { doc.addImage(f.img.data, f.img.fmt, fx + (m.colW - w) / 2, cy + (m.fotoH - h) / 2, w, h, undefined, 'FAST'); } catch (e) {}
         doc.setDrawColor(...COR.cinzaClaro); doc.setLineWidth(0.2); doc.rect(fx, cy, m.colW, m.fotoH, 'S');
         if (f.antes) {
-          // Foto de referência da inicial: rótulo "ANTES", sem avaliação.
+          // Foto de referência da anterior: rótulo "ANTES", sem avaliação.
           doc.setFont('helvetica', 'bold'); doc.setFontSize(7.5); doc.setTextColor(...COR.cinza);
-          doc.text('ANTES (inicial)', fx + 1.5, cy + m.fotoH + 1 + 4);
+          doc.text('ANTES (' + (f.origem === 'intermediaria' ? 'intermediária' : 'inicial') + ')', fx + 1.5, cy + m.fotoH + 1 + 4);
         } else {
           if (m.temAntes) { doc.setFont('helvetica', 'bold'); doc.setFontSize(6.5); doc.setTextColor(...COR.cinza); doc.text('DEPOIS', fx + 1.5, cy + m.fotoH - 1); }
           desenharAvaliacao(fx, cy + m.fotoH + 1, m.colW, f);
