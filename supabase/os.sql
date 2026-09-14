@@ -70,7 +70,8 @@ create table if not exists public.ordens_servico (
   status                 text not null default 'aberta' check (status in (
                            'aberta', 'em_execucao', 'pendente', 'parcialmente_concluida', 'concluida',
                            'aguardando_material', 'aguardando_insumo', 'aguardando_ferramenta')),
-  responsabilidade       text check (responsabilidade in ('Proprietário', 'Locatário', 'Contratada')),
+  -- VRI (imóvel): Proprietário/Locatário/Contratada · VSA (predial): VS/Ambos/Terceiro
+  responsabilidade       text check (responsabilidade in ('Proprietário', 'Locatário', 'Contratada', 'VS', 'Ambos', 'Terceiro')),
   prioridade             text check (prioridade in ('urgente', 'alta', 'media', 'baixa')),
   complexidade           text check (complexidade in ('alta', 'media', 'baixa')),
   especialidades         text[] not null default '{}',

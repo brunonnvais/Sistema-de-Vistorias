@@ -4,7 +4,7 @@
  * ========================================================================= */
 
 const App = (() => {
-  const APP_VERSION = 'v57'; // marcador de versão (aparece no rodapé da home)
+  const APP_VERSION = 'v58'; // marcador de versão (aparece no rodapé da home)
   const root = () => document.getElementById('app');
   let atual = null; // vistoria carregada em memória
 
@@ -336,7 +336,7 @@ const App = (() => {
       return telaCorretivas();
     }
     if (partes[0] === 'os') {
-      if (!modoImovel() || !(Auth.pode('abrir_os') || Auth.pode('executar_os') || Auth.pode('gerir_os'))) return telaHome();
+      if (!(Auth.pode('abrir_os') || Auth.pode('executar_os') || Auth.pode('gerir_os'))) return telaHome();
       const sub = partes[1];
       if (sub === 'nova') { if (!(Auth.pode('abrir_os') || Auth.pode('gerir_os'))) return telaHome(); return telaOSNova(); }
       if (sub === 'especialidades') { if (!Auth.pode('gerir_os')) return telaHome(); return telaOSEspecialidades(); }
@@ -546,7 +546,7 @@ const App = (() => {
         }
         ${
           // Ordem de Serviço — só na VRI (modo imóvel), para quem tem alguma permissão de OS.
-          (modoImovel() && (Auth.pode('abrir_os') || Auth.pode('executar_os') || Auth.pode('gerir_os')))
+          (Auth.pode('abrir_os') || Auth.pode('executar_os') || Auth.pode('gerir_os'))
             ? `<div class="admin-grid"><button class="card hub-tile" data-go="/os">🧰<span>Ordens de Serviço</span></button></div>`
             : ''
         }
@@ -916,6 +916,7 @@ const App = (() => {
           <button class="card hub-tile" data-go="/v/${atual.id}/historico">📅<span>Histórico</span></button>
           <button class="card hub-tile" data-go="/v/${atual.id}/cabecalho">⚙️<span>Cabeçalho</span></button>
           ${Auth.pode('finalizar_exportar') ? `<button class="card hub-tile" id="tile-pdf">📄<span>Gerar PDF</span></button>` : ''}
+          ${(Auth.pode('abrir_os') || Auth.pode('gerir_os')) && st.naoConforme ? `<button class="card hub-tile" id="tile-gerar-os">🧰<span>Gerar OS (${st.naoConforme})</span></button>` : ''}
         </div>
 
         <div class="hub-actions">
@@ -929,6 +930,8 @@ const App = (() => {
     bindBack();
     const tilePdf = document.getElementById('tile-pdf');
     if (tilePdf) tilePdf.onclick = () => gerarPDF();
+    const tileGos = document.getElementById('tile-gerar-os');
+    if (tileGos) tileGos.onclick = () => gerarOSDaVistoria(atual);
     const btnExcel = document.getElementById('btn-excel');
     if (btnExcel) btnExcel.onclick = () => exportarExcel(atual);
     const btnExport = document.getElementById('btn-export');
@@ -2366,13 +2369,18 @@ const App = (() => {
   // Sugestões de imóvel/área/locatário a partir das vistorias de imóvel já
   // feitas neste aparelho (na 1ª entrega os campos são livres, com atalho).
   async function sugestoesImovel() {
+    const imovel = modoImovel();
     try {
-      const vs = (await DB.listar()).filter((v) => v.modo === 'imovel');
-      const imoveis = [...new Set(vs.map((v) => v.codigoImovel).filter(Boolean))];
-      const areas = [...new Set(vs.map((v) => v.areaLocada).filter(Boolean))];
-      const locs = [...new Set(vs.map((v) => v.locataria).filter(Boolean))];
+      const vs = (await DB.listar()).filter((v) => (v.modo === 'imovel') === imovel);
+      const cod = (v) => imovel ? v.codigoImovel : v.empreendimento;
+      const area = (v) => imovel ? v.areaLocada : '';
+      const loc = (v) => imovel ? v.locataria : v.cliente;
+      const end = (v) => imovel ? v.endereco : v.localizacao;
+      const imoveis = [...new Set(vs.map(cod).filter(Boolean))];
+      const areas = [...new Set(vs.map(area).filter(Boolean))];
+      const locs = [...new Set(vs.map(loc).filter(Boolean))];
       const endPorImovel = {};
-      vs.forEach((v) => { if (v.codigoImovel && v.endereco) endPorImovel[v.codigoImovel] = v.endereco; });
+      vs.forEach((v) => { if (cod(v) && end(v)) endPorImovel[cod(v)] = end(v); });
       return { imoveis, areas, locs, endPorImovel };
     } catch (e) { return { imoveis: [], areas: [], locs: [], endPorImovel: {} }; }
   }
@@ -2390,13 +2398,39 @@ const App = (() => {
   // Gera (ou completa) OS a partir das NÃO CONFORMIDADES de uma vistoria de
   // imóvel: uma OS por responsável, vinculada à vistoria. Reexecutar só
   // acrescenta o que ainda não virou item de OS (chave origem_item+origem_foto).
+  // Não conformidades de uma vistoria PREDIAL (VSA), no mesmo formato de
+  // unidadesImovel, para a geração de OS servir as duas empresas.
+  function unidadesPredial(v) {
+    const num = numerarItens(v);
+    const fotoDe = (it) => {
+      const g = (it.gruposFoto || [])[0];
+      const u = g ? (g.fotos || [])[0] : (it.fotos || [])[0];
+      const url = fotoUrl(u);
+      return url ? { id: (u && u.id) || uid(), url, descricao: (g && g.descricao) || fotoDesc(u) || '' } : null;
+    };
+    return (v.itens || []).filter((it) => it.situacao !== 'Conforme').map((it) => ({
+      amb: { nome: it.area || it.sistema || 'Geral', sistema: it.sistema || 'Geral' },
+      it: { id: it.id, nome: it.subarea || it.area || it.sistema || 'Item', descricao: it.observacao || '' },
+      foto: fotoDe(it),
+      conformidade: 'NaoConforme',
+      responsavel: it.responsabilidade || (modoImovel() ? 'Proprietário' : 'VS'),
+      classificacao: it.grauRisco || '',
+      _cod: num[it.id] || null,
+    }));
+  }
+
   async function gerarOSDaVistoria(v) {
-    const uni = (unidadesImovel(v) || []).filter((u) => u.conformidade === 'NaoConforme');
+    const imovel = (v.modo === 'imovel');
+    const respPadrao = imovel ? 'Proprietário' : 'VS';
+    const uni = imovel
+      ? (unidadesImovel(v) || []).filter((u) => u.conformidade === 'NaoConforme')
+      : unidadesPredial(v);
     if (!uni.length) return toast('Nenhuma não conformidade para gerar OS');
-    const num = numerarImovel(v);
-    // agrupa por responsável (padrão Proprietário)
+    const num = imovel ? numerarImovel(v) : null;
+    const codigoDe = (u) => imovel ? (num.mapa[u.it.id] || null) : (u._cod || null);
+    // agrupa por responsável
     const grupos = {};
-    uni.forEach((u) => { const r = u.responsavel || 'Proprietário'; (grupos[r] = grupos[r] || []).push(u); });
+    uni.forEach((u) => { const r = u.responsavel || respPadrao; (grupos[r] = grupos[r] || []).push(u); });
 
     // OS já existentes desta vistoria neste aparelho, por responsável
     let existentes = [];
@@ -2406,13 +2440,13 @@ const App = (() => {
     let novas = 0, novosItens = 0;
     for (const resp of Object.keys(grupos)) {
       const grupo = grupos[resp];
-      let os = existentes.find((o) => (o.responsabilidade || 'Proprietário') === resp);
+      let os = existentes.find((o) => (o.responsabilidade || respPadrao) === resp);
       const jaTem = new Set((os && os.itens || []).map((it) => (it.origemItemId || '') + ':' + (it.origemFotoId || '')));
       const pendentes = grupo.filter((u) => !jaTem.has(chaveU(u)));
       if (!pendentes.length) continue;
 
       const itens = pendentes.map((u) => OSData.novoItem(u.amb.nome, u.it.nome, {
-        codigo: num.mapa[u.it.id] || null,
+        codigo: codigoDe(u),
         classificacao: u.classificacao || null,
         observacao: u.descricao || u.it.descricao || '',
         fotosAntes: u.foto ? [{ id: u.foto.id || OSData.uuid(), url: u.foto.url, descricao: u.foto.descricao || '' }] : [],
@@ -2429,8 +2463,10 @@ const App = (() => {
       } else {
         os = OSData.novaOS({
           empresaId: v.empresaId || empresaAlvoId(), origem: 'vistoria', vistoriaId: v.id,
-          imovel: v.codigoImovel || '', endereco: v.endereco || '', areaLocada: v.areaLocada || '',
-          locatario: v.locataria || '', responsabilidade: resp,
+          imovel: (imovel ? v.codigoImovel : v.empreendimento) || '',
+          endereco: (imovel ? v.endereco : v.localizacao) || '',
+          areaLocada: imovel ? (v.areaLocada || '') : '',
+          locatario: (imovel ? v.locataria : v.cliente) || '', responsabilidade: resp,
           prioridade: pri.prioridade, previsaoTermino: _addDias(pri.prazoDias),
           itens: itens.map((it, i) => ({ ...it, ordem: i + 1 })),
         });
@@ -2457,7 +2493,14 @@ const App = (() => {
     ['parcialmente_concluida', 'Parcialmente concluída'], ['concluida', 'Concluída'],
   ];
   const OS_ITEM_STATUS = [['pendente', 'Pendente'], ['em_execucao', 'Em execução'], ['concluido', 'Concluído'], ['nao_concluido', 'Não concluído']];
-  const OS_RESPONSAVEIS = [['Proprietário', 'Proprietário'], ['Locatário', 'Locatário'], ['Contratada', 'Contratada']];
+  // Responsabilidade e rótulos da OS variam por empresa/modo. Imóvel (VRI) e
+  // predial (VSA/Anhanguera) têm vocabulários diferentes.
+  const OS_RESP_IMOVEL = [['Proprietário', 'Proprietário'], ['Locatário', 'Locatário'], ['Contratada', 'Contratada']];
+  const OS_RESP_PREDIAL = [['VS', 'VS'], ['Locatário', 'Locatário'], ['Ambos', 'Ambos'], ['Terceiro', 'Terceiro']];
+  const osRespOpcoes = () => (modoImovel() ? OS_RESP_IMOVEL : OS_RESP_PREDIAL);
+  const osRotulos = () => (modoImovel()
+    ? { imovel: 'Imóvel', area: 'Área locada / comum', locatario: 'Locatário', locPh: "Nome ou 'vago'", imPh: 'Ex.: RJM267', arPh: 'Ex.: Kitnet 6' }
+    : { imovel: 'Local / unidade', area: 'Área / ambiente', locatario: 'Ocupante', locPh: 'Ocupante (se houver)', imPh: 'Ex.: Galpão 3, Bloco A', arPh: 'Ex.: Doca 2, Recepção' });
   // Especialidades: cadastro semeado em supabase/os.sql (editável numa etapa futura).
   const OS_ESPECIALIDADES = ['Pedreiro', 'Encanador', 'Eletricista', 'Calheiro', 'Carpinteiro', 'Azulejista', 'Esquadrias', 'Civil', 'Elétrica', 'Hidráulica', 'Geral / Generalista'];
   const osItemStatusLabel = (st) => (OS_ITEM_STATUS.find((x) => x[0] === st) || [, '—'])[1];
@@ -2651,7 +2694,7 @@ const App = (() => {
     const opsExec = Object.entries(_osPerfis || {}).map(([id2, nome]) => [id2, nome]);
     const blocoGestor = !gestor ? '' : `
       <section class="bloco"><h3>Classificação (gestor)</h3>
-        ${campoSel('g-resp', 'Responsabilidade', os.responsabilidade || '', [['', '—']].concat(OS_RESPONSAVEIS))}
+        ${campoSel('g-resp', 'Responsabilidade', os.responsabilidade || '', [['', '—']].concat(osRespOpcoes()))}
         ${campoSel('g-prio', 'Prioridade', os.prioridade || '', [['', '—']].concat(OS_PRIORIDADE))}
         ${campoSel('g-compl', 'Complexidade', os.complexidade || '', [['', '—']].concat(OS_COMPLEXIDADE))}
         <span class="field-label">Especialidades</span>
@@ -2794,6 +2837,7 @@ const App = (() => {
 
     const dl = (id, arr) => `<datalist id="${id}">${arr.map((o) => `<option value="${esc(o)}">`).join('')}</datalist>`;
 
+    const rot = osRotulos();
     const render = () => {
       const capturarCab = () => {
         const g = (id) => { const el = document.getElementById(id); return el ? el.value.trim() : ''; };
@@ -2812,15 +2856,15 @@ const App = (() => {
       <main class="container form-item">
         <section class="bloco"><h3>Identificação</h3>
           <p class="muted" id="os-geo">Obtendo GPS...</p>
-          <label class="field"><span>Imóvel</span>
-            <input id="os-imovel" list="os-dl-imovel" value="${esc(cab.imovel)}" placeholder="Ex.: RJM267"></label>
+          <label class="field"><span>${rot.imovel}</span>
+            <input id="os-imovel" list="os-dl-imovel" value="${esc(cab.imovel)}" placeholder="${rot.imPh}"></label>
           ${dl('os-dl-imovel', sug.imoveis)}
           ${campo('os-endereco', 'Endereço', cab.endereco, 'text', 'Rua, nº, bairro, cidade/UF')}
-          <label class="field"><span>Área locada / comum</span>
-            <input id="os-area" list="os-dl-area" value="${esc(cab.areaLocada)}" placeholder="Ex.: Kitnet 6"></label>
+          <label class="field"><span>${rot.area}</span>
+            <input id="os-area" list="os-dl-area" value="${esc(cab.areaLocada)}" placeholder="${rot.arPh}"></label>
           ${dl('os-dl-area', sug.areas)}
-          <label class="field"><span>Locatário</span>
-            <input id="os-locatario" list="os-dl-loc" value="${esc(cab.locatario)}" placeholder="Nome ou 'vago'"></label>
+          <label class="field"><span>${rot.locatario}</span>
+            <input id="os-locatario" list="os-dl-loc" value="${esc(cab.locatario)}" placeholder="${rot.locPh}"></label>
           ${dl('os-dl-loc', sug.locs)}
           ${campoArea('os-obs', 'Observações', cab.observacoes, 2, 'Anotações gerais desta OS')}
         </section>

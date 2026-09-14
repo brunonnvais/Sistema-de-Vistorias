@@ -123,9 +123,10 @@ async function renderiza(nome, hash, papel, permissoes, modo, precisa) {
   await renderiza('abrir OS', '#/os/nova', 'admin', {}, 'imovel', /Abrir OS|Identificação/);
   await renderiza('especialidades (gestor)', '#/os/especialidades', 'admin', {}, 'imovel', /Especialidades/);
   await renderiza('config do termo', '#/config-termo', 'admin', {}, 'imovel', /Configuração do termo/);
-  // Predial (Serbom) — não deve mostrar OS
-  await renderiza('home predial sem OS', '#/', 'admin', {}, 'predial', /^(?:(?!data-go="\/os").)*$/s);
+  // Predial (VSA) — OS agora é geral (aparece nas duas empresas)
+  await renderiza('home predial mostra OS', '#/', 'admin', {}, 'predial', /data-go="\/os"/);
   await renderiza('nova vistoria predial', '#/nova', 'admin', {}, 'predial', /Nova vistoria|Cliente|Empreendimento/);
+  await renderiza('abrir OS no predial (rótulo Local)', '#/os/nova', 'admin', {}, 'predial', /Abrir OS|Local \/ unidade|Identificação/);
 
   console.log('\n' + (falhas ? falhas + ' VERIFICAÇÃO(ÕES) FALHARAM' : 'TUDO VERDE'));
   process.exit(falhas ? 1 : 0);
