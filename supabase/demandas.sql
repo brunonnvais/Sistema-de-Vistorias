@@ -47,12 +47,14 @@ create policy "demandas_manage" on public.demandas for all using (
      ))
 );
 
--- vistoriador atribuído pode atualizar (status / checklist / vistoria_id)
+-- vistoriador atribuído pode atualizar (status / checklist / vistoria_id).
+-- Escopo de empresa obrigatório: sem ele, o atribuído poderia mover a demanda
+-- para outra empresa (cross-tenant). Ver supabase/demandas-update-empresa.sql.
 drop policy if exists "demandas_update_atribuido" on public.demandas;
 create policy "demandas_update_atribuido" on public.demandas for update using (
-  atribuido_a = auth.uid()
+  empresa_id = public.minha_empresa() and atribuido_a = auth.uid()
 ) with check (
-  atribuido_a = auth.uid()
+  empresa_id = public.minha_empresa() and atribuido_a = auth.uid()
 );
 
 grant select, insert, update, delete on public.demandas to authenticated;
