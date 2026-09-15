@@ -48,7 +48,7 @@ html, body {
 }
 
 .container {
-  flex: 1; width: 100%; max-width: 720px; margin: 0 auto;
+  flex: 1; width: 100%; max-width: 820px; margin: 0 auto;
   padding: 16px 14px 120px;
 }
 .section-title { font-size: 1rem; color: var(--azul); margin: 22px 0 10px; }
