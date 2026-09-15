@@ -4,7 +4,7 @@
  * ========================================================================= */
 
 const App = (() => {
-  const APP_VERSION = 'v61'; // marcador de versão (aparece no rodapé da home)
+  const APP_VERSION = 'v62'; // marcador de versão (aparece no rodapé da home)
   const root = () => document.getElementById('app');
   let atual = null; // vistoria carregada em memória
 
@@ -2415,6 +2415,31 @@ const App = (() => {
   const osStatusCor = (st) => (OS_STATUS[st] || ['—', '#9aa5b1'])[1];
   const podeOS = (a) => Auth.pode(a);
 
+  // Documento (PDF) da Ordem de Serviço — para o prestador receber a ordem e
+  // para o gestor arquivar o fechamento. Rótulos por empresa (osRotulos).
+  async function gerarPDFOrdemServico(os) {
+    if (!PDFLaudo || typeof PDFLaudo.gerarOS !== 'function') return toast('PDF da OS: em preparação.');
+    toast('Gerando PDF...');
+    try {
+      await osPerfis();
+      const rot = osRotulos();
+      const abertura = (os.sessoes || []).find((s) => s.fase === 'abertura');
+      await PDFLaudo.gerarOS(os, {
+        ...brandingEmpresa(),
+        rotulos: { imovel: rot.imovel, area: rot.area, ocupante: rot.locatario },
+        statusLabel: osStatusLabel(os.status), statusCor: osStatusCor(os.status),
+        itemStatusLabel: osItemStatusLabel,
+        prioridadeLabel: (OS_PRIORIDADE.find((x) => x[0] === os.prioridade) || [, os.prioridade])[1],
+        complexidadeLabel: (OS_COMPLEXIDADE.find((x) => x[0] === os.complexidade) || [, os.complexidade])[1],
+        execNome: os.executorId ? osNome(os.executorId) : '',
+        diasUteis: diasUteis(os.previsaoInicio, os.previsaoTermino),
+        abertoPor: abertura ? osNome(abertura.usuarioId) : '',
+        aberturaData: (abertura && abertura.inicio) || os.criadoEm,
+        nomePorId: (id) => osNome(id),
+      });
+    } catch (e) { console.error(e); toast('Erro ao gerar PDF: ' + ((e && e.message) || '')); }
+  }
+
   // GPS best-effort: resolve {latitude, longitude, precisaoM} ou null.
   function capturarGeo() {
     return new Promise((resolve) => {
@@ -2797,6 +2822,7 @@ const App = (() => {
         ${(os.itens || []).map(itemCard).join('') || '<p class="muted center">Sem itens.</p>'}
 
         <div class="hub-actions" style="margin-top:12px">
+          <button class="btn btn-primary" id="os-pdf">📄 Gerar PDF</button>
           <button class="btn btn-ghost" id="os-sync">Sincronizar</button>
           ${gestor || emAbertura ? '<button class="btn btn-danger-ghost" id="os-del">Excluir (local)</button>' : ''}
         </div>
@@ -2804,6 +2830,8 @@ const App = (() => {
     bindBack();
     bindGo();
 
+    const pf = document.getElementById('os-pdf');
+    if (pf) pf.onclick = () => gerarPDFOrdemServico(os);
     const sy = document.getElementById('os-sync');
     if (sy) sy.onclick = async () => { try { const r = await OSData.sincronizar(); toast(r.pendentes ? r.pendentes + ' pendente(s)' : 'Sincronizado'); telaOSDetalhe(id); } catch (e) { toast('Sem conexão'); } };
     const dl = document.getElementById('os-del');

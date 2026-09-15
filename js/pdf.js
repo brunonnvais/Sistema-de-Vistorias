@@ -2017,5 +2017,203 @@ const PDFLaudo = (() => {
     doc.save(`laudo_${nome}.pdf`);
   }
 
-  return { gerar, gerarCorretiva, gerarImovel };
+  /* =================================================================
+   * gerarOS — Documento da Ordem de Serviço (client-side, jsPDF).
+   * Serve as duas empresas: os rótulos (Imóvel/Local, Área, Locatário/
+   * Ocupante) vêm em opts.rotulos, resolvidos por modo em app.js.
+   * Conteúdo: identificação, classificação, serviços (itens), relatório
+   * fotográfico antes×depois, visitas (sessões/GPS) e assinaturas.
+   * ================================================================= */
+  async function gerarOS(os, opts) {
+    opts = opts || {};
+    const { jsPDF } = window.jspdf;
+    const doc = new jsPDF({ unit: 'mm', format: 'a4', compress: true });
+    await carregarAssets(os, opts.empresaLogo);
+    const empNome = opts.empresaNome || 'VS';
+    const rot = opts.rotulos || { imovel: 'Imóvel', area: 'Área locada', ocupante: 'Locatário' };
+    const itemStatusLabel = opts.itemStatusLabel || ((s) => s || '—');
+
+    let y = TOPO;
+    const fmt = (iso) => {
+      if (!iso) return '';
+      const d = new Date(String(iso).length <= 10 ? iso + 'T00:00:00' : iso);
+      if (isNaN(d)) return String(iso);
+      return String(d.getDate()).padStart(2, '0') + '/' + String(d.getMonth() + 1).padStart(2, '0') + '/' + d.getFullYear();
+    };
+    const fmtDataHora = (iso) => { if (!iso) return ''; const d = new Date(iso); return isNaN(d) ? String(iso) : d.toLocaleString('pt-BR'); };
+    const val = (x) => { const t = (x == null ? '' : String(x)).trim(); return t || '—'; };
+
+    function cabecalho() {
+      if (IMG.logo && IMG.logo.data) { const lw = 22; try { desenharMarca(doc, A4.w - M - lw / 2, 6, lw); } catch (e) {} }
+      doc.setFont('helvetica', 'normal'); doc.setFontSize(8); doc.setTextColor(...COR.cinza);
+      doc.text('Ordem de Serviço ' + (os.codigo || ''), M, 13);
+      doc.setDrawColor(...COR.cinzaClaro); doc.setLineWidth(0.3); doc.line(M, 20, A4.w - M, 20);
+    }
+    function novaPagina() { doc.addPage(); y = TOPO; cabecalho(); }
+    function garantir(h) { if (y + h > BASE) novaPagina(); }
+    async function rast(u) { const url = _url(u); return url ? await rasterizar(url) : null; }
+    function secao(txt) {
+      garantir(11);
+      doc.setFillColor(...COR.azul); doc.rect(M, y, LARG, 7, 'F');
+      doc.setFont('helvetica', 'bold'); doc.setFontSize(10); doc.setTextColor(...COR.branco);
+      doc.text(String(txt).toUpperCase(), M + 2, y + 4.8);
+      y += 9;
+    }
+    function linha(rotulo, valor) {
+      const fs = 9.5;
+      doc.setFont('helvetica', 'bold'); doc.setFontSize(fs);
+      const wR = doc.getTextWidth(rotulo + ':') + 3;
+      const linhas = doc.splitTextToSize(String(valor == null ? '' : valor), LARG - wR);
+      const lh = 4.8;
+      garantir(Math.max(linhas.length, 1) * lh + 1);
+      doc.setFont('helvetica', 'bold'); doc.setFontSize(fs); doc.setTextColor(...COR.preto);
+      doc.text(rotulo + ':', M, y + 3);
+      linhas.forEach((ln, i) => {
+        if (i > 0) { y += lh; garantir(lh); }
+        doc.setFont('helvetica', 'normal'); doc.setFontSize(fs); doc.setTextColor(...COR.preto);
+        doc.text(ln, i === 0 ? M + wR : M, y + 3);
+      });
+      y += lh + 1;
+    }
+    function paragrafo(txt) {
+      doc.setFont('helvetica', 'normal'); doc.setFontSize(9.5);
+      doc.splitTextToSize(String(txt || ''), LARG).forEach((ln) => {
+        garantir(5); doc.setTextColor(...COR.preto); doc.text(ln, M, y + 3); y += 5;
+      });
+      y += 2;
+    }
+
+    /* ---- capa/título ---- */
+    cabecalho();
+    y = 30;
+    doc.setFont('helvetica', 'bold'); doc.setFontSize(20); doc.setTextColor(...COR.azul);
+    doc.text('ORDEM DE SERVIÇO', M, y + 6); y += 12;
+    doc.setFontSize(13); doc.setTextColor(...COR.preto);
+    doc.text(val(os.codigo), M, y + 4); y += 8;
+    // faixa de status
+    const stCor = opts.statusCor ? hex(opts.statusCor) : COR.cinza;
+    doc.setFillColor(...stCor); doc.roundedRect(M, y, 60, 8, 2, 2, 'F');
+    doc.setFont('helvetica', 'bold'); doc.setFontSize(9.5); doc.setTextColor(...COR.branco);
+    doc.text(String(opts.statusLabel || os.status || '').toUpperCase(), M + 30, y + 5.3, { align: 'center' });
+    doc.setFont('helvetica', 'normal'); doc.setFontSize(9.5); doc.setTextColor(...COR.cinza);
+    doc.text(empNome, A4.w - M, y + 5.3, { align: 'right' });
+    y += 14;
+
+    /* ---- identificação ---- */
+    secao('Identificação');
+    linha(rot.imovel, val(os.imovel || os.endereco));
+    if (os.endereco && os.imovel) linha('Endereço', val(os.endereco));
+    if (os.areaLocada) linha(rot.area, os.areaLocada);
+    if (os.locatario) linha(rot.ocupante, os.locatario);
+    if (opts.abertoPor) linha('Aberta por', opts.abertoPor);
+    if (opts.aberturaData) linha('Data de abertura', fmtDataHora(opts.aberturaData));
+    if (os.vistoriaId) linha('Vistoria de origem', os.vistoriaId);
+
+    /* ---- classificação ---- */
+    secao('Classificação e planejamento');
+    linha('Responsabilidade', val(os.responsabilidade));
+    linha('Prioridade', val(opts.prioridadeLabel || os.prioridade));
+    linha('Complexidade', val(opts.complexidadeLabel || os.complexidade));
+    if ((os.especialidades || []).length) linha('Especialidades', os.especialidades.join(', '));
+    linha('Executor', val(opts.execNome || os.executorId));
+    if (os.previsaoInicio || os.previsaoTermino) linha('Previsão', (fmt(os.previsaoInicio) || '—') + ' a ' + (fmt(os.previsaoTermino) || '—') + (opts.diasUteis != null ? '  (' + opts.diasUteis + ' dia(s) útil(eis))' : ''));
+    const recursos = [os.ferramentas ? 'Ferramentas: ' + os.ferramentas : '', os.insumos ? 'Insumos: ' + os.insumos : '', os.maoDeObra ? 'Mão de obra: ' + os.maoDeObra : ''].filter(Boolean).join('  ·  ');
+    if (recursos) linha('Recursos', recursos);
+
+    if (os.observacoes) { secao('Observações'); paragrafo(os.observacoes); }
+
+    /* ---- serviços / itens ---- */
+    const itens = os.itens || [];
+    secao('Serviços (' + itens.length + ')');
+    if (!itens.length) paragrafo('Sem itens.');
+    itens.forEach((it) => {
+      const titulo = (it.codigo ? it.codigo + ' · ' : '') + [it.ambiente, it.item].filter(Boolean).join(' · ');
+      garantir(12);
+      doc.setFillColor(...COR.cinzaClaro); doc.rect(M, y, LARG, 7, 'F');
+      doc.setFont('helvetica', 'bold'); doc.setFontSize(9.5); doc.setTextColor(...COR.preto);
+      doc.text(doc.splitTextToSize(titulo, LARG - 44)[0], M + 2, y + 4.8);
+      doc.setTextColor(...COR.cinza);
+      doc.text(itemStatusLabel(it.statusItem), A4.w - M - 2, y + 4.8, { align: 'right' });
+      y += 8.5;
+      if (it.observacao) paragrafo(it.observacao);
+      if (it.notaExecucao) linha('Execução', it.notaExecucao);
+    });
+
+    /* ---- relatório fotográfico (antes × depois) ---- */
+    const comFoto = [];
+    for (const it of itens) {
+      const antes = []; for (const f of (it.fotosAntes || [])) { const r = await rast(f); if (r) antes.push(r); }
+      const depois = []; for (const f of (it.fotosDepois || [])) { const r = await rast(f); if (r) depois.push(r); }
+      if (antes.length || depois.length) comFoto.push({ it, antes, depois });
+    }
+    if (comFoto.length) {
+      novaPagina();
+      doc.setFont('helvetica', 'bold'); doc.setFontSize(16); doc.setTextColor(...COR.azul);
+      doc.text('RELATÓRIO FOTOGRÁFICO', M, y + 6); y += 12;
+      const colW = (LARG - 6) / 2, fotoH = colW * 0.72;
+      comFoto.forEach(({ it, antes, depois }) => {
+        const titulo = (it.codigo ? it.codigo + ' · ' : '') + [it.ambiente, it.item].filter(Boolean).join(' · ');
+        garantir(8 + fotoH + 8);
+        doc.setFont('helvetica', 'bold'); doc.setFontSize(9.5); doc.setTextColor(...COR.preto);
+        doc.text(doc.splitTextToSize(titulo, LARG)[0], M, y + 4); y += 7;
+        const par = Math.max(antes.length, depois.length, 1);
+        for (let i = 0; i < par; i++) {
+          garantir(fotoH + 8);
+          const cel = (img, rotulo, x) => {
+            doc.setFillColor(...COR.cinzaClaro); doc.rect(x, y, colW, fotoH, 'F');
+            if (img) {
+              const rt = img.h ? img.w / img.h : 1.33; let w = colW, h = w / rt; if (h > fotoH) { h = fotoH; w = h * rt; }
+              try { doc.addImage(img.data, img.fmt, x + (colW - w) / 2, y + (fotoH - h) / 2, w, h, undefined, 'FAST'); } catch (e) {}
+            } else { doc.setFont('helvetica', 'normal'); doc.setFontSize(8); doc.setTextColor(...COR.cinzaMed); doc.text('—', x + colW / 2, y + fotoH / 2, { align: 'center' }); }
+            doc.setDrawColor(...COR.cinzaClaro); doc.setLineWidth(0.2); doc.rect(x, y, colW, fotoH, 'S');
+            doc.setFont('helvetica', 'bold'); doc.setFontSize(7); doc.setTextColor(...COR.cinza);
+            doc.text(rotulo, x + 1.5, y + fotoH + 4);
+          };
+          cel(antes[i], 'ANTES', M);
+          cel(depois[i], 'DEPOIS', M + colW + 6);
+          y += fotoH + 7;
+        }
+        y += 3;
+      });
+    }
+
+    /* ---- visitas (sessões / GPS) ---- */
+    const sessoes = (os.sessoes || []).filter((s) => s.fase === 'execucao' || s.inicio);
+    if (sessoes.length) {
+      secao('Visitas realizadas');
+      sessoes.forEach((s) => {
+        const quem = (opts.nomePorId && opts.nomePorId(s.usuarioId)) || s.usuarioId || '—';
+        const quando = fmtDataHora(s.inicio) + (s.fim && s.fim !== s.inicio ? ' a ' + fmtDataHora(s.fim) : '');
+        const gps = (s.latitude != null && s.longitude != null) ? ('  ·  GPS ' + Number(s.latitude).toFixed(5) + ', ' + Number(s.longitude).toFixed(5)) : '';
+        paragrafo(quem + ' — ' + quando + gps);
+      });
+    }
+
+    /* ---- assinaturas ---- */
+    garantir(40);
+    y += 6; secao('Assinaturas');
+    y += 14;
+    const colA = (LARG - 12) / 2;
+    const campoAss = (x, rotulo, nome) => {
+      doc.setDrawColor(...COR.preto); doc.setLineWidth(0.4); doc.line(x, y, x + colA, y);
+      doc.setFont('helvetica', 'normal'); doc.setFontSize(9); doc.setTextColor(...COR.preto);
+      doc.text(rotulo, x, y + 5);
+      if (nome) doc.text(nome, x, y + 10);
+    };
+    campoAss(M, 'Executor', opts.execNome || '');
+    campoAss(M + colA + 12, 'Responsável (gestor)', '');
+
+    /* ---- rodapé ---- */
+    const total = doc.getNumberOfPages();
+    for (let i = 1; i <= total; i++) {
+      doc.setPage(i);
+      doc.setFont('helvetica', 'normal'); doc.setFontSize(7); doc.setTextColor(...COR.cinzaMed);
+      doc.text(empNome + ' · Ordem de Serviço', M, 292);
+      doc.text(String(i) + '/' + total, A4.w / 2, 292, { align: 'center' });
+    }
+    const nomeArq = String(os.codigo || 'os').replace(/[^\w]+/g, '_').toLowerCase().slice(0, 40);
+    doc.save(`OS_${nomeArq}.pdf`);
+  }
+
+  return { gerar, gerarCorretiva, gerarImovel, gerarOS };
 })();
