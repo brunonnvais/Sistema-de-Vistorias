@@ -4,7 +4,7 @@
  * ========================================================================= */
 
 const App = (() => {
-  const APP_VERSION = 'v60'; // marcador de versão (aparece no rodapé da home)
+  const APP_VERSION = 'v61'; // marcador de versão (aparece no rodapé da home)
   const root = () => document.getElementById('app');
   let atual = null; // vistoria carregada em memória
 
@@ -308,6 +308,11 @@ const App = (() => {
     // Rotas de administração (somente admin/dev)
     if (partes[0] === 'config') return telaConfig();
     if (partes[0] === 'empresas') return Auth.ehPlataforma() ? telaEmpresas() : telaHome();
+    if (partes[0] === 'painel') {
+      if (!(Auth.pode('ver_todos') || Auth.pode('ver_departamento'))) return telaHome();
+      if (Auth.ehPlataforma() && !empresaAtiva) { toast('Escolha uma empresa para acessar'); return telaEmpresas(); }
+      return telaPainelGestor();
+    }
     if (partes[0] === 'todas') {
       if (!(Auth.pode('ver_todos') || Auth.pode('ver_departamento'))) return telaHome();
       if (Auth.ehPlataforma() && !empresaAtiva) { toast('Escolha uma empresa para acessar'); return telaEmpresas(); }
@@ -475,13 +480,14 @@ const App = (() => {
     const lista = Object.values(byId);
     const cards = lista
       .map((v) => {
-        const badge =
-          v.status === 'finalizada'
+        const finalizada = v.status === 'finalizada';
+        const badge = finalizada
             ? '<span class="badge badge-ok">Finalizada</span>'
             : '<span class="badge badge-prog">Em andamento</span>';
+        const attrs = (texto) => `data-go="/v/${v.id}" data-filtro="${finalizada ? 'finalizada' : 'andamento'}" data-busca="${esc(texto.toLowerCase())}"`;
         if (v._nuvem) {
           return `
-        <button class="card vist-card" data-go="/v/${v.id}">
+        <button class="card vist-card" ${attrs([v.empreendimento, v.cliente, v.mesAnoRef].filter(Boolean).join(' '))}>
           <div class="vist-card-top">
             <strong>${esc(v.empreendimento || 'Sem nome')}</strong>${badge}
           </div>
@@ -490,10 +496,11 @@ const App = (() => {
         </button>`;
         }
         if (v.modo === 'imovel') {
+          const titulo = [v.codigoImovel, v.areaLocada].filter(Boolean).join(' · ') || v.endereco || v.empreendimento || 'Imóvel';
           return `
-        <button class="card vist-card" data-go="/v/${v.id}">
+        <button class="card vist-card" ${attrs([titulo, v.locataria, v.cliente, TERMO_LABEL_DE(v)].filter(Boolean).join(' '))}>
           <div class="vist-card-top">
-            <strong>${esc([v.codigoImovel, v.areaLocada].filter(Boolean).join(' · ') || v.endereco || v.empreendimento || 'Imóvel')}</strong>${badge}
+            <strong>${esc(titulo)}</strong>${badge}
           </div>
           <div class="muted">${esc(v.locataria || v.cliente || '')} · ${esc(TERMO_LABEL_DE(v))}</div>
           <div class="vist-card-stats"><span>${(v.ambientes || []).length} ambientes</span><span>${(v.ambientes || []).reduce((n, a) => n + (a.itens || []).length, 0)} itens</span></div>
@@ -501,7 +508,7 @@ const App = (() => {
         }
         const st = estatisticas(v);
         return `
-        <button class="card vist-card" data-go="/v/${v.id}">
+        <button class="card vist-card" ${attrs([v.empreendimento, v.cliente, v.mesAnoRef].filter(Boolean).join(' '))}>
           <div class="vist-card-top">
             <strong>${esc(v.empreendimento || 'Sem nome')}</strong>${badge}
           </div>
@@ -554,6 +561,8 @@ const App = (() => {
           (() => {
             const tiles = [];
             if (Auth.pode('ver_todos') || Auth.pode('ver_departamento'))
+              tiles.push(`<button class="card hub-tile" data-go="/painel">📊<span>Painel do gestor</span></button>`);
+            if (Auth.pode('ver_todos') || Auth.pode('ver_departamento'))
               tiles.push(`<button class="card hub-tile" data-go="/todas">🗂️<span>Todas as vistorias</span></button>`);
             if (Auth.pode('gerenciar_usuarios')) {
               tiles.push(`<button class="card hub-tile" data-go="/usuarios">👥<span>Usuários</span></button>`);
@@ -565,6 +574,7 @@ const App = (() => {
           })()
         }
         <h2 class="section-title">Minhas vistorias</h2>
+        ${lista.length > 4 ? barraBusca('busca-home', 'Buscar por imóvel, cliente, código...', [{ label: 'Em andamento', valor: 'andamento' }, { label: 'Finalizadas', valor: 'finalizada' }]) : ''}
         ${lista.length ? cards : '<p class="muted center">Nenhuma vistoria ainda. Crie a primeira.</p>'}
         <div class="home-actions">
           <button class="btn btn-ghost" data-go="/locais">📍 Locais</button>
@@ -577,6 +587,7 @@ const App = (() => {
       <footer class="rodape muted center">Salvo no aparelho e sincronizado na nuvem · ${esc(APP_VERSION)}</footer>`;
 
     bindGo();
+    wireBusca('busca-home', '.vist-card');
     const bs = document.getElementById('btn-sync');
     if (bs)
       bs.onclick = async () => {
@@ -2680,8 +2691,10 @@ const App = (() => {
         o.executorId ? '👷 ' + osNome(o.executorId) : '',
         o.previsaoInicio ? 'início ' + fmtData(o.previsaoInicio) : '',
       ].filter(Boolean).join(' · ');
+      const fil = o.status === 'concluida' ? 'concluida' : o.status === 'em_execucao' ? 'em_execucao' : 'aberta';
+      const txt = [o.codigo, o.imovel, o.endereco, o.areaLocada, o.locatario, o.executorId ? osNome(o.executorId) : '', osStatusLabel(o.status)].filter(Boolean).join(' ').toLowerCase();
       return `
-      <div class="card user-row ${alerta(o) ? 'os-alerta' : ''}" data-go="/os/${o.id}">
+      <div class="card user-row os-card ${alerta(o) ? 'os-alerta' : ''}" data-go="/os/${o.id}" data-filtro="${fil}" data-busca="${esc(txt)}">
         <div class="ur-info">
           <b>${esc(o.codigo || 'OS (rascunho)')} · ${esc(o.imovel || o.endereco || 'Sem imóvel')}</b>
           <div class="muted">${esc(linha2)}</div>
@@ -2701,10 +2714,12 @@ const App = (() => {
           <div><b>${lista.filter((o) => o.status === 'concluida').length}</b><span>concluídas</span></div>
         </div>
         <h2 class="section-title">${gestor ? 'Todas as OS' : (podeOS('abrir_os') ? 'OS' : 'Minhas OS')} (${lista.length})</h2>
+        ${lista.length > 4 ? barraBusca('busca-os', 'Buscar por código, imóvel, executor...', [{ label: 'Abertas', valor: 'aberta' }, { label: 'Em execução', valor: 'em_execucao' }, { label: 'Concluídas', valor: 'concluida' }]) : ''}
         ${lista.length ? lista.map(cartao).join('') : '<p class="muted center">Nenhuma OS ainda.</p>'}
       </main>`;
     bindGo();
     bindBack();
+    wireBusca('busca-os', '.os-card');
   }
 
   async function telaOSDetalhe(id) {
@@ -4017,6 +4032,77 @@ const App = (() => {
     return t ? t.label : v || 'Vistoria';
   }
 
+  /* Painel do gestor: visão consolidada de vistorias + OS da empresa.
+   * Agrega metadados (nuvem + aparelho), sem baixar objeto completo. Serve
+   * as duas empresas (VRI imóvel e VSA predial). */
+  async function telaPainelGestor() {
+    const nome = (Auth.ehPlataforma() && empresaAtiva) ? empresaAtiva.nome : ((Auth.atual() || {}).empresaNome || 'Painel do gestor');
+    root().innerHTML = `${barra('Painel do gestor', '/')}<main class="container"><p class="muted center">Carregando...</p></main>`;
+    bindBack();
+
+    const mesRef = new Date().toISOString().slice(0, 7); // AAAA-MM
+    const hoje = new Date().toISOString().slice(0, 10);
+    const em3 = new Date(Date.now() + 3 * 86400000).toISOString().slice(0, 10);
+
+    // ---- vistorias (nuvem + local, sem duplicar) ----
+    const vPorId = {};
+    try { (await DB.listar()).forEach((v) => { if (!v.ehCorretiva) vPorId[v.id] = v; }); } catch (e) {}
+    try {
+      const nuvem = await Sync.listarTodas(escopoEmpresaId());
+      (nuvem || []).forEach((v) => { if (!vPorId[v.id]) vPorId[v.id] = v; });
+    } catch (e) {}
+    const vist = Object.values(vPorId);
+    const vAndamento = vist.filter((v) => v.status !== 'finalizada').length;
+    const vFinal = vist.filter((v) => v.status === 'finalizada').length;
+    const dataDe = (v) => v.dataVistoria || v.criadoEm || v.data_vistoria || v.mes_ano_ref || v.mesAnoRef || '';
+    const vMes = vist.filter((v) => String(dataDe(v)).slice(0, 7) === mesRef).length;
+
+    // ---- OS (nuvem + local) ----
+    const emp = empresaAlvoId();
+    const oPorId = {};
+    try { await OSData.sincronizar(); } catch (e) {}
+    try { (await OSData.listar()).forEach((o) => { if (!emp || o.empresaId === emp) oPorId[o.id] = o; }); } catch (e) {}
+    try {
+      if (navigator.onLine) (await OSData.baixarNuvem(emp)).forEach((r) => { const o = OSData.daLinha(r); oPorId[o.id] = { ...oPorId[o.id], ...o }; });
+    } catch (e) {}
+    const os = Object.values(oPorId);
+    const osAbertas = os.filter((o) => o.status !== 'concluida');
+    const osExec = os.filter((o) => o.status === 'em_execucao').length;
+    const osConcl = os.filter((o) => o.status === 'concluida').length;
+    const osAtencao = osAbertas.filter((o) => ['urgente', 'alta'].includes(o.prioridade) ||
+      (o.previsaoInicio && o.previsaoInicio <= em3 && !['concluida', 'parcialmente_concluida'].includes(o.status))).length;
+    const osAtrasadas = osAbertas.filter((o) => o.previsaoTermino && o.previsaoTermino < hoje && o.status !== 'concluida').length;
+
+    const kpi = (cls, n, rot, go) => `<div class="painel-kpi ${cls}" ${go ? `data-go="${go}"` : ''}><b>${n}</b><span>${esc(rot)}</span></div>`;
+
+    root().querySelector('main').innerHTML = `
+      <div class="user-chip"><div><b>${esc(nome)}</b><span class="muted"> · visão geral</span></div></div>
+      <div class="painel-secao">
+        <h3 class="section-title">Vistorias</h3>
+        <div class="painel-kpis">
+          ${kpi('', vist.length, 'Total', '/todas')}
+          ${kpi('prog', vAndamento, 'Em andamento', '/todas')}
+          ${kpi('ok', vFinal, 'Finalizadas', '/todas')}
+          ${kpi('', vMes, 'Neste mês', '/todas')}
+        </div>
+      </div>
+      <div class="painel-secao">
+        <h3 class="section-title">Ordens de Serviço</h3>
+        <div class="painel-kpis">
+          ${kpi('', osAbertas.length, 'Abertas', '/os')}
+          ${kpi('prog', osExec, 'Em execução', '/os')}
+          ${kpi('ok', osConcl, 'Concluídas', '/os')}
+          ${kpi(osAtencao ? 'alerta' : '', osAtencao, 'Pedem atenção', '/os')}
+        </div>
+        ${osAtrasadas ? `<div class="os-destaque" style="margin-top:10px"><b>⏰ ${osAtrasadas} OS com término vencido</b></div>` : ''}
+      </div>
+      <div class="home-actions">
+        <button class="btn btn-ghost" data-go="/todas">🗂️ Todas as vistorias</button>
+        <button class="btn btn-ghost" data-go="/os">🧰 Ordens de Serviço</button>
+      </div>`;
+    bindGo();
+  }
+
   async function telaTodas() {
     const emp = Auth.ehPlataforma() ? empresaAtiva : null;
     root().innerHTML = `${barra(emp ? emp.nome : 'Todas as vistorias', emp ? '/empresas' : '/')}<main class="container"><p class="muted center">Carregando...</p></main>`;
@@ -4040,7 +4126,7 @@ const App = (() => {
         const linhas = grupos[cli]
           .map(
             (v) => `
-          <label class="todas-row">
+          <label class="todas-row" data-filtro="${v.status === 'finalizada' ? 'finalizada' : 'andamento'}" data-busca="${esc([v.empreendimento, cli, v.vistoriador_nome, v.mes_ano_ref, rotuloTipoVist(v.tipo_vistoria)].filter(Boolean).join(' ').toLowerCase())}">
             <input type="checkbox" class="chk-vist" value="${v.id}" data-cli="${esc(cli)}">
             <div class="tr-info">
               <div><b>${esc(v.empreendimento || '—')}</b> · ${esc(rotuloTipoVist(v.tipo_vistoria))}</div>
@@ -4071,11 +4157,13 @@ const App = (() => {
       ${banner}
       ${btnUsuarios}
       <p class="muted">Selecione as vistorias de um mesmo cliente (feitas por departamentos diferentes) e gere um relatório único.</p>
+      ${lista.length > 4 ? barraBusca('busca-todas', 'Buscar por empreendimento, cliente, vistoriador...', [{ label: 'Em andamento', valor: 'andamento' }, { label: 'Finalizadas', valor: 'finalizada' }]) : ''}
       ${lista.length ? blocos : '<p class="muted center">Nenhuma vistoria na nuvem ainda.</p>'}
       <div class="acoes-fixas">
         <button class="btn btn-primary btn-lg" id="btn-consolidar">📄 Gerar relatório consolidado</button>
       </div>`;
     bindGo();
+    wireBusca('busca-todas', '.todas-row');
     const btnSairEmp = document.getElementById('btn-sair-emp');
     if (btnSairEmp) btnSairEmp.onclick = () => { sairEmpresa(); nav('/empresas'); };
     document.getElementById('btn-consolidar').onclick = async () => {
@@ -5050,6 +5138,53 @@ const App = (() => {
         <button class="back-btn" data-back="${back}">‹</button>
         <div class="topbar-title">${esc(titulo)}</div>
       </header>`;
+  }
+
+  /* Barra de busca + filtros reutilizável (client-side, sem re-render).
+   * `filtros` (opcional): [{ label, valor }] vira chips que casam com
+   * data-filtro dos itens. Wire depois com wireBusca(). */
+  function barraBusca(id, placeholder, filtros) {
+    const chips = (filtros || []).length
+      ? `<div class="busca-chips" id="${id}-chips">
+           <button type="button" class="chip-f sel" data-f="">Todos</button>
+           ${filtros.map((f) => `<button type="button" class="chip-f" data-f="${esc(f.valor)}">${esc(f.label)}</button>`).join('')}
+         </div>`
+      : '';
+    return `<div class="busca-wrap">
+      <input type="search" class="busca-input" id="${id}" placeholder="${esc(placeholder || 'Buscar...')}" autocomplete="off">
+      ${chips}
+      <p class="busca-vazio muted center" id="${id}-vazio" hidden>Nada encontrado.</p>
+    </div>`;
+  }
+  /* Liga a barra de busca aos itens. Cada item precisa de data-busca (texto
+   * pesquisável, minúsculo) e, se houver chips, data-filtro. */
+  function wireBusca(id, seletorItens) {
+    const input = document.getElementById(id);
+    if (!input) return;
+    const vazio = document.getElementById(id + '-vazio');
+    const chipsBox = document.getElementById(id + '-chips');
+    let fAtivo = '';
+    const aplica = () => {
+      const q = (input.value || '').trim().toLowerCase();
+      let visiveis = 0;
+      root().querySelectorAll(seletorItens).forEach((el) => {
+        const txt = (el.getAttribute('data-busca') || '').toLowerCase();
+        const fil = el.getAttribute('data-filtro') || '';
+        const ok = (!q || txt.includes(q)) && (!fAtivo || fil === fAtivo);
+        el.hidden = !ok;
+        if (ok) visiveis++;
+      });
+      if (vazio) vazio.hidden = visiveis !== 0;
+    };
+    input.oninput = aplica;
+    if (chipsBox) chipsBox.querySelectorAll('.chip-f').forEach((c) => {
+      c.onclick = () => {
+        chipsBox.querySelectorAll('.chip-f').forEach((x) => x.classList.remove('sel'));
+        c.classList.add('sel');
+        fAtivo = c.getAttribute('data-f') || '';
+        aplica();
+      };
+    });
   }
 
   function bindGo() {

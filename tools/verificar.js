@@ -123,8 +123,11 @@ async function renderiza(nome, hash, papel, permissoes, modo, precisa) {
   await renderiza('abrir OS', '#/os/nova', 'admin', {}, 'imovel', /Abrir OS|Identificação/);
   await renderiza('especialidades (gestor)', '#/os/especialidades', 'admin', {}, 'imovel', /Especialidades/);
   await renderiza('config do termo', '#/config-termo', 'admin', {}, 'imovel', /Configuração do termo/);
+  await renderiza('painel do gestor VRI', '#/painel', 'admin', {}, 'imovel', /Painel do gestor|Ordens de Serviço|Vistorias/);
   // Predial (VSA) — OS agora é geral (aparece nas duas empresas)
   await renderiza('home predial mostra OS', '#/', 'admin', {}, 'predial', /data-go="\/os"/);
+  await renderiza('painel do gestor predial', '#/painel', 'admin', {}, 'predial', /Painel do gestor|Ordens de Serviço|Vistorias/);
+  await renderiza('home mostra painel do gestor', '#/', 'admin', {}, 'imovel', /data-go="\/painel"/);
   await renderiza('nova vistoria predial', '#/nova', 'admin', {}, 'predial', /Nova vistoria|Cliente|Empreendimento/);
   await renderiza('abrir OS no predial (rótulo Local)', '#/os/nova', 'admin', {}, 'predial', /Abrir OS|Local \/ unidade|Identificação/);
 

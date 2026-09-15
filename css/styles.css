@@ -505,3 +505,34 @@ section.card { margin-bottom: 14px; }
   background: #e8f5ec; border: 1px solid #b7e0c4; color: #1e6b3a;
   font-size: .85rem; font-weight: 600;
 }
+
+/* ------------------------- busca e filtros ------------------------- */
+.busca-wrap { margin: 6px 0 10px; }
+.busca-input {
+  width: 100%; box-sizing: border-box; padding: 10px 12px; font-size: .95rem;
+  border: 1.5px solid var(--linha); border-radius: 10px; background: #fff; color: var(--texto);
+}
+.busca-input:focus { outline: none; border-color: #1C4F9A; }
+.busca-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.chip-f {
+  padding: 5px 12px; font-size: .8rem; border-radius: 999px; cursor: pointer;
+  border: 1.5px solid var(--linha); background: #fff; color: var(--texto);
+}
+.chip-f.sel { background: #1C4F9A; border-color: #1C4F9A; color: #fff; }
+.busca-vazio { margin: 12px 0; }
+
+/* ------------------------- painel do gestor ------------------------- */
+.painel-secao { margin: 6px 0 14px; }
+.painel-secao h3 { margin: 12px 0 8px; }
+.painel-kpis { display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; }
+.painel-kpi {
+  background: #fff; border: 1px solid var(--linha); border-radius: 12px; padding: 12px;
+  display: flex; flex-direction: column; gap: 2px; cursor: pointer;
+}
+.painel-kpi b { font-size: 1.6rem; line-height: 1; }
+.painel-kpi span { font-size: .78rem; color: var(--muted, #6b7280); }
+.painel-kpi.alerta { border-color: #f0b8b8; background: #fdecec; }
+.painel-kpi.alerta b { color: #b91c1c; }
+.painel-kpi.ok b { color: #16a34a; }
+.painel-kpi.prog b { color: #d97706; }
+@media (min-width: 640px) { .painel-kpis { grid-template-columns: repeat(4, 1fr); } }
