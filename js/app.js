@@ -4,7 +4,7 @@
  * ========================================================================= */
 
 const App = (() => {
-  const APP_VERSION = 'v63'; // marcador de versão (aparece no rodapé da home)
+  const APP_VERSION = 'v64'; // marcador de versão (aparece no rodapé da home)
   const root = () => document.getElementById('app');
   let atual = null; // vistoria carregada em memória
 
@@ -1795,6 +1795,33 @@ const App = (() => {
     render();
   }
 
+  /* Pendências de qualidade de uma vistoria de imóvel — usadas para AVISAR
+   * (não travar) antes de finalizar/aprovar. Um laudo com NC sem foto é
+   * evidência fraca; melhor o vistoriador saber antes de bater o martelo. */
+  function pendenciasImovel(v) {
+    const p = [];
+    if (!(v.codigoImovel || '').trim() && !(v.endereco || '').trim()) p.push('Código/endereço do imóvel não informado');
+    if (!(v.dataVistoria || '').trim()) p.push('Data da vistoria não informada');
+    const ambs = v.ambientes || [];
+    if (!ambs.length) p.push('Nenhum ambiente lançado');
+    let semFoto = 0, ncSemFoto = 0, semResp = 0;
+    ambs.forEach((a) => (a.itens || []).forEach((it) => {
+      const temFoto = (it.fotos || []).length > 0;
+      if (!temFoto) semFoto++;
+      if (it.conformidade === 'NaoConforme') {
+        if (!temFoto) ncSemFoto++;
+        if (!(it.responsavel || '').trim()) semResp++;
+      }
+    }));
+    if (ncSemFoto) p.push(ncSemFoto + ' não conformidade(s) sem foto');
+    if (semResp) p.push(semResp + ' não conformidade(s) sem responsável');
+    if (semFoto) p.push(semFoto + ' item(ns) sem foto');
+    const meds = (v.resumo && v.resumo.medidores) || [];
+    const medSemFoto = meds.filter((m) => !((m.fotos || []).length)).length;
+    if (medSemFoto) p.push(medSemFoto + ' medidor(es) sem foto');
+    return p;
+  }
+
   function telaHubImovel() {
     const ambs = atual.ambientes || [];
     const nItens = ambs.reduce((s, a) => s + (a.itens || []).length, 0);
@@ -1836,6 +1863,12 @@ const App = (() => {
     const fin = document.getElementById('im-finalizar');
     if (fin) fin.onclick = async () => {
       const vaiFinalizar = !finalizada;
+      if (vaiFinalizar) {
+        const pend = pendenciasImovel(atual);
+        if (pend.length && !(await confirmar(
+          'Antes de finalizar, confira as pendências:\n\n• ' + pend.join('\n• ') + '\n\nFinalizar mesmo assim?',
+          { titulo: 'Pendências da vistoria', okLabel: 'Finalizar assim mesmo' }))) return;
+      }
       atual.status = finalizada ? 'em_andamento' : 'finalizada';
       await persistir();
       // Veio de uma demanda? Ao finalizar, conclui a demanda (igual ao predial).
@@ -1852,7 +1885,12 @@ const App = (() => {
         if (!(await confirmar('Retirar sua aprovação deste documento?', { titulo: 'Retirar aprovação', okLabel: 'Retirar' }))) return;
         atual.aprovacoes = atual.aprovacoes.filter((a) => a.por !== u.id);
       } else {
-        if (!(await confirmar('Aprovar este documento oficialmente? Seu nome e a data ficarão registrados no relatório.', { titulo: 'Aprovar documento', okLabel: 'Aprovar' }))) return;
+        const pend = pendenciasImovel(atual);
+        const resumo = `Itens: ${stI.total} · Não conformes: ${stI.naoConforme}`;
+        const aviso = pend.length ? `\n\n⚠ Pendências:\n• ${pend.join('\n• ')}` : '';
+        if (!(await confirmar(
+          `Aprovar este documento oficialmente?\n\n${resumo}${aviso}\n\nSeu nome e a data ficarão registrados no relatório.`,
+          { titulo: 'Aprovar documento', okLabel: 'Aprovar' }))) return;
         atual.aprovacoes.push({ por: u.id, nome: u.nome || u.email || 'Aprovador', em: new Date().toISOString() });
       }
       await persistir();
@@ -2174,6 +2212,10 @@ const App = (() => {
             [['concessionaria', 'Concessionária'], ['privativo', 'Medidor privado interno dedicado à área locada']])}
           ${priv ? '<p class="muted" style="margin:-6px 0 12px">Medidor privativo: sem concessionária e sem código de cliente.</p>' : ''}
           ${campos}
+          <span class="field-label">Foto do medidor (número e leitura)</span>
+          <div class="fotos-row">${(m.fotos || []).map((f, fi) => `<div class="foto-thumb"><img src="${f.url}"><button type="button" class="foto-del" data-md-fdel="${i}:${fi}">✕</button></div>`).join('') || '<span class="muted">Sem foto — recomendado registrar a leitura.</span>'}</div>
+          <input type="file" id="md-${i}-foto-inp" accept="image/*" capture="environment" multiple hidden>
+          <button type="button" class="btn btn-foto btn-block btn-sm" data-md-foto="${i}">📷 Foto do medidor</button>
         </section>`;
       }).join('');
 
@@ -2221,7 +2263,7 @@ const App = (() => {
       root().querySelectorAll('[data-ch-del]').forEach((b) => (b.onclick = () => { capturar(); chaves.splice(Number(b.dataset.chDel), 1); render(); }));
       root().querySelectorAll('[data-md-add]').forEach((b) => (b.onclick = () => {
         capturar();
-        medidores.push({ id: uid(), tipo: b.dataset.mdAdd, origem: 'concessionaria', concessionaria: '', codigo: '', instalacao: '', numero: '', leitura: '', classificacao: '', situacao: '' });
+        medidores.push({ id: uid(), tipo: b.dataset.mdAdd, origem: 'concessionaria', concessionaria: '', codigo: '', instalacao: '', numero: '', leitura: '', classificacao: '', situacao: '', fotos: [] });
         render();
       }));
       root().querySelectorAll('[data-md-del]').forEach((b) => (b.onclick = async () => {
@@ -2233,6 +2275,24 @@ const App = (() => {
         const o = document.getElementById('md-' + i + '-origem');
         if (o) o.onchange = () => { capturar(); render(); };
       });
+      // Foto do medidor (evidência da leitura).
+      root().querySelectorAll('[data-md-foto]').forEach((b) => (b.onclick = () => document.getElementById('md-' + b.dataset.mdFoto + '-foto-inp').click()));
+      medidores.forEach((m, i) => {
+        const inp = document.getElementById('md-' + i + '-foto-inp');
+        if (inp) inp.onchange = async (e) => {
+          if (!e.target.files.length) return;
+          capturar(); toast('Processando foto...');
+          try { const urls = await ImageUtil.comprimirVarios(e.target.files); (m.fotos = m.fotos || []).push(...urls.map((u) => ({ id: uid(), url: u }))); render(); }
+          catch (err) { toast('Erro ao processar foto'); }
+          e.target.value = '';
+        };
+      });
+      root().querySelectorAll('[data-md-fdel]').forEach((b) => (b.onclick = () => {
+        capturar();
+        const [mi, fi] = b.dataset.mdFdel.split(':').map(Number);
+        if (medidores[mi] && medidores[mi].fotos) medidores[mi].fotos.splice(fi, 1);
+        render();
+      }));
 
       document.getElementById('rs-salvar').onclick = async () => {
         capturar();

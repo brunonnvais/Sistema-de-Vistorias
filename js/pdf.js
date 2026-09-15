@@ -1729,6 +1729,14 @@ const PDFLaudo = (() => {
 
     /* --- medidores (AA1 / AA2 / AA3) --- */
     const medidores = (v.resumo && v.resumo.medidores) || [];
+    // Pré-carrega as fotos dos medidores (evidência da leitura).
+    const medFoto = {};
+    for (const m of medidores) {
+      if (m && Array.isArray(m.fotos) && m.fotos.length) {
+        medFoto[m.id] = [];
+        for (const f of m.fotos) { const r = await rast(f); if (r) medFoto[m.id].push(r); }
+      }
+    }
     const TIPOS_MED = [['energia', 'Energia'], ['agua', 'Água'], ['gas', 'Gás']];
     const colsMed = [{ w: 78, label: '' }, { w: LARG - 78, label: '' }];
     TIPOS_MED.forEach(([k, rotulo]) => {
@@ -1751,6 +1759,22 @@ const PDFLaudo = (() => {
         linhas.push([{ t: 'Classificação', bold: true }, m ? val(m.classificacao) : 'N/A']);
         linhas.push([{ t: 'Situação', bold: true }, m ? val(m.situacao) : 'N/A']);
         tabela(colsMed, linhas, { semHeader: true, fonte: 9 });
+        // Fotos do medidor logo abaixo da tabela.
+        const fr = (m && medFoto[m.id]) || [];
+        if (fr.length) {
+          const fw = 42, fh = 32, gap = 4;
+          let fx = M;
+          garantir(fh + 4);
+          fr.forEach((img) => {
+            if (fx + fw > M + LARG) { y += fh + 3; fx = M; garantir(fh + 3); }
+            const rt = img.h ? img.w / img.h : 1.33; let iw = fw, ih = iw / rt; if (ih > fh) { ih = fh; iw = ih * rt; }
+            doc.setFillColor(...COR.cinzaClaro); doc.rect(fx, y, fw, fh, 'F');
+            try { doc.addImage(img.data, img.fmt, fx + (fw - iw) / 2, y + (fh - ih) / 2, iw, ih, undefined, 'FAST'); } catch (e) {}
+            doc.setDrawColor(...COR.cinzaClaro); doc.setLineWidth(0.2); doc.rect(fx, y, fw, fh, 'S');
+            fx += fw + gap;
+          });
+          y += fh + 5;
+        }
       });
     });
 
