@@ -78,3 +78,13 @@ ls -la "$DESTINO"
 echo
 echo "Backup concluído em: $DESTINO"
 echo "Nada foi alterado no projeto online."
+
+# Retenção: apaga backups locais mais antigos que RETENCAO_DIAS (padrão 14).
+# Só mexe na pasta de backups deste app; nunca toca no banco online.
+RETENCAO_DIAS="${RETENCAO_DIAS:-14}"
+RAIZ_BKP="${HOME}/backup-vistoria-vs"
+if [ "$RETENCAO_DIAS" -gt 0 ] 2>/dev/null; then
+  echo "== retenção: removendo backups com mais de ${RETENCAO_DIAS} dias"
+  # -mindepth 1 -maxdepth 1: só as pastas de carimbo, uma por execução.
+  find "$RAIZ_BKP" -mindepth 1 -maxdepth 1 -type d -mtime "+${RETENCAO_DIAS}" -print -exec rm -rf {} + 2>/dev/null | sed 's/^/   removido: /' || true
+fi
