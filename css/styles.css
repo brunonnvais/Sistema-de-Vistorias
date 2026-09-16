@@ -497,6 +497,7 @@ section.card { margin-bottom: 14px; }
 .galeria-foto img { width: 100%; aspect-ratio: 4/3; object-fit: cover; display: block; }
 .galeria-marca { position: absolute; inset: 0; background-repeat: repeat; pointer-events: none; }
 .galeria-item figcaption { font-size: .78rem; color: var(--texto); margin-top: 4px; line-height: 1.25; }
+.foto-carimbo { font-size: .72rem; font-style: italic; opacity: .85; }
 @media (min-width: 640px) { .galeria-grid { grid-template-columns: repeat(3, 1fr); } }
 
 /* ------------------------- aprovação (documento oficial) ------------------------- */

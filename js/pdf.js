@@ -1054,6 +1054,14 @@ const PDFLaudo = (() => {
 
   // Foto pode ser string (antigo) ou { url, descricao, risco }.
   const _url = (f) => (typeof f === 'string' ? f : (f && f.url) || '');
+  // Carimbo de rastreabilidade para o laudo (texto puro; a fonte do jsPDF não tem emoji).
+  function carimboFotoPDF(f) {
+    if (!f || typeof f === 'string') return '';
+    const p = [];
+    if (f.capturadaEm) { const d = new Date(f.capturadaEm); if (!isNaN(d)) p.push('Reg. ' + d.toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' })); }
+    if (f.geo && f.geo.latitude != null && f.geo.longitude != null) p.push('GPS ' + Number(f.geo.latitude).toFixed(5) + ', ' + Number(f.geo.longitude).toFixed(5));
+    return p.join('  |  ');
+  }
   const _risco = (f) => (typeof f === 'string' ? null : (f && f.risco) || null);
   const _desc = (f) => (typeof f === 'string' ? '' : (f && f.descricao) || '');
 
@@ -1503,6 +1511,7 @@ const PDFLaudo = (() => {
             responsavel: (f && f.responsavel) || it.responsavel || '',
             classificacao: (f && f.classificacao) || it.classificacao || it.estado || '',
             descricao: (f && f.descricao) || '',
+            carimbo: carimboFotoPDF(f),
           });
         }
         fotosItem[it.id] = arr;
@@ -1755,7 +1764,9 @@ const PDFLaudo = (() => {
           linhas.push([{ t: 'Código de Instalação', bold: true }, m ? val(m.instalacao) : 'N/A']);
         }
         linhas.push([{ t: 'Nº do Medidor', bold: true }, m ? val(m.numero) : 'N/A']);
-        linhas.push([{ t: 'Leitura do Medidor na Data da Vistoria', bold: true }, m ? val(m.leitura) : 'N/A']);
+        const unLeit = k === 'energia' ? ' kWh' : (k === 'agua' || k === 'gas') ? ' m³' : '';
+        const leit = m && (m.leitura || '').toString().trim() ? m.leitura + (unLeit && !/[a-zA-Z³]/.test(m.leitura) ? unLeit : '') : (m ? val(m.leitura) : 'N/A');
+        linhas.push([{ t: 'Leitura do Medidor na Data da Vistoria', bold: true }, leit]);
         linhas.push([{ t: 'Classificação', bold: true }, m ? val(m.classificacao) : 'N/A']);
         linhas.push([{ t: 'Situação', bold: true }, m ? val(m.situacao) : 'N/A']);
         tabela(colsMed, linhas, { semHeader: true, fonte: 9 });
@@ -1825,7 +1836,9 @@ const PDFLaudo = (() => {
       (fotos.length ? fotos : [null]).forEach((f) => {
         const txt = (f && f.descricao) || (fotos.length ? '' : (it.descricao || ''));
         const ls = txt ? doc.splitTextToSize(txt, colW - 2).slice(0, MAX_DESC).length : 0;
-        hLegenda = Math.max(hLegenda, ls * 3.2);
+        // + linha do carimbo (data/GPS), que pode quebrar em 2 na coluna estreita
+        const cLs = (f && f.carimbo) ? doc.splitTextToSize(f.carimbo, colW - 2).length : 0;
+        hLegenda = Math.max(hLegenda, ls * 3.2 + cLs * 3);
       });
       // observação do item entra abaixo das fotos quando há mais de uma
       doc.setFontSize(7.5);
@@ -1874,10 +1887,16 @@ const PDFLaudo = (() => {
           if (m.temAntes) { doc.setFont('helvetica', 'bold'); doc.setFontSize(6.5); doc.setTextColor(...COR.cinza); doc.text('DEPOIS', fx + 1.5, cy + m.fotoH - 1); }
           desenharAvaliacao(fx, cy + m.fotoH + 1, m.colW, f);
         }
+        let baseLeg = cy + m.fotoH + 1 + 5 + 2.6;
         if (f.descricao) {
           doc.setFont('helvetica', 'normal'); doc.setFontSize(7); doc.setTextColor(...COR.preto);
-          doc.splitTextToSize(f.descricao, m.colW - 2).slice(0, MAX_DESC)
-            .forEach((ln, j) => doc.text(ln, fx + 1.5, cy + m.fotoH + 1 + 5 + 2.6 + j * 3.2));
+          const dl = doc.splitTextToSize(f.descricao, m.colW - 2).slice(0, MAX_DESC);
+          dl.forEach((ln, j) => doc.text(ln, fx + 1.5, baseLeg + j * 3.2));
+          baseLeg += dl.length * 3.2;
+        }
+        if (f.carimbo) {
+          doc.setFont('helvetica', 'italic'); doc.setFontSize(6); doc.setTextColor(...COR.cinzaMed);
+          doc.splitTextToSize(f.carimbo, m.colW - 2).forEach((ln, j) => doc.text(ln, fx + 1.5, baseLeg + j * 3));
         }
       });
       cy += m.fotoH + 1 + 5 + (m.hLegenda ? m.hLegenda + 1 : 0);

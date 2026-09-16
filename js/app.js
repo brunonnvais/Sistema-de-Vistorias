@@ -4,7 +4,7 @@
  * ========================================================================= */
 
 const App = (() => {
-  const APP_VERSION = 'v64'; // marcador de versão (aparece no rodapé da home)
+  const APP_VERSION = 'v65'; // marcador de versão (aparece no rodapé da home)
   const root = () => document.getElementById('app');
   let atual = null; // vistoria carregada em memória
 
@@ -66,6 +66,20 @@ const App = (() => {
   const fotoUrl = (f) => (typeof f === 'string' ? f : (f && f.url) || '');
   const fotoRisco = (f) => (typeof f === 'string' ? null : (f && f.risco) || null);
   const fotoDesc = (f) => (typeof f === 'string' ? '' : (f && f.descricao) || '');
+
+  // Carimbo de rastreabilidade de uma foto: data/hora do registro + GPS (se houver).
+  function carimboFoto(f) {
+    if (!f || typeof f === 'string') return '';
+    const partes = [];
+    if (f.capturadaEm) {
+      const d = new Date(f.capturadaEm);
+      if (!isNaN(d)) partes.push('🕒 ' + d.toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' }));
+    }
+    if (f.geo && f.geo.latitude != null && f.geo.longitude != null) {
+      partes.push('📍 ' + Number(f.geo.latitude).toFixed(5) + ', ' + Number(f.geo.longitude).toFixed(5));
+    }
+    return partes.join('  ·  ');
+  }
   // Coordenada da foto na grade (3 colunas): 1A, 1B, 1C, 2A...
   const fotoCoord = (i) => (Math.floor(i / 3) + 1) + String.fromCharCode(65 + (i % 3));
 
@@ -637,13 +651,15 @@ const App = (() => {
   }
 
   /* --------------------- FORM VISTORIA (cabeçalho) ---------------------- */
-  function campo(id, label, valor, tipo = 'text', placeholder = '') {
+  function campo(id, label, valor, tipo = 'text', placeholder = '', attrs = '') {
     return `
       <label class="field">
         <span>${label}</span>
-        <input id="${id}" type="${tipo}" value="${esc(valor)}" placeholder="${esc(placeholder)}">
+        <input id="${id}" type="${tipo}" value="${esc(valor)}" placeholder="${esc(placeholder)}" ${attrs}>
       </label>`;
   }
+  // Unidade da leitura por tipo de medidor (P4 da revisão).
+  const unidadeMedidor = (tipo) => (tipo === 'energia' ? 'kWh' : (tipo === 'agua' || tipo === 'gas') ? 'm³' : '');
 
   async function telaFormVistoria(v) {
     const editando = !!v;
@@ -2029,6 +2045,7 @@ const App = (() => {
             <div class="foto-card-info">
               <b>Foto ${i + 1}</b>
               <div class="muted">${fnc ? '✕ Não conforme' + ((f.responsavel || it.responsavel) ? ' · ' + esc(f.responsavel || it.responsavel) : '') : '✓ Conforme'}${f.classificacao ? ' · ' + esc(rotuloClassificacao(atual, f.classificacao)) : ''}</div>
+              ${carimboFoto(f) ? `<div class="muted foto-carimbo">${esc(carimboFoto(f))}</div>` : ''}
               ${f.descricao ? `<div class="muted">${esc(f.descricao.slice(0, 50))}</div>` : ''}
             </div>
             <span class="foto-card-seta">${ab ? '▾' : '›'}</span>
@@ -2142,6 +2159,9 @@ const App = (() => {
         capturar(); toast('Processando foto...');
         try {
           const urls = await ImageUtil.comprimirVarios(e.target.files);
+          // Rastreabilidade: carimba data/hora e GPS (best-effort) na hora do registro.
+          const capturadaEm = new Date().toISOString();
+          const geo = await capturarGeo();
           const espaco = MAX_FOTOS_ITEM - (it.fotos || []).length;
           if (urls.length > espaco) toast(`Só cabem mais ${espaco} foto(s) neste item`);
           urls.slice(0, espaco).forEach((u) => it.fotos.push({
@@ -2149,6 +2169,7 @@ const App = (() => {
             conformidade: it.conformidade,
             responsavel: it.conformidade === 'NaoConforme' ? (it.responsavel || info.responsavelPadrao || '') : '',
             classificacao: it.classificacao || '', descricao: '',
+            capturadaEm, geo: geo ? { latitude: geo.latitude, longitude: geo.longitude, precisaoM: geo.precisaoM } : null,
           }));
           render();
         } catch (err) { toast('Erro ao processar foto'); }
@@ -2199,9 +2220,12 @@ const App = (() => {
 
       const blocosMed = medidores.map((m, i) => {
         const priv = m.origem === 'privativo';
+        const un = unidadeMedidor(m.tipo);
         const campos = MEDIDOR_CAMPOS
           .filter(([, , escopo]) => escopo === 'sempre' || !priv) // AA1: privativo não abre concessionária/código
-          .map(([k, l]) => campo('md-' + i + '-' + k, l, m[k] || '')).join('');
+          .map(([k, l]) => k === 'leitura'
+            ? campo('md-' + i + '-' + k, l + (un ? ' (' + un + ')' : ''), m[k] || '', 'text', 'Ex.: 12345' + (un ? ' ' + un : ''), 'inputmode="decimal"')
+            : campo('md-' + i + '-' + k, l, m[k] || '')).join('');
         return `
         <section class="bloco medidor-bloco">
           <div class="medidor-top">
@@ -2428,13 +2452,13 @@ const App = (() => {
     const num = numerarImovel(atual);
     const fotos = [];
     (atual.ambientes || []).forEach((amb) => (amb.itens || []).forEach((it) => {
-      (it.fotos || []).forEach((f) => fotos.push({ url: f.url, cod: num.mapa[it.id] || '', amb: amb.nome, item: it.nome, desc: f.descricao || '' }));
+      (it.fotos || []).forEach((f) => fotos.push({ url: f.url, cod: num.mapa[it.id] || '', amb: amb.nome, item: it.nome, desc: f.descricao || '', carimbo: carimboFoto(f) }));
     }));
     const marca = marcaDaguaSVG();
     const cards = fotos.map((f) => `
       <figure class="galeria-item">
         <div class="galeria-foto"><img src="${f.url}" alt=""><span class="galeria-marca" style="background-image:url('${marca}')"></span></div>
-        <figcaption>${esc([f.cod, f.amb, f.item].filter(Boolean).join(' · '))}${f.desc ? '<br><span class="muted">' + esc(f.desc) + '</span>' : ''}</figcaption>
+        <figcaption>${esc([f.cod, f.amb, f.item].filter(Boolean).join(' · '))}${f.desc ? '<br><span class="muted">' + esc(f.desc) + '</span>' : ''}${f.carimbo ? '<br><span class="muted foto-carimbo">' + esc(f.carimbo) + '</span>' : ''}</figcaption>
       </figure>`).join('');
     root().innerHTML = `${barra('Galeria de fotos', `/v/${atual.id}`)}
       <main class="container">
