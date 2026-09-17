@@ -93,6 +93,7 @@ const OSData = (() => {
       executor_id: os.executorId || null,
       previsao_inicio: os.previsaoInicio || null,
       previsao_termino: os.previsaoTermino || null,
+      assinaturas: os.assinaturas || {},
     };
   }
   function linhaItem(os, it) {
@@ -234,6 +235,7 @@ const OSData = (() => {
       executorId: r.executor_id, previsaoInicio: r.previsao_inicio, previsaoTermino: r.previsao_termino,
       inicioReal: r.inicio_real, terminoReal: r.termino_real,
       fechadaPor: r.fechada_por, fechadaEm: r.fechada_em,
+      assinaturas: r.assinaturas || {},
       itens: [], sessoes: [],
     };
   }

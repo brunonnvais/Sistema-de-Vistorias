@@ -527,6 +527,8 @@ section.card { margin-bottom: 14px; }
 .tl-quando { display: block; font-size: .72rem; color: var(--muted); }
 .tl-texto { font-size: .9rem; }
 .sla-tag { display: inline-block; margin-top: 4px; font-size: .72rem; font-weight: 700; padding: 2px 8px; border-radius: 20px; color: var(--c); border: 1.5px solid var(--c); }
+.ass-os { margin-bottom: 16px; }
+.ass-os .sign-wrap { margin-top: 6px; }
 @media (min-width: 640px) { .galeria-grid { grid-template-columns: repeat(3, 1fr); } }
 
 /* ------------------------- aprovação (documento oficial) ------------------------- */

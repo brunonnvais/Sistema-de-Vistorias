@@ -2234,18 +2234,26 @@ const PDFLaudo = (() => {
     }
 
     /* ---- assinaturas ---- */
-    garantir(40);
-    y += 6; secao('Assinaturas');
-    y += 14;
+    garantir(52);
+    y += 6; secao('Assinaturas de conclusão');
+    y += 6;
     const colA = (LARG - 12) / 2;
-    const campoAss = (x, rotulo, nome) => {
-      doc.setDrawColor(...COR.preto); doc.setLineWidth(0.4); doc.line(x, y, x + colA, y);
+    const ass = opts.assinaturas || {};
+    const rExec = (ass.executor && ass.executor.img) ? await rast(ass.executor.img) : null;
+    const rCli = (ass.cliente && ass.cliente.img) ? await rast(ass.cliente.img) : null;
+    const campoAss = (x, rotulo, a, rimg, nomePad) => {
+      if (rimg) { const w = colA * 0.66, h = w * 0.42; try { doc.addImage(rimg.data, rimg.fmt, x, y, w, h, undefined, 'FAST'); } catch (e) {} }
+      const ly = y + 16;
+      doc.setDrawColor(...COR.preto); doc.setLineWidth(0.4); doc.line(x, ly, x + colA, ly);
       doc.setFont('helvetica', 'normal'); doc.setFontSize(9); doc.setTextColor(...COR.preto);
-      doc.text(rotulo, x, y + 5);
-      if (nome) doc.text(nome, x, y + 10);
+      doc.text(rotulo, x, ly + 5);
+      const nome = (a && a.nome) || nomePad || '';
+      if (nome) doc.text(nome, x, ly + 10);
+      if (a && a.em) { doc.setFontSize(7); doc.setTextColor(...COR.cinza); doc.text(fmtDataHora(a.em), x, ly + 14); }
     };
-    campoAss(M, 'Executor', opts.execNome || '');
-    campoAss(M + colA + 12, 'Responsável (gestor)', '');
+    campoAss(M, 'Executor', ass.executor, rExec, opts.execNome || '');
+    campoAss(M + colA + 12, 'Cliente / ocupante', ass.cliente, rCli, '');
+    y += 34;
 
     /* ---- rodapé ---- */
     const total = doc.getNumberOfPages();

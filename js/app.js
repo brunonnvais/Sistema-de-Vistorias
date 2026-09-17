@@ -4,7 +4,7 @@
  * ========================================================================= */
 
 const App = (() => {
-  const APP_VERSION = 'v71'; // marcador de versão (aparece no rodapé da home)
+  const APP_VERSION = 'v72'; // marcador de versão (aparece no rodapé da home)
   const root = () => document.getElementById('app');
   let atual = null; // vistoria carregada em memória
 
@@ -2641,6 +2641,7 @@ const App = (() => {
         prioridadeLabel: (OS_PRIORIDADE.find((x) => x[0] === os.prioridade) || [, os.prioridade])[1],
         complexidadeLabel: (OS_COMPLEXIDADE.find((x) => x[0] === os.complexidade) || [, os.complexidade])[1],
         execNome: os.executorId ? osNome(os.executorId) : '',
+        assinaturas: os.assinaturas || {},
         diasUteis: diasUteis(os.previsaoInicio, os.previsaoTermino),
         abertoPor: abertura ? osNome(abertura.usuarioId) : '',
         aberturaData: (abertura && abertura.inicio) || os.criadoEm,
@@ -3066,6 +3067,28 @@ const App = (() => {
         <h2 class="section-title">Itens (${(os.itens || []).length})</h2>
         ${(os.itens || []).map(itemCard).join('') || '<p class="muted center">Sem itens.</p>'}
 
+        ${(() => {
+          const ass = os.assinaturas || {};
+          const podeAssinar = gestor || souExecutor;
+          const bloco = (k, rot) => {
+            const a = ass[k] || {};
+            return `<div class="ass-os">
+              <span class="field-label">${rot}</span>
+              ${podeAssinar ? `<input class="modal-input" id="ass-${k}-nome" value="${esc(a.nome || '')}" placeholder="Nome de quem assina">
+              <div class="sign-wrap"><canvas id="cv-ass-${k}" class="sign-canvas"></canvas></div>
+              <button type="button" class="btn btn-ghost btn-sm" data-ass-limpar="${k}">Limpar</button>` : ''}
+              ${a.img ? `<div class="sign-prev"><span class="muted">${esc(a.nome || '')}${a.em ? ' · ' + fmtDataHoraCurta(a.em) : ''}</span><img src="${a.img}"></div>` : (!podeAssinar ? '<p class="muted">Sem assinatura.</p>' : '')}
+            </div>`;
+          };
+          if (!podeAssinar && !ass.executor && !ass.cliente) return '';
+          return `<h2 class="section-title">Assinaturas de conclusão</h2>
+            <section class="bloco">
+              ${bloco('executor', 'Executor')}
+              ${bloco('cliente', 'Cliente / ocupante')}
+              ${podeAssinar ? '<button class="btn btn-ok btn-block" id="os-ass-salvar">Salvar assinaturas</button>' : ''}
+            </section>`;
+        })()}
+
         ${(os.historico || []).length ? `<h2 class="section-title">Histórico</h2>
           <div class="os-timeline">
             ${os.historico.slice().reverse().map((h) => `<div class="tl-item"><span class="tl-quando">${esc(fmtDataHoraCurta(h.em))}</span><div class="tl-texto">${esc(osHistTexto(h))}${h.usuarioId ? ` <span class="muted">· ${esc(osNome(h.usuarioId))}</span>` : ''}</div></div>`).join('')}
@@ -3086,6 +3109,30 @@ const App = (() => {
     if (sy) sy.onclick = async () => { try { const r = await OSData.sincronizar(); toast(r.pendentes ? r.pendentes + ' pendente(s)' : 'Sincronizado'); telaOSDetalhe(id); } catch (e) { toast('Sem conexão'); } };
     const dl = document.getElementById('os-del');
     if (dl) dl.onclick = async () => { if (!(await confirmar('Excluir esta OS deste aparelho?', { titulo: 'Excluir OS', okLabel: 'Excluir', perigo: true }))) return; await OSData.excluirLocal(id); nav('/os'); };
+
+    // Assinaturas de conclusão (executor + cliente/ocupante).
+    if (gestor || souExecutor) {
+      const padsAss = {};
+      ['executor', 'cliente'].forEach((k) => {
+        const cv = document.getElementById('cv-ass-' + k);
+        if (cv) padsAss[k] = SignaturePad(cv);
+      });
+      root().querySelectorAll('[data-ass-limpar]').forEach((b) => (b.onclick = () => { const p = padsAss[b.dataset.assLimpar]; if (p) p.limpar(); }));
+      const salvar = document.getElementById('os-ass-salvar');
+      if (salvar) salvar.onclick = async () => {
+        const ass = { ...(os.assinaturas || {}) };
+        const agora = new Date().toISOString();
+        ['executor', 'cliente'].forEach((k) => {
+          const nome = (document.getElementById('ass-' + k + '-nome') || {}).value || '';
+          const img = padsAss[k] ? padsAss[k].getDataURL() : '';
+          const prev = ass[k] || {};
+          // Mantém assinatura anterior se o campo não foi reassinado.
+          if (img || nome.trim() || prev.img) ass[k] = { nome: nome.trim() || prev.nome || '', img: img || prev.img || '', em: (img ? agora : prev.em) || agora };
+        });
+        await OSData.atualizarCabecalho(os, { assinaturas: ass });
+        toast('Assinaturas salvas'); telaOSDetalhe(id);
+      };
+    }
 
     // Gestor: salvar classificação.
     if (gestor) {
