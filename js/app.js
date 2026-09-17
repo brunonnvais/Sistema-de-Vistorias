@@ -4,7 +4,7 @@
  * ========================================================================= */
 
 const App = (() => {
-  const APP_VERSION = 'v68'; // marcador de versão (aparece no rodapé da home)
+  const APP_VERSION = 'v69'; // marcador de versão (aparece no rodapé da home)
   const root = () => document.getElementById('app');
   let atual = null; // vistoria carregada em memória
 
@@ -4270,6 +4270,21 @@ const App = (() => {
       (o.previsaoInicio && o.previsaoInicio <= em3 && !['concluida', 'parcialmente_concluida'].includes(o.status))).length;
     const osAtrasadas = osAbertas.filter((o) => o.previsaoTermino && o.previsaoTermino < hoje && o.status !== 'concluida').length;
 
+    // ---- KPIs de desempenho da OS ----
+    const concluidas = os.filter((o) => o.status === 'concluida');
+    const fimDe = (o) => o.fechadaEm || o.terminoReal || null;
+    const iniDe = (o) => o.abertaEm || o.criadoEm || null;
+    const durs = concluidas.map((o) => {
+      const f = fimDe(o), i = iniDe(o);
+      if (!f || !i) return null;
+      const d = (new Date(f) - new Date(i)) / 86400000;
+      return Number.isFinite(d) && d >= 0 ? d : null;
+    }).filter((x) => x != null);
+    const tempoMedio = durs.length ? Math.round(durs.reduce((s, x) => s + x, 0) / durs.length) : null;
+    const comPrazo = concluidas.filter((o) => o.previsaoTermino && fimDe(o));
+    const noPrazo = comPrazo.filter((o) => String(fimDe(o)).slice(0, 10) <= o.previsaoTermino).length;
+    const pctPrazo = comPrazo.length ? Math.round((noPrazo / comPrazo.length) * 100) : null;
+
     const kpi = (cls, n, rot, go) => `<div class="painel-kpi ${cls}" ${go ? `data-go="${go}"` : ''}><b>${n}</b><span>${esc(rot)}</span></div>`;
 
     root().querySelector('main').innerHTML = `
@@ -4292,6 +4307,16 @@ const App = (() => {
           ${kpi(osAtencao ? 'alerta' : '', osAtencao, 'Pedem atenção', '/os')}
         </div>
         ${osAtrasadas ? `<div class="os-destaque" style="margin-top:10px"><b>⏰ ${osAtrasadas} OS com término vencido</b></div>` : ''}
+      </div>
+      <div class="painel-secao">
+        <h3 class="section-title">Desempenho da OS</h3>
+        <div class="painel-kpis">
+          ${kpi('', concluidas.length, 'Concluídas', '/os')}
+          ${kpi('', tempoMedio != null ? tempoMedio + 'd' : '—', 'Tempo médio')}
+          ${kpi(pctPrazo != null && pctPrazo < 70 ? 'alerta' : 'ok', pctPrazo != null ? pctPrazo + '%' : '—', 'No prazo')}
+          ${kpi(osAtrasadas ? 'alerta' : '', osAtrasadas, 'Atrasadas', '/os')}
+        </div>
+        <p class="muted" style="margin-top:6px">Tempo médio: da abertura até a conclusão. No prazo: concluídas até a previsão de término.</p>
       </div>
       <div class="painel-secao">
         <h3 class="section-title">Exportar (Excel)</h3>
