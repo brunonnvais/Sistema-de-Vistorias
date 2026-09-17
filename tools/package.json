@@ -1,0 +1,9 @@
+{
+  "name": "vistoria-vs-tools",
+  "private": true,
+  "description": "Ferramentas de dev (migração do Supabase sem Docker). Não faz parte do app publicado.",
+  "type": "module",
+  "dependencies": {
+    "pg": "^8.13.1"
+  }
+}

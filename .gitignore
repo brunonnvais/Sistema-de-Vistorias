@@ -19,3 +19,4 @@ result.txt
 backup-vistoria-vs/
 tools/__pycache__/
 tools/backup.log
+tools/node_modules/
