@@ -4,7 +4,7 @@
  * ========================================================================= */
 
 const App = (() => {
-  const APP_VERSION = 'v69'; // marcador de versão (aparece no rodapé da home)
+  const APP_VERSION = 'v70'; // marcador de versão (aparece no rodapé da home)
   const root = () => document.getElementById('app');
   let atual = null; // vistoria carregada em memória
 
@@ -413,13 +413,73 @@ const App = (() => {
   }
 
   /* ------------------------------- LOGIN -------------------------------- */
+  // Empresas fixas do grupo para a escolha no login (modo define imóvel/predial).
+  const LOGIN_EMPRESAS = [
+    { chave: 'vri', modo: 'imovel', nome: 'VRI', sub: 'Valinhos' },
+    { chave: 'vsa', modo: 'predial', nome: 'VSA', sub: 'Anhanguera' },
+  ];
+  // Aplica a escolha feita no login: define empresa (plataforma) e destino.
+  async function aplicarDestinoLogin(escolha) {
+    try { localStorage.setItem('vs_login_destino', JSON.stringify(escolha)); } catch (e) {}
+    // Plataforma escolhe a empresa de fato (VRI/VSA); usuário comum já tem a sua.
+    if (Auth.ehPlataforma() && escolha.empresaModo) {
+      try {
+        const { data } = await Auth.client().from('empresas').select('*');
+        const emp = (data || []).find((e) => (e.modo || 'predial') === escolha.empresaModo);
+        if (emp) entrarEmpresa(emp);
+      } catch (e) {}
+    }
+    // Destino: OS (se tiver permissão) ou vistorias.
+    if (escolha.area === 'os' && (Auth.pode('abrir_os') || Auth.pode('executar_os') || Auth.pode('gerir_os'))) {
+      location.hash = '#/os';
+    } else {
+      location.hash = '#/vistorias';
+    }
+  }
+
   function telaLogin() {
-    root().innerHTML = `
-      <div class="login-wrap">
-        <div class="login-card">
-          <div class="login-logo">${simboloVS(44)}</div>
-          <h1 class="login-titulo">VS <span class="ins">INSPECTA</span></h1>
-          <p class="login-sub">SISTEMA DE VISTORIAS PREDIAIS</p>
+    const escolha = { area: null, empresaModo: null };
+    const cabecalho = `
+      <div class="login-logo">${simboloVS(44)}</div>
+      <h1 class="login-titulo">VS <span class="ins">INSPECTA</span></h1>`;
+
+    const render = () => {
+      // Passo 1: sistema. Passo 2 (só vistorias): empresa. Passo 3: login.
+      const precisaEmpresa = escolha.area === 'vistorias' && !escolha.empresaModo;
+      if (!escolha.area) {
+        root().innerHTML = `
+          <div class="login-wrap"><div class="login-card">
+            ${cabecalho}
+            <p class="login-sub">Escolha o sistema</p>
+            <div class="login-opcoes">
+              <button class="card login-op" data-area="vistorias">🏢<span>Sistema de Vistorias</span><small>Termos, laudos e relatórios</small></button>
+              <button class="card login-op" data-area="os">🧰<span>Sistema de OS</span><small>Ordens de serviço</small></button>
+            </div>
+          </div><p class="rodape muted center">${esc(APP_VERSION)}</p></div>`;
+        root().querySelectorAll('[data-area]').forEach((b) => (b.onclick = () => { escolha.area = b.dataset.area; render(); }));
+        return;
+      }
+      if (precisaEmpresa) {
+        root().innerHTML = `
+          <div class="login-wrap"><div class="login-card">
+            ${cabecalho}
+            <button class="login-voltar" id="lg-voltar">‹ trocar sistema</button>
+            <p class="login-sub">Qual empresa?</p>
+            <div class="login-opcoes">
+              ${LOGIN_EMPRESAS.map((e) => `<button class="card login-op" data-emp="${e.modo}"><b>${esc(e.nome)}</b><small>${esc(e.sub)}</small></button>`).join('')}
+            </div>
+          </div><p class="rodape muted center">${esc(APP_VERSION)}</p></div>`;
+        document.getElementById('lg-voltar').onclick = () => { escolha.area = null; render(); };
+        root().querySelectorAll('[data-emp]').forEach((b) => (b.onclick = () => { escolha.empresaModo = b.dataset.emp; render(); }));
+        return;
+      }
+      // Passo 3: formulário de login, com resumo da escolha.
+      const empTxt = escolha.empresaModo ? (LOGIN_EMPRESAS.find((e) => e.modo === escolha.empresaModo) || {}).nome : '';
+      const resumo = escolha.area === 'os' ? 'Sistema de OS' : 'Vistorias' + (empTxt ? ' · ' + empTxt : '');
+      root().innerHTML = `
+        <div class="login-wrap"><div class="login-card">
+          ${cabecalho}
+          <div class="login-chip">${esc(resumo)} <button class="login-voltar" id="lg-voltar">trocar</button></div>
           <p class="muted center">Entre com sua conta para continuar</p>
           <label class="field"><span>E-mail</span>
             <input id="lg-email" type="email" autocomplete="username" placeholder="voce@empresa.com">
@@ -429,9 +489,12 @@ const App = (() => {
           </label>
           <button class="btn btn-primary btn-block btn-lg" id="lg-entrar">Entrar</button>
           <p class="login-erro" id="lg-erro"></p>
-        </div>
-        <p class="rodape muted center">Funciona offline após o 1º login · ${esc(APP_VERSION)}</p>
-      </div>`;
+        </div><p class="rodape muted center">Funciona offline após o 1º login · ${esc(APP_VERSION)}</p></div>`;
+      document.getElementById('lg-voltar').onclick = () => { escolha.area = null; escolha.empresaModo = null; render(); };
+      ligarLogin();
+    };
+
+    const ligarLogin = () => {
     const erro = document.getElementById('lg-erro');
     const entrar = async () => {
       const email = document.getElementById('lg-email').value.trim();
@@ -443,7 +506,7 @@ const App = (() => {
       btn.textContent = 'Entrando...';
       try {
         await Auth.entrar(email, senha);
-        location.hash = '';
+        await aplicarDestinoLogin(escolha);
         router();
       } catch (e) {
         const msg = (e && (e.message || e.error_description)) || '';
@@ -467,6 +530,9 @@ const App = (() => {
     document.getElementById('lg-senha').addEventListener('keydown', (e) => {
       if (e.key === 'Enter') entrar();
     });
+    };
+
+    render();
   }
 
   /* --------------------------- SELETOR DE SISTEMA ----------------------- */
