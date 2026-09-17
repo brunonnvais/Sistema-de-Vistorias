@@ -4,7 +4,7 @@
  * ========================================================================= */
 
 const App = (() => {
-  const APP_VERSION = 'v72'; // marcador de versão (aparece no rodapé da home)
+  const APP_VERSION = 'v73'; // marcador de versão (aparece no rodapé da home)
   const root = () => document.getElementById('app');
   let atual = null; // vistoria carregada em memória
 
@@ -3016,6 +3016,7 @@ const App = (() => {
         <div class="vist-card-top"><strong>${esc(it.codigo ? it.codigo + ' · ' : '')}${esc(it.ambiente)} · ${esc(it.item)}</strong>
           <span class="tag" style="--c:${cor}">${esc(osItemStatusLabel(it.statusItem))}</span></div>
         ${it.observacao ? `<div class="muted">${esc(it.observacao)}</div>` : ''}
+        ${(it.tarefas || []).length ? `<div class="muted" style="margin-top:6px">☑ ${it.tarefas.filter((t) => t.feito).length}/${it.tarefas.length} tarefas</div>` : ''}
         ${fotosA ? `<div class="muted" style="margin-top:6px">Antes:</div><div class="fotos-row">${fotosA}</div>` : ''}
         ${fotosD ? `<div class="muted" style="margin-top:6px">Depois:</div><div class="fotos-row">${fotosD}</div>` : ''}
         ${it.notaExecucao ? `<div class="muted" style="margin-top:6px">Execução: ${esc(it.notaExecucao)}</div>` : ''}
@@ -3187,6 +3188,11 @@ const App = (() => {
         <section class="bloco"><h3>Situação após execução</h3>
           <div class="chips" id="ei-status">${OS_ITEM_STATUS.map(([v, l]) => `<button type="button" class="chip ${it.statusItem === v ? 'sel' : ''}" data-s="${v}" style="--c:${v === 'concluido' ? '#16a34a' : v === 'nao_concluido' ? '#dc2626' : '#d97706'}">${l}</button>`).join('')}</div>
         </section>
+        <section class="bloco"><h3>Checklist de tarefas</h3>
+          ${(it.tarefas || []).length ? `<div class="check-list">${it.tarefas.map((t, ti) => `
+            <label class="check-row"><input type="checkbox" data-tk="${ti}" ${t.feito ? 'checked' : ''}><span class="${t.feito ? 'feito' : ''}">${esc(t.texto)}</span><button type="button" class="foto-del" data-tdel="${ti}">✕</button></label>`).join('')}</div>` : '<p class="muted">Nenhuma tarefa ainda.</p>'}
+          <div class="row" style="margin-top:8px"><input id="ei-tk-nova" placeholder="Nova tarefa"><button type="button" class="btn btn-ghost btn-sm" id="ei-tk-add">+ Adicionar</button></div>
+        </section>
         <section class="bloco"><h3>Fotos do depois</h3>
           <div class="fotos-row">${fotosD}</div>
           <input type="file" id="ei-inp" accept="image/*" capture="environment" multiple hidden>
@@ -3200,6 +3206,11 @@ const App = (() => {
       const cap = () => { const n = document.getElementById('ei-nota'); if (n) it.notaExecucao = n.value; };
       root().querySelectorAll('#ei-status .chip').forEach((c) => { c.onclick = () => { cap(); it.statusItem = c.dataset.s; render(); }; });
       root().querySelectorAll('[data-fdel]').forEach((b) => { b.onclick = () => { cap(); it.fotosDepois.splice(Number(b.dataset.fdel), 1); render(); }; });
+      // Checklist
+      root().querySelectorAll('[data-tk]').forEach((c) => { c.onchange = () => { cap(); it.tarefas[Number(c.dataset.tk)].feito = c.checked; render(); }; });
+      root().querySelectorAll('[data-tdel]').forEach((b) => { b.onclick = () => { cap(); it.tarefas.splice(Number(b.dataset.tdel), 1); render(); }; });
+      const tkAdd = document.getElementById('ei-tk-add');
+      if (tkAdd) tkAdd.onclick = () => { cap(); const inp = document.getElementById('ei-tk-nova'); const t = (inp.value || '').trim(); if (!t) return; (it.tarefas = it.tarefas || []).push({ id: OSData.uuid(), texto: t, feito: false }); render(); };
       document.getElementById('ei-add').onclick = () => document.getElementById('ei-inp').click();
       document.getElementById('ei-inp').onchange = async (e) => {
         if (!e.target.files.length) return; cap(); toast('Processando foto...');

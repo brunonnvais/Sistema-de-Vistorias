@@ -2181,6 +2181,18 @@ const PDFLaudo = (() => {
       y += 8.5;
       if (it.observacao) paragrafo(it.observacao);
       if (it.notaExecucao) linha('Execução', it.notaExecucao);
+      // Checklist de tarefas do item.
+      if (Array.isArray(it.tarefas) && it.tarefas.length) {
+        const feitas = it.tarefas.filter((t) => t.feito).length;
+        doc.setFont('helvetica', 'bold'); doc.setFontSize(8.5); doc.setTextColor(...COR.preto);
+        garantir(5); doc.text('Checklist (' + feitas + '/' + it.tarefas.length + '):', M, y + 3); y += 5;
+        doc.setFont('helvetica', 'normal'); doc.setFontSize(8.5);
+        it.tarefas.forEach((t) => {
+          garantir(4.4);
+          doc.splitTextToSize((t.feito ? '[x] ' : '[ ] ') + (t.texto || ''), LARG - 4).forEach((ln, j) => { if (j) { garantir(4.4); } doc.setTextColor(...COR.preto); doc.text(ln, M + 3, y + 3); y += 4.4; });
+        });
+        y += 1;
+      }
     });
 
     /* ---- relatório fotográfico (antes × depois) ---- */

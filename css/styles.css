@@ -529,6 +529,13 @@ section.card { margin-bottom: 14px; }
 .sla-tag { display: inline-block; margin-top: 4px; font-size: .72rem; font-weight: 700; padding: 2px 8px; border-radius: 20px; color: var(--c); border: 1.5px solid var(--c); }
 .ass-os { margin-bottom: 16px; }
 .ass-os .sign-wrap { margin-top: 6px; }
+
+/* ------------------------- checklist de tarefas ------------------------- */
+.check-list { display: flex; flex-direction: column; gap: 6px; }
+.check-row { display: flex; align-items: center; gap: 10px; padding: 6px 4px; }
+.check-row input[type="checkbox"] { width: 22px; height: 22px; min-height: 0; flex: 0 0 auto; }
+.check-row span { flex: 1; }
+.check-row span.feito { text-decoration: line-through; color: var(--muted); }
 @media (min-width: 640px) { .galeria-grid { grid-template-columns: repeat(3, 1fr); } }
 
 /* ------------------------- aprovação (documento oficial) ------------------------- */

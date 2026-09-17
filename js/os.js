@@ -102,6 +102,7 @@ const OSData = (() => {
       codigo: it.codigo || null, ambiente: it.ambiente, item: it.item,
       observacao: it.observacao || null, classificacao: it.classificacao || null,
       fotos_antes: it.fotosAntes || [], fotos_depois: it.fotosDepois || [],
+      tarefas: it.tarefas || [],
       nota_execucao: it.notaExecucao || null, status_item: it.statusItem || 'pendente',
       origem_vistoria_id: it.origemVistoriaId || null,
       origem_item_id: it.origemItemId || null, origem_foto_id: it.origemFotoId || null,
@@ -147,7 +148,7 @@ const OSData = (() => {
   }
   const novoItem = (amb, item, extra) => ({
     id: uuid(), ambiente: amb, item, observacao: '', classificacao: null,
-    fotosAntes: [], fotosDepois: [], notaExecucao: null, statusItem: 'pendente',
+    fotosAntes: [], fotosDepois: [], tarefas: [], notaExecucao: null, statusItem: 'pendente',
     ...(extra || {}),
   });
 
@@ -243,6 +244,7 @@ const OSData = (() => {
     id: r.id, ordem: r.ordem, codigo: r.codigo, ambiente: r.ambiente, item: r.item,
     observacao: r.observacao, classificacao: r.classificacao,
     fotosAntes: r.fotos_antes || [], fotosDepois: r.fotos_depois || [],
+    tarefas: r.tarefas || [],
     notaExecucao: r.nota_execucao, statusItem: r.status_item,
     statusPor: r.status_por, origemVistoriaId: r.origem_vistoria_id,
     origemItemId: r.origem_item_id, origemFotoId: r.origem_foto_id,
