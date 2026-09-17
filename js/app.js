@@ -4,7 +4,7 @@
  * ========================================================================= */
 
 const App = (() => {
-  const APP_VERSION = 'v70'; // marcador de versão (aparece no rodapé da home)
+  const APP_VERSION = 'v71'; // marcador de versão (aparece no rodapé da home)
   const root = () => document.getElementById('app');
   let atual = null; // vistoria carregada em memória
 
@@ -418,16 +418,25 @@ const App = (() => {
     { chave: 'vri', modo: 'imovel', nome: 'VRI', sub: 'Valinhos' },
     { chave: 'vsa', modo: 'predial', nome: 'VSA', sub: 'Anhanguera' },
   ];
-  // Aplica a escolha feita no login: define empresa (plataforma) e destino.
+  // Aplica a escolha feita no login: valida/define empresa e destino.
+  // Retorna { ok } ou { ok:false, erro } quando a conta não é da empresa escolhida.
   async function aplicarDestinoLogin(escolha) {
     try { localStorage.setItem('vs_login_destino', JSON.stringify(escolha)); } catch (e) {}
-    // Plataforma escolhe a empresa de fato (VRI/VSA); usuário comum já tem a sua.
-    if (Auth.ehPlataforma() && escolha.empresaModo) {
-      try {
-        const { data } = await Auth.client().from('empresas').select('*');
-        const emp = (data || []).find((e) => (e.modo || 'predial') === escolha.empresaModo);
-        if (emp) entrarEmpresa(emp);
-      } catch (e) {}
+    const u = Auth.atual() || {};
+    // Empresa escolhida (VRI/VSA) na trilha de vistorias.
+    if (escolha.empresaModo) {
+      if (Auth.ehPlataforma()) {
+        // Plataforma acessa qualquer empresa: entra na escolhida de fato.
+        try {
+          const { data } = await Auth.client().from('empresas').select('*');
+          const emp = (data || []).find((e) => (e.modo || 'predial') === escolha.empresaModo);
+          if (emp) entrarEmpresa(emp);
+        } catch (e) {}
+      } else if ((u.empresaModo || 'predial') !== escolha.empresaModo) {
+        // Usuário comum: a conta precisa pertencer à empresa escolhida.
+        const nome = (LOGIN_EMPRESAS.find((e) => e.modo === escolha.empresaModo) || {}).nome || 'essa empresa';
+        return { ok: false, erro: 'Este usuário não pertence à ' + nome + '.' };
+      }
     }
     // Destino: OS (se tiver permissão) ou vistorias.
     if (escolha.area === 'os' && (Auth.pode('abrir_os') || Auth.pode('executar_os') || Auth.pode('gerir_os'))) {
@@ -435,6 +444,7 @@ const App = (() => {
     } else {
       location.hash = '#/vistorias';
     }
+    return { ok: true };
   }
 
   function telaLogin() {
@@ -506,7 +516,13 @@ const App = (() => {
       btn.textContent = 'Entrando...';
       try {
         await Auth.entrar(email, senha);
-        await aplicarDestinoLogin(escolha);
+        const r = await aplicarDestinoLogin(escolha);
+        if (!r.ok) {
+          await Auth.sair();
+          erro.textContent = r.erro;
+          btn.disabled = false; btn.textContent = 'Entrar';
+          return;
+        }
         router();
       } catch (e) {
         const msg = (e && (e.message || e.error_description)) || '';
