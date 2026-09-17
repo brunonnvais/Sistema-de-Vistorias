@@ -4,7 +4,7 @@
  * ========================================================================= */
 
 const App = (() => {
-  const APP_VERSION = 'v65'; // marcador de versão (aparece no rodapé da home)
+  const APP_VERSION = 'v66'; // marcador de versão (aparece no rodapé da home)
   const root = () => document.getElementById('app');
   let atual = null; // vistoria carregada em memória
 
@@ -4208,11 +4208,85 @@ const App = (() => {
         </div>
         ${osAtrasadas ? `<div class="os-destaque" style="margin-top:10px"><b>⏰ ${osAtrasadas} OS com término vencido</b></div>` : ''}
       </div>
+      <div class="painel-secao">
+        <h3 class="section-title">Exportar (Excel)</h3>
+        <div class="home-actions">
+          <button class="btn btn-outline" id="exp-vist">⬇ Exportar vistorias</button>
+          <button class="btn btn-outline" id="exp-os">⬇ Exportar OS</button>
+        </div>
+      </div>
       <div class="home-actions">
         <button class="btn btn-ghost" data-go="/todas">🗂️ Todas as vistorias</button>
         <button class="btn btn-ghost" data-go="/os">🧰 Ordens de Serviço</button>
       </div>`;
     bindGo();
+    document.getElementById('exp-vist').onclick = () => exportarVistoriasCSV(vist);
+    document.getElementById('exp-os').onclick = async () => { await osPerfis(); exportarOSCSV(os); };
+  }
+
+  /* Exportação gerencial em planilha (CSV com ';' e BOM — abre direto no
+   * Excel em pt-BR, sem dependência externa e funcionando offline). */
+  function baixarPlanilha(nomeBase, cabecalhos, linhas) {
+    const cel = (x) => {
+      const s = x == null ? '' : String(x);
+      return /[";\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
+    };
+    const txt = [cabecalhos].concat(linhas).map((l) => l.map(cel).join(';')).join('\r\n');
+    const carimbo = new Date().toISOString().slice(0, 10);
+    const blob = new Blob(['﻿' + txt], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url; a.download = nomeBase + '_' + carimbo + '.csv';
+    document.body.appendChild(a); a.click();
+    setTimeout(() => { document.body.removeChild(a); URL.revokeObjectURL(url); }, 1000);
+    toast('Planilha exportada');
+  }
+
+  function exportarVistoriasCSV(lista) {
+    if (!lista || !lista.length) return toast('Nenhuma vistoria para exportar');
+    const cabec = ['Código/Empreendimento', 'Cliente/Locatário', 'Tipo', 'Status', 'Data', 'Ambientes', 'Itens', 'Não conformes', 'Vistoriador'];
+    const linhas = lista.map((v) => {
+      const imovel = v.modo === 'imovel';
+      const ambs = v.ambientes || [];
+      const nItens = ambs.reduce((n, a) => n + (a.itens || []).length, 0);
+      const nc = ambs.reduce((n, a) => n + (a.itens || []).filter((it) => it.conformidade === 'NaoConforme').length, 0);
+      const tipo = imovel ? TERMO_LABEL_DE(v) : (typeof rotuloTipoVist === 'function' ? rotuloTipoVist(v.tipo_vistoria || v.tipoVistoria) : (v.tipo_vistoria || ''));
+      return [
+        v.codigoImovel || v.empreendimento || '',
+        v.locataria || v.cliente || '',
+        tipo || '',
+        v.status === 'finalizada' ? 'Finalizada' : 'Em andamento',
+        v.dataVistoria || v.mes_ano_ref || v.mesAnoRef || '',
+        ambs.length || '',
+        nItens || '',
+        nc || '',
+        v.vistoriador_nome || v.vistoriador || '',
+      ];
+    });
+    baixarPlanilha('vistorias', cabec, linhas);
+  }
+
+  function exportarOSCSV(lista) {
+    if (!lista || !lista.length) return toast('Nenhuma OS para exportar');
+    const cabec = ['Código', 'Imóvel/Local', 'Área', 'Locatário/Ocupante', 'Status', 'Responsabilidade', 'Prioridade', 'Complexidade', 'Especialidades', 'Executor', 'Previsão início', 'Previsão término', 'Itens'];
+    const prio = (p) => (OS_PRIORIDADE.find((x) => x[0] === p) || [, p || ''])[1];
+    const compl = (c) => (OS_COMPLEXIDADE.find((x) => x[0] === c) || [, c || ''])[1];
+    const linhas = lista.map((o) => [
+      o.codigo || '(rascunho)',
+      o.imovel || o.endereco || '',
+      o.areaLocada || '',
+      o.locatario || '',
+      osStatusLabel(o.status),
+      o.responsabilidade || '',
+      prio(o.prioridade),
+      compl(o.complexidade),
+      (o.especialidades || []).join(', '),
+      o.executorId ? osNome(o.executorId) : '',
+      o.previsaoInicio || '',
+      o.previsaoTermino || '',
+      (o.itens || []).length || '',
+    ]);
+    baixarPlanilha('ordens_servico', cabec, linhas);
   }
 
   async function telaTodas() {
