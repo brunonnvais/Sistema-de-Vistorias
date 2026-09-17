@@ -116,18 +116,22 @@ async function renderiza(nome, hash, papel, permissoes, modo, precisa) {
 
 (async () => {
   console.log('\n2) render das telas (DOM simulado)');
-  // VRI (imóvel)
-  await renderiza('home VRI mostra atalho de OS', '#/', 'admin', {}, 'imovel', /data-go="\/os"/);
+  // Seletor de sistema (nova tela de entrada em '/')
+  await renderiza('seletor de sistema', '#/', 'admin', {}, 'imovel', /Escolha o sistema|Sistema de OS|Vistorias/);
+  await renderiza('seletor mostra atalho de OS', '#/', 'admin', {}, 'imovel', /data-go="\/os"/);
+  await renderiza('seletor mostra painel do gestor', '#/', 'admin', {}, 'imovel', /data-go="\/painel"/);
+  // VRI (imóvel) — home de vistorias agora em /vistorias
+  await renderiza('home de vistorias VRI', '#/vistorias', 'admin', {}, 'imovel', /Minhas vistorias|Nova vistoria/);
   await renderiza('nova vistoria VRI', '#/nova', 'admin', {}, 'imovel', /Nova vistoria de imóvel|Tipo de vistoria/);
   await renderiza('painel de OS', '#/os', 'admin', {}, 'imovel', /Ordens de Serviço/);
   await renderiza('abrir OS', '#/os/nova', 'admin', {}, 'imovel', /Abrir OS|Identificação/);
   await renderiza('especialidades (gestor)', '#/os/especialidades', 'admin', {}, 'imovel', /Especialidades/);
   await renderiza('config do termo', '#/config-termo', 'admin', {}, 'imovel', /Configuração do termo/);
   await renderiza('painel do gestor VRI', '#/painel', 'admin', {}, 'imovel', /Painel do gestor|Ordens de Serviço|Vistorias/);
-  // Predial (VSA) — OS agora é geral (aparece nas duas empresas)
-  await renderiza('home predial mostra OS', '#/', 'admin', {}, 'predial', /data-go="\/os"/);
+  // Predial (VSA) — seletor + home de vistorias
+  await renderiza('seletor predial mostra OS', '#/', 'admin', {}, 'predial', /data-go="\/os"/);
+  await renderiza('home de vistorias predial', '#/vistorias', 'admin', {}, 'predial', /Nova vistoria|Cliente|Empreendimento|Minhas vistorias/);
   await renderiza('painel do gestor predial', '#/painel', 'admin', {}, 'predial', /Painel do gestor|Ordens de Serviço|Vistorias/);
-  await renderiza('home mostra painel do gestor', '#/', 'admin', {}, 'imovel', /data-go="\/painel"/);
   await renderiza('nova vistoria predial', '#/nova', 'admin', {}, 'predial', /Nova vistoria|Cliente|Empreendimento/);
   await renderiza('abrir OS no predial (rótulo Local)', '#/os/nova', 'admin', {}, 'predial', /Abrir OS|Local \/ unidade|Identificação/);
 

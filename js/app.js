@@ -4,7 +4,7 @@
  * ========================================================================= */
 
 const App = (() => {
-  const APP_VERSION = 'v66'; // marcador de versão (aparece no rodapé da home)
+  const APP_VERSION = 'v67'; // marcador de versão (aparece no rodapé da home)
   const root = () => document.getElementById('app');
   let atual = null; // vistoria carregada em memória
 
@@ -311,7 +311,8 @@ const App = (() => {
     // Exige login: sem sessão, mostra a tela de login.
     if (!Auth.atual()) return telaLogin();
 
-    if (partes.length === 0) return telaHome();
+    if (partes.length === 0) return telaLauncher();
+    if (partes[0] === 'vistorias') return telaHome();
     if (partes[0] === 'nova') return modoImovel() ? telaFormImovel() : telaFormVistoria();
     if (partes[0] === 'config-termo') {
       if (!modoImovel() || !Auth.pode('gerenciar_usuarios')) return telaHome();
@@ -379,7 +380,7 @@ const App = (() => {
       }
       if (!atual) {
         toast('Vistoria não encontrada');
-        return nav('/');
+        return nav('/vistorias');
       }
       atual.subareasCustom = atual.subareasCustom || {};
       const sub = partes[2];
@@ -468,6 +469,53 @@ const App = (() => {
     });
   }
 
+  /* --------------------------- SELETOR DE SISTEMA ----------------------- */
+  /* Tela de entrada: a pessoa escolhe a área (Vistorias / Sistema de OS /
+   * Painel). A OS segue conectada às vistorias (Gerar OS da vistoria,
+   * vínculo vistoriaId); aqui só separamos a navegação. */
+  function telaLauncher() {
+    const u = Auth.atual() || {};
+    const papelLabel = u.papel === 'dev' ? 'Desenvolvedor' : u.papel === 'admin' ? 'Administrador' : 'Vistoriador';
+    const emp = (Auth.ehPlataforma() && empresaAtiva) ? empresaAtiva.nome : (u.empresaNome || '');
+    const temOS = Auth.pode('abrir_os') || Auth.pode('executar_os') || Auth.pode('gerir_os');
+    const temPainel = Auth.pode('ver_todos') || Auth.pode('ver_departamento');
+    const pend = Sync.temPendentes();
+    root().innerHTML = `
+      <header class="topbar topbar-user">
+        ${marcaVS()}
+        <button class="btn btn-ghost btn-sm" id="btn-sair">Sair</button>
+      </header>
+      <main class="container">
+        <div class="user-chip">
+          <div><b>${esc(u.nome || u.email || '')}</b><span class="muted"> · ${papelLabel}${emp ? ' · ' + esc(emp) : ''}</span></div>
+        </div>
+        ${pend ? `<div class="sync-banner" id="sync-banner">
+             <span>⚠ <b class="sb-count">${pend}</b> vistoria(s) aguardando envio à nuvem.</span>
+             <button class="btn btn-sm" id="btn-sync">Sincronizar agora</button>
+           </div>` : ''}
+        <h2 class="section-title">Escolha o sistema</h2>
+        <div class="launcher-grid">
+          <button class="card launcher-tile" data-go="/vistorias">🏢<span>Vistorias</span><small>Termos, laudos e relatórios</small></button>
+          ${temOS ? `<button class="card launcher-tile" data-go="/os">🧰<span>Ordens de Serviço</span><small>Abrir, executar e acompanhar</small></button>` : ''}
+          ${temPainel ? `<button class="card launcher-tile" data-go="/painel">📊<span>Painel do gestor</span><small>Visão geral e exportações</small></button>` : ''}
+        </div>
+      </main>
+      <footer class="rodape muted center">${esc(APP_VERSION)}</footer>`;
+    bindGo();
+    document.getElementById('btn-sair').onclick = async () => {
+      if (!(await confirmar('Deseja sair da sua conta?', { titulo: 'Sair', okLabel: 'Sair', perigo: true }))) return;
+      await Auth.sair(); location.hash = ''; telaLogin();
+    };
+    const bs = document.getElementById('btn-sync');
+    if (bs) bs.onclick = async () => {
+      bs.disabled = true; bs.textContent = 'Sincronizando...';
+      const r = await Sync.sincronizarPendentes();
+      toast(r && r.restantes ? 'Ainda há pendências — verifique a conexão' : 'Tudo sincronizado ✓');
+      telaLauncher();
+    };
+    if (Auth.ehPlataforma()) ativarAcessoOcultoPlataforma();
+  }
+
   /* ------------------------------- HOME --------------------------------- */
   async function telaHome() {
     // Mescla as vistorias deste aparelho (local) com as MINHAS da nuvem
@@ -541,6 +589,7 @@ const App = (() => {
       u.papel === 'dev' ? 'Desenvolvedor' : u.papel === 'admin' ? 'Administrador' : 'Vistoriador';
     root().innerHTML = `
       <header class="topbar topbar-user">
+        <button class="back-btn" data-back="/">‹</button>
         ${marcaVS()}
         <button class="btn btn-ghost btn-sm" id="btn-sair">Sair</button>
       </header>
@@ -566,16 +615,8 @@ const App = (() => {
             : ''
         }
         ${
-          // Ordem de Serviço — só na VRI (modo imóvel), para quem tem alguma permissão de OS.
-          (Auth.pode('abrir_os') || Auth.pode('executar_os') || Auth.pode('gerir_os'))
-            ? `<div class="admin-grid"><button class="card hub-tile" data-go="/os">🧰<span>Ordens de Serviço</span></button></div>`
-            : ''
-        }
-        ${
           (() => {
             const tiles = [];
-            if (Auth.pode('ver_todos') || Auth.pode('ver_departamento'))
-              tiles.push(`<button class="card hub-tile" data-go="/painel">📊<span>Painel do gestor</span></button>`);
             if (Auth.pode('ver_todos') || Auth.pode('ver_departamento'))
               tiles.push(`<button class="card hub-tile" data-go="/todas">🗂️<span>Todas as vistorias</span></button>`);
             if (Auth.pode('gerenciar_usuarios')) {
@@ -601,6 +642,7 @@ const App = (() => {
       <footer class="rodape muted center">Salvo no aparelho e sincronizado na nuvem · ${esc(APP_VERSION)}</footer>`;
 
     bindGo();
+    bindBack();
     wireBusca('busca-home', '.vist-card');
     const bs = document.getElementById('btn-sync');
     if (bs)
@@ -811,7 +853,7 @@ const App = (() => {
       })
       .join('');
     root().innerHTML = `
-      ${barra('Locais', '/')}
+      ${barra('Locais', '/vistorias')}
       <main class="container">
         <p class="muted">Cada local define a planta e o mapa que aparecem no relatório. Adicione G3, G2, G1 e outros conforme necessário.</p>
         <button class="btn btn-primary btn-block btn-lg" data-go="/local">+ Novo local</button>
@@ -911,7 +953,7 @@ const App = (() => {
     const st = estatisticas(atual);
     const finalizada = atual.status === 'finalizada';
     root().innerHTML = `
-      ${barra(atual.empreendimento, '/')}
+      ${barra(atual.empreendimento, '/vistorias')}
       <main class="container">
         <div class="hub-head">
           <div class="muted">${esc(atual.cliente || '')} · Ref. ${esc(atual.mesAnoRef || '')}</div>
@@ -978,7 +1020,7 @@ const App = (() => {
       if (!(await confirmar('Excluir esta vistoria definitivamente?', { titulo: 'Excluir vistoria', okLabel: 'Excluir', perigo: true }))) return;
       await DB.excluir(atual.id);
       atual = null;
-      nav('/');
+      nav('/vistorias');
     };
   }
 
@@ -998,7 +1040,7 @@ const App = (() => {
 
   // Painel: vistorias concluídas com não conformidades → fazer/abrir corretiva.
   async function telaCorretivas() {
-    root().innerHTML = `${barra('Corretivas', '/')}<main class="container"><p class="muted center">Carregando...</p></main>`;
+    root().innerHTML = `${barra('Corretivas', '/vistorias')}<main class="container"><p class="muted center">Carregando...</p></main>`;
     bindBack();
     let todas = [];
     try { todas = await DB.listar(); } catch (e) {}
@@ -1847,7 +1889,7 @@ const App = (() => {
     const tipoLabel = TERMO_LABEL_DE(atual);
     const stI = estatisticasImovel(atual);
     const titulo = [atual.codigoImovel, atual.areaLocada].filter(Boolean).join(' · ') || atual.endereco || 'Vistoria de imóvel';
-    root().innerHTML = `${barra(titulo, '/')}
+    root().innerHTML = `${barra(titulo, '/vistorias')}
       <main class="container">
         <div class="hub-head"><div class="muted">${esc(atual.locataria || '')} · ${esc(tipoLabel)}</div>
           <span class="badge ${finalizada ? 'badge-ok' : 'badge-prog'}">${finalizada ? 'Finalizada' : 'Em andamento'}</span></div>
@@ -1914,7 +1956,7 @@ const App = (() => {
     };
     document.getElementById('im-excluir').onclick = async () => {
       if (!(await confirmar('Excluir esta vistoria?', { titulo: 'Excluir vistoria', okLabel: 'Excluir', perigo: true }))) return;
-      await DB.excluir(atual.id); atual = null; nav('/');
+      await DB.excluir(atual.id); atual = null; nav('/vistorias');
     };
   }
 
@@ -2375,7 +2417,7 @@ const App = (() => {
    * Existe porque a reunião e as Orientações divergiam sobre a escala da
    * vistoria Final — agora quem decide é a operação, sem mexer no código. */
   async function telaConfigTermo() {
-    root().innerHTML = `${barra('Configuração do termo', '/')}<main class="container"><p class="muted center">Carregando...</p></main>`;
+    root().innerHTML = `${barra('Configuração do termo', '/vistorias')}<main class="container"><p class="muted center">Carregando...</p></main>`;
     bindBack();
     await carregarCfgVRI();
     const cfg = JSON.parse(JSON.stringify(cfgVRI()));
@@ -2385,7 +2427,7 @@ const App = (() => {
     const escalasOps = Object.keys((mv && mv.escalas) || {}).map((k) => [k, (mv.escalas[k].rotulo || 'Sem escala')]);
 
     const render = () => {
-      root().innerHTML = `${barra('Configuração do termo', '/')}
+      root().innerHTML = `${barra('Configuração do termo', '/vistorias')}
       <main class="container form-item">
         <p class="muted">Vale para todas as vistorias desta empresa. Os campos em branco usam o texto padrão do modelo.</p>
         ${TIPOS_VRI().map((t) => {
@@ -2424,7 +2466,7 @@ const App = (() => {
         });
         await salvarCfgVRI(novo);
         toast('Configuração salva');
-        nav('/');
+        nav('/vistorias');
       };
       document.getElementById('cf-reset').onclick = async () => {
         if (!(await confirmar('Voltar todos os tipos ao texto e à escala padrão do modelo?', { titulo: 'Restaurar padrão', okLabel: 'Restaurar' }))) return;
@@ -2895,6 +2937,7 @@ const App = (() => {
         <div class="hub-head"><div class="muted">${esc(os.imovel || os.endereco || '')}${os.areaLocada ? ' · ' + esc(os.areaLocada) : ''}</div>
           <span class="badge" style="background:${osStatusCor(os.status)};color:#fff">${esc(stTxt)}</span></div>
         ${os.locatario ? `<p class="muted">Locatário: ${esc(os.locatario)}</p>` : ''}
+        ${os.vistoriaId ? `<button class="btn btn-ghost btn-sm" data-go="/v/${esc(os.vistoriaId)}">🔗 Ver vistoria de origem</button>` : ''}
         ${os.observacoes ? `<p>${esc(os.observacoes)}</p>` : ''}
         ${os.executorId ? `<p class="muted">Executor: ${esc(osNome(os.executorId))}${os.prioridade ? ' · Prioridade ' + (OS_PRIORIDADE.find((x) => x[0] === os.prioridade) || [, os.prioridade])[1] : ''}</p>` : ''}
 
@@ -3135,7 +3178,7 @@ const App = (() => {
   const podeGerenciarDemanda = () => Auth.pode('gestor_departamento') || Auth.pode('gerenciar_usuarios');
 
   async function telaDemandas() {
-    root().innerHTML = `${barra('Demandas', '/')}<main class="container"><p class="muted center">Carregando...</p></main>`;
+    root().innerHTML = `${barra('Demandas', '/vistorias')}<main class="container"><p class="muted center">Carregando...</p></main>`;
     bindBack();
     const meu = Auth.atual() || {};
     const gerente = podeGerenciarDemanda();
@@ -4291,7 +4334,7 @@ const App = (() => {
 
   async function telaTodas() {
     const emp = Auth.ehPlataforma() ? empresaAtiva : null;
-    root().innerHTML = `${barra(emp ? emp.nome : 'Todas as vistorias', emp ? '/empresas' : '/')}<main class="container"><p class="muted center">Carregando...</p></main>`;
+    root().innerHTML = `${barra(emp ? emp.nome : 'Todas as vistorias', emp ? '/empresas' : '/vistorias')}<main class="container"><p class="muted center">Carregando...</p></main>`;
     bindBack();
     let lista = [];
     try {
@@ -4454,7 +4497,7 @@ const App = (() => {
 
   async function telaUsuarios() {
     const emp = Auth.ehPlataforma() ? empresaAtiva : null;
-    root().innerHTML = `${barra(emp ? 'Usuários · ' + emp.nome : 'Usuários', emp ? '/todas' : '/')}<main class="container"><p class="muted center">Carregando...</p></main>`;
+    root().innerHTML = `${barra(emp ? 'Usuários · ' + emp.nome : 'Usuários', emp ? '/todas' : '/vistorias')}<main class="container"><p class="muted center">Carregando...</p></main>`;
     bindBack();
     let perfis = [];
     try {
