@@ -2154,7 +2154,7 @@ const PDFLaudo = (() => {
 
     /* ---- classificação ---- */
     secao('Classificação e planejamento');
-    if (opts.tipoLabel) linha('Tipo de OS', opts.tipoLabel);
+    if (opts.tipoLabel) linha('Tipo de OS', opts.tipoLabel + (opts.recorrenciaMeses ? ' (repete a cada ' + opts.recorrenciaMeses + ' mes(es))' : ''));
     linha('Responsabilidade', val(os.responsabilidade));
     linha('Prioridade', val(opts.prioridadeLabel || os.prioridade));
     linha('Complexidade', val(opts.complexidadeLabel || os.complexidade));

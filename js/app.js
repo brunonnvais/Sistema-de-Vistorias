@@ -4,7 +4,7 @@
  * ========================================================================= */
 
 const App = (() => {
-  const APP_VERSION = 'v73'; // marcador de versão (aparece no rodapé da home)
+  const APP_VERSION = 'v74'; // marcador de versão (aparece no rodapé da home)
   const root = () => document.getElementById('app');
   let atual = null; // vistoria carregada em memória
 
@@ -2640,6 +2640,7 @@ const App = (() => {
         itemStatusLabel: osItemStatusLabel,
         prioridadeLabel: (OS_PRIORIDADE.find((x) => x[0] === os.prioridade) || [, os.prioridade])[1],
         complexidadeLabel: (OS_COMPLEXIDADE.find((x) => x[0] === os.complexidade) || [, os.complexidade])[1],
+        recorrenciaMeses: (os.recorrencia && os.recorrencia.meses) || 0,
         execNome: os.executorId ? osNome(os.executorId) : '',
         assinaturas: os.assinaturas || {},
         diasUteis: diasUteis(os.previsaoInicio, os.previsaoTermino),
@@ -2821,6 +2822,32 @@ const App = (() => {
     if (isNaN(d)) return String(iso);
     return d.toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
   }
+  // Cria a próxima OS de uma preventiva recorrente (datas deslocadas em N meses,
+  // itens/tarefas reiniciados). Sem cron no servidor: gerada ao concluir.
+  function clonarOSRecorrente(os) {
+    const meses = (os.recorrencia && os.recorrencia.meses) || 0;
+    if (!meses) return null;
+    const shift = (d) => { if (!d) return null; const dt = new Date(d + 'T00:00:00'); if (isNaN(dt)) return null; dt.setMonth(dt.getMonth() + meses); return dt.toISOString().slice(0, 10); };
+    const nova = OSData.novaOS({
+      empresaId: os.empresaId, origem: 'manual',
+      imovel: os.imovel, endereco: os.endereco, areaLocada: os.areaLocada, locatario: os.locatario,
+      observacoes: os.observacoes,
+      responsabilidade: os.responsabilidade, prioridade: os.prioridade,
+      previsaoInicio: shift(os.previsaoInicio), previsaoTermino: shift(os.previsaoTermino),
+      itens: (os.itens || []).map((it) => OSData.novoItem(it.ambiente, it.item, {
+        codigo: it.codigo, observacao: it.observacao, classificacao: it.classificacao,
+        tarefas: (it.tarefas || []).map((t) => ({ id: OSData.uuid(), texto: t.texto, feito: false })),
+      })),
+    });
+    nova.tipo = 'preventiva';
+    nova.recorrencia = { meses };
+    nova.complexidade = os.complexidade || null;
+    nova.especialidades = (os.especialidades || []).slice();
+    nova.executorId = os.executorId || null;
+    nova.aberturaStatus = 'concluida';
+    return nova;
+  }
+
   // Texto legível de um evento do histórico da OS (campo/de/para vêm da trigger).
   function osHistTexto(h) {
     const campo = h.campo || '';
@@ -3029,6 +3056,7 @@ const App = (() => {
     const blocoGestor = !gestor ? '' : `
       <section class="bloco"><h3>Classificação (gestor)</h3>
         ${campoSel('g-tipo', 'Tipo de OS', os.tipo || 'corretiva', OS_TIPO)}
+        ${campo('g-recorr', 'Repetir a cada (meses) — 0 = não repete', (os.recorrencia && os.recorrencia.meses) || '', 'number', '0', 'inputmode="numeric" min="0"')}
         ${campoSel('g-resp', 'Responsabilidade', os.responsabilidade || '', [['', '—']].concat(osRespOpcoes()))}
         ${campoSel('g-prio', 'Prioridade', os.prioridade || '', [['', '—']].concat(OS_PRIORIDADE))}
         ${campoSel('g-compl', 'Complexidade', os.complexidade || '', [['', '—']].concat(OS_COMPLEXIDADE))}
@@ -3055,7 +3083,7 @@ const App = (() => {
         <div class="hub-head"><div class="muted">${esc(os.imovel || os.endereco || '')}${os.areaLocada ? ' · ' + esc(os.areaLocada) : ''}</div>
           <span class="badge" style="background:${osStatusCor(os.status)};color:#fff">${esc(stTxt)}</span></div>
         ${(() => { const s = osSLA(os); return s ? `<span class="sla-tag" style="--c:${s.cor};margin-bottom:8px;display:inline-block">${esc(s.texto)}</span>` : ''; })()}
-        <p class="muted">Tipo: ${esc(osTipoLabel(os.tipo))}</p>
+        <p class="muted">Tipo: ${esc(osTipoLabel(os.tipo))}${(os.recorrencia && os.recorrencia.meses) ? ' · 🔁 repete a cada ' + os.recorrencia.meses + ' mes(es)' : ''}</p>
         ${os.locatario ? `<p class="muted">Locatário: ${esc(os.locatario)}</p>` : ''}
         ${os.vistoriaId ? `<button class="btn btn-ghost btn-sm" data-go="/v/${esc(os.vistoriaId)}">🔗 Ver vistoria de origem</button>` : ''}
         ${os.observacoes ? `<p>${esc(os.observacoes)}</p>` : ''}
@@ -3143,6 +3171,8 @@ const App = (() => {
       });
       document.getElementById('g-salvar').onclick = async () => {
         const g = (x) => { const el = document.getElementById(x); return el ? el.value : ''; };
+        const statusAntes = os.status;
+        const meses = Math.max(0, parseInt(g('g-recorr'), 10) || 0);
         await OSData.atualizarCabecalho(os, {
           tipo: g('g-tipo') || 'corretiva',
           responsabilidade: g('g-resp') || null, prioridade: g('g-prio') || null,
@@ -3150,8 +3180,13 @@ const App = (() => {
           ferramentas: g('g-ferr') || null, insumos: g('g-ins') || null, maoDeObra: g('g-mdo') || null,
           executorId: g('g-exec') || null,
           previsaoInicio: g('g-pini') || null, previsaoTermino: g('g-pfim') || null,
-          status: g('g-status'),
+          status: g('g-status'), recorrencia: meses ? { meses } : {},
         });
+        // Preventiva recorrente: ao concluir, cria a próxima automaticamente.
+        if (meses && g('g-status') === 'concluida' && statusAntes !== 'concluida') {
+          const nova = clonarOSRecorrente(os);
+          if (nova) { try { await OSData.salvar(nova); toast('Classificação salva · próxima preventiva criada'); } catch (e) { toast('Salvo; falha ao criar a próxima'); } return telaOSDetalhe(id); }
+        }
         toast('Classificação salva'); telaOSDetalhe(id);
       };
     }
