@@ -81,6 +81,7 @@ const OSData = (() => {
       observacoes: os.observacoes || null,
       abertura_status: os.aberturaStatus || 'em_andamento',
       aberta_em: os.abertaEm || new Date().toISOString(),
+      tipo: os.tipo || 'corretiva',
       status: os.status || 'aberta',
       responsabilidade: os.responsabilidade || null,
       prioridade: os.prioridade || null,
@@ -131,6 +132,7 @@ const OSData = (() => {
       areaLocada: campos.areaLocada || '', locatario: campos.locatario || '',
       observacoes: campos.observacoes || '',
       aberturaStatus: 'em_andamento', abertaEm: new Date().toISOString(),
+      tipo: campos.tipo || 'corretiva',
       // preenchidos pelo servidor na sincronização
       numero: null, codigo: null, status: 'aberta',
       // sugeridos quando a OS nasce de uma vistoria
@@ -225,6 +227,7 @@ const OSData = (() => {
       imovel: r.imovel, endereco: r.endereco, areaLocada: r.area_locada,
       locatario: r.locatario, observacoes: r.observacoes,
       aberturaStatus: r.abertura_status, abertaEm: r.aberta_em, abertaPor: r.aberta_por,
+      tipo: r.tipo || 'corretiva',
       status: r.status, responsabilidade: r.responsabilidade, prioridade: r.prioridade,
       complexidade: r.complexidade, especialidades: r.especialidades || [],
       ferramentas: r.ferramentas, insumos: r.insumos, maoDeObra: r.mao_de_obra,
@@ -256,13 +259,15 @@ const OSData = (() => {
       try {
         const { data: cab } = await sb.from('ordens_servico').select('*').eq('id', id).single();
         if (cab) {
-          const [{ data: its }, { data: ses }] = await Promise.all([
+          const [{ data: its }, { data: ses }, { data: hist }] = await Promise.all([
             sb.from('os_itens').select('*').eq('os_id', id).order('ordem'),
             sb.from('os_sessoes').select('*').eq('os_id', id).order('inicio'),
+            sb.from('os_historico').select('*').eq('os_id', id).order('criado_em'),
           ]);
           const nuvem = daLinha(cab);
           nuvem.itens = (its || []).map(itemDaLinha);
           nuvem.sessoes = (ses || []).map(sessaoDaLinha);
+          nuvem.historico = (hist || []).map((h) => ({ usuarioId: h.usuario_id, campo: h.campo, de: h.de, para: h.para, em: h.criado_em }));
           // Preserva rascunhos locais ainda não enviados (sem numero do servidor).
           if (!os || os.numero || nuvem.numero) { await salvarLocal(nuvem); os = nuvem; }
         }

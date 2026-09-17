@@ -4,7 +4,7 @@
  * ========================================================================= */
 
 const App = (() => {
-  const APP_VERSION = 'v67'; // marcador de versão (aparece no rodapé da home)
+  const APP_VERSION = 'v68'; // marcador de versão (aparece no rodapé da home)
   const root = () => document.getElementById('app');
   let atual = null; // vistoria carregada em memória
 
@@ -2554,6 +2554,7 @@ const App = (() => {
         ...brandingEmpresa(),
         rotulos: { imovel: rot.imovel, area: rot.area, ocupante: rot.locatario },
         statusLabel: osStatusLabel(os.status), statusCor: osStatusCor(os.status),
+        tipoLabel: osTipoLabel(os.tipo),
         itemStatusLabel: osItemStatusLabel,
         prioridadeLabel: (OS_PRIORIDADE.find((x) => x[0] === os.prioridade) || [, os.prioridade])[1],
         complexidadeLabel: (OS_COMPLEXIDADE.find((x) => x[0] === os.complexidade) || [, os.complexidade])[1],
@@ -2698,6 +2699,8 @@ const App = (() => {
   // Opções de classificação da OS (Fase 2). Rótulos legíveis.
   const OS_PRIORIDADE = [['urgente', 'Urgente'], ['alta', 'Alta'], ['media', 'Média'], ['baixa', 'Baixa']];
   const OS_COMPLEXIDADE = [['alta', 'Alta'], ['media', 'Média'], ['baixa', 'Baixa']];
+  const OS_TIPO = [['corretiva', 'Corretiva'], ['preventiva', 'Preventiva'], ['emergencial', 'Emergencial']];
+  const osTipoLabel = (t) => (OS_TIPO.find((x) => x[0] === t) || [, 'Corretiva'])[1];
   const OS_RECURSO = [['na', 'N/A'], ['disponivel', 'Disponível'], ['nao_disponivel', 'Não disponível']];
   const OS_STATUS_OPCOES = [
     ['aberta', 'Aberta'], ['em_execucao', 'Em execução'], ['pendente', 'Pendente'],
@@ -2717,6 +2720,34 @@ const App = (() => {
   // Especialidades: cadastro semeado em supabase/os.sql (editável numa etapa futura).
   const OS_ESPECIALIDADES = ['Pedreiro', 'Encanador', 'Eletricista', 'Calheiro', 'Carpinteiro', 'Azulejista', 'Esquadrias', 'Civil', 'Elétrica', 'Hidráulica', 'Geral / Generalista'];
   const osItemStatusLabel = (st) => (OS_ITEM_STATUS.find((x) => x[0] === st) || [, '—'])[1];
+
+  // SLA/prazo da OS: verde no prazo, âmbar vencendo (≤3d), vermelho vencida.
+  function osSLA(o) {
+    if (!o || o.status === 'concluida' || !o.previsaoTermino) return null;
+    const hoje = new Date().toISOString().slice(0, 10);
+    if (o.previsaoTermino < hoje) return { texto: '⏰ Vencida', cor: '#dc2626' };
+    const em3 = new Date(Date.now() + 3 * 86400000).toISOString().slice(0, 10);
+    if (o.previsaoTermino <= em3) return { texto: 'Vence ' + fmtData(o.previsaoTermino), cor: '#d97706' };
+    return { texto: 'No prazo', cor: '#16a34a' };
+  }
+
+  // Data/hora curta para a timeline (ex.: 16/09 14:30).
+  function fmtDataHoraCurta(iso) {
+    if (!iso) return '';
+    const d = new Date(iso);
+    if (isNaN(d)) return String(iso);
+    return d.toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
+  }
+  // Texto legível de um evento do histórico da OS (campo/de/para vêm da trigger).
+  function osHistTexto(h) {
+    const campo = h.campo || '';
+    if (campo === 'criada') return 'OS criada' + (h.para === 'vistoria' ? ' (a partir da vistoria)' : ' (manual)');
+    if (campo === 'status') return 'Status: ' + osStatusLabel(h.de) + ' → ' + osStatusLabel(h.para);
+    if (campo === 'executor') return 'Executor: ' + (h.para ? osNome(h.para) : '—');
+    if (campo === 'abertura') return h.para === 'concluida' ? 'Abertura concluída' : 'Abertura reaberta';
+    if (campo.indexOf('item ') === 0) return campo.charAt(0).toUpperCase() + campo.slice(1) + ': ' + osItemStatusLabel(h.de) + ' → ' + osItemStatusLabel(h.para);
+    return campo;
+  }
 
   // Cache de nomes de usuário (executor/responsável) por id, para o painel.
   // Caches de OS por empresa; limpos ao entrar/sair de empresa (dev plataforma).
@@ -2844,11 +2875,13 @@ const App = (() => {
       ].filter(Boolean).join(' · ');
       const fil = o.status === 'concluida' ? 'concluida' : o.status === 'em_execucao' ? 'em_execucao' : 'aberta';
       const txt = [o.codigo, o.imovel, o.endereco, o.areaLocada, o.locatario, o.executorId ? osNome(o.executorId) : '', osStatusLabel(o.status)].filter(Boolean).join(' ').toLowerCase();
+      const sla = osSLA(o);
       return `
       <div class="card user-row os-card ${alerta(o) ? 'os-alerta' : ''}" data-go="/os/${o.id}" data-filtro="${fil}" data-busca="${esc(txt)}">
         <div class="ur-info">
           <b>${esc(o.codigo || 'OS (rascunho)')} · ${esc(o.imovel || o.endereco || 'Sem imóvel')}</b>
           <div class="muted">${esc(linha2)}</div>
+          ${sla ? `<span class="sla-tag" style="--c:${sla.cor}">${esc(sla.texto)}</span>` : ''}
         </div>
         <span class="tag" style="--c:${st[1]}">${esc(st[0])}</span>
       </div>`;
@@ -2911,6 +2944,7 @@ const App = (() => {
     const opsExec = Object.entries(_osPerfis || {}).map(([id2, nome]) => [id2, nome]);
     const blocoGestor = !gestor ? '' : `
       <section class="bloco"><h3>Classificação (gestor)</h3>
+        ${campoSel('g-tipo', 'Tipo de OS', os.tipo || 'corretiva', OS_TIPO)}
         ${campoSel('g-resp', 'Responsabilidade', os.responsabilidade || '', [['', '—']].concat(osRespOpcoes()))}
         ${campoSel('g-prio', 'Prioridade', os.prioridade || '', [['', '—']].concat(OS_PRIORIDADE))}
         ${campoSel('g-compl', 'Complexidade', os.complexidade || '', [['', '—']].concat(OS_COMPLEXIDADE))}
@@ -2936,6 +2970,8 @@ const App = (() => {
       <main class="container form-item">
         <div class="hub-head"><div class="muted">${esc(os.imovel || os.endereco || '')}${os.areaLocada ? ' · ' + esc(os.areaLocada) : ''}</div>
           <span class="badge" style="background:${osStatusCor(os.status)};color:#fff">${esc(stTxt)}</span></div>
+        ${(() => { const s = osSLA(os); return s ? `<span class="sla-tag" style="--c:${s.cor};margin-bottom:8px;display:inline-block">${esc(s.texto)}</span>` : ''; })()}
+        <p class="muted">Tipo: ${esc(osTipoLabel(os.tipo))}</p>
         ${os.locatario ? `<p class="muted">Locatário: ${esc(os.locatario)}</p>` : ''}
         ${os.vistoriaId ? `<button class="btn btn-ghost btn-sm" data-go="/v/${esc(os.vistoriaId)}">🔗 Ver vistoria de origem</button>` : ''}
         ${os.observacoes ? `<p>${esc(os.observacoes)}</p>` : ''}
@@ -2947,6 +2983,11 @@ const App = (() => {
 
         <h2 class="section-title">Itens (${(os.itens || []).length})</h2>
         ${(os.itens || []).map(itemCard).join('') || '<p class="muted center">Sem itens.</p>'}
+
+        ${(os.historico || []).length ? `<h2 class="section-title">Histórico</h2>
+          <div class="os-timeline">
+            ${os.historico.slice().reverse().map((h) => `<div class="tl-item"><span class="tl-quando">${esc(fmtDataHoraCurta(h.em))}</span><div class="tl-texto">${esc(osHistTexto(h))}${h.usuarioId ? ` <span class="muted">· ${esc(osNome(h.usuarioId))}</span>` : ''}</div></div>`).join('')}
+          </div>` : ''}
 
         <div class="hub-actions" style="margin-top:12px">
           <button class="btn btn-primary" id="os-pdf">📄 Gerar PDF</button>
@@ -2973,6 +3014,7 @@ const App = (() => {
       document.getElementById('g-salvar').onclick = async () => {
         const g = (x) => { const el = document.getElementById(x); return el ? el.value : ''; };
         await OSData.atualizarCabecalho(os, {
+          tipo: g('g-tipo') || 'corretiva',
           responsabilidade: g('g-resp') || null, prioridade: g('g-prio') || null,
           complexidade: g('g-compl') || null, especialidades: esp,
           ferramentas: g('g-ferr') || null, insumos: g('g-ins') || null, maoDeObra: g('g-mdo') || null,
@@ -4311,15 +4353,17 @@ const App = (() => {
 
   function exportarOSCSV(lista) {
     if (!lista || !lista.length) return toast('Nenhuma OS para exportar');
-    const cabec = ['Código', 'Imóvel/Local', 'Área', 'Locatário/Ocupante', 'Status', 'Responsabilidade', 'Prioridade', 'Complexidade', 'Especialidades', 'Executor', 'Previsão início', 'Previsão término', 'Itens'];
+    const cabec = ['Código', 'Tipo', 'Imóvel/Local', 'Área', 'Locatário/Ocupante', 'Status', 'Prazo', 'Responsabilidade', 'Prioridade', 'Complexidade', 'Especialidades', 'Executor', 'Previsão início', 'Previsão término', 'Itens'];
     const prio = (p) => (OS_PRIORIDADE.find((x) => x[0] === p) || [, p || ''])[1];
     const compl = (c) => (OS_COMPLEXIDADE.find((x) => x[0] === c) || [, c || ''])[1];
     const linhas = lista.map((o) => [
       o.codigo || '(rascunho)',
+      osTipoLabel(o.tipo),
       o.imovel || o.endereco || '',
       o.areaLocada || '',
       o.locatario || '',
       osStatusLabel(o.status),
+      (osSLA(o) || { texto: '' }).texto.replace('⏰ ', ''),
       o.responsabilidade || '',
       prio(o.prioridade),
       compl(o.complexidade),

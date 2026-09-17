@@ -508,6 +508,14 @@ section.card { margin-bottom: 14px; }
 .launcher-tile span { font-size: 1.05rem; font-weight: 700; color: var(--texto); }
 .launcher-tile small { font-size: .82rem; font-weight: 400; color: var(--muted); }
 @media (min-width: 640px) { .launcher-grid { grid-template-columns: repeat(2, 1fr); } }
+
+/* ------------------------- timeline / histórico da OS ------------------------- */
+.os-timeline { border-left: 2px solid var(--linha); margin: 4px 0 8px; padding-left: 12px; }
+.tl-item { position: relative; padding: 6px 0; }
+.tl-item::before { content: ''; position: absolute; left: -17px; top: 10px; width: 8px; height: 8px; border-radius: 50%; background: var(--azul2); }
+.tl-quando { display: block; font-size: .72rem; color: var(--muted); }
+.tl-texto { font-size: .9rem; }
+.sla-tag { display: inline-block; margin-top: 4px; font-size: .72rem; font-weight: 700; padding: 2px 8px; border-radius: 20px; color: var(--c); border: 1.5px solid var(--c); }
 @media (min-width: 640px) { .galeria-grid { grid-template-columns: repeat(3, 1fr); } }
 
 /* ------------------------- aprovação (documento oficial) ------------------------- */
