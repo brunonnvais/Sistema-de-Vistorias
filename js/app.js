@@ -4,7 +4,7 @@
  * ========================================================================= */
 
 const App = (() => {
-  const APP_VERSION = 'v79'; // marcador de versão (aparece no rodapé da home)
+  const APP_VERSION = 'v80'; // marcador de versão (aparece no rodapé da home)
   const root = () => document.getElementById('app');
   let atual = null; // vistoria carregada em memória
 
@@ -527,6 +527,11 @@ const App = (() => {
       } catch (e) {
         const msg = (e && (e.message || e.error_description)) || '';
         const code = (e && e.code) || '';
+        const status = (e && e.status) || 0;
+        const nome = (e && e.name) || '';
+        // Serviço de autenticação fora do ar (Supabase down / 5xx / falha de rede
+        // do fetch) — não é a senha do usuário.
+        const servidorFora = status >= 500 || status === 0 && /fetch|network|retryable/i.test(nome + ' ' + msg);
         if (code === 'conta_desativada') {
           erro.textContent = 'Sua conta foi desativada. Fale com o administrador.';
         } else if (code === 'email_not_confirmed' || /not confirmed/i.test(msg)) {
@@ -535,6 +540,8 @@ const App = (() => {
           erro.textContent = 'E-mail ou senha incorretos.';
         } else if (!navigator.onLine) {
           erro.textContent = 'Sem internet. O primeiro login precisa de conexão.';
+        } else if (servidorFora) {
+          erro.textContent = 'Servidor de login temporariamente fora do ar (não é sua senha). Tente novamente em alguns minutos.';
         } else {
           erro.textContent = 'Não foi possível entrar: ' + (msg || 'erro desconhecido');
         }
