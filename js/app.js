@@ -4,7 +4,7 @@
  * ========================================================================= */
 
 const App = (() => {
-  const APP_VERSION = 'v75'; // marcador de versão (aparece no rodapé da home)
+  const APP_VERSION = 'v76'; // marcador de versão (aparece no rodapé da home)
   const root = () => document.getElementById('app');
   let atual = null; // vistoria carregada em memória
 
@@ -2948,12 +2948,13 @@ const App = (() => {
       const st = o.aberturaStatus === 'em_andamento' ? ['Abertura em andamento', '#d97706'] : [osStatusLabel(o.status), osStatusCor(o.status)];
       const linha2 = [
         o.areaLocada, o.locatario,
+        (o.especialidades || []).length ? '🗂️ ' + o.especialidades.join(', ') : '',
         o.prioridade ? 'Prioridade ' + (OS_PRIORIDADE.find((x) => x[0] === o.prioridade) || [, o.prioridade])[1] : '',
         o.executorId ? '👷 ' + osNome(o.executorId) : '',
         o.previsaoInicio ? 'início ' + fmtData(o.previsaoInicio) : '',
       ].filter(Boolean).join(' · ');
       const fil = o.status === 'concluida' ? 'concluida' : o.status === 'em_execucao' ? 'em_execucao' : 'aberta';
-      const txt = [o.codigo, o.imovel, o.endereco, o.areaLocada, o.locatario, o.executorId ? osNome(o.executorId) : '', osStatusLabel(o.status)].filter(Boolean).join(' ').toLowerCase();
+      const txt = [o.codigo, o.imovel, o.endereco, o.areaLocada, o.locatario, o.executorId ? osNome(o.executorId) : '', osStatusLabel(o.status), (o.especialidades || []).join(' ')].filter(Boolean).join(' ').toLowerCase();
       const sla = osSLA(o);
       return `
       <div class="card user-row os-card ${alerta(o) ? 'os-alerta' : ''}" data-go="/os/${o.id}" data-filtro="${fil}" data-busca="${esc(txt)}">
