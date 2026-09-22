@@ -4,7 +4,7 @@
  * ========================================================================= */
 
 const App = (() => {
-  const APP_VERSION = 'v76'; // marcador de versão (aparece no rodapé da home)
+  const APP_VERSION = 'v77'; // marcador de versão (aparece no rodapé da home)
   const root = () => document.getElementById('app');
   let atual = null; // vistoria carregada em memória
 
@@ -690,9 +690,9 @@ const App = (() => {
         ${
           Auth.pode('criar_vistorias')
             ? `<button class="btn btn-primary btn-block btn-lg" data-go="/nova">+ Nova vistoria</button>
+               <button class="btn btn-outline btn-block" data-go="/demandas">📋 ${podeGerenciarDemanda() ? 'Demandar vistoria (trabalho de mesa)' : 'Minhas demandas'}</button>
                <div class="admin-grid">
                  <button class="card hub-tile" data-go="/corretivas">🔁<span>Corretivas</span></button>
-                 <button class="card hub-tile" data-go="/demandas">📋<span>Demandas</span></button>
                </div>`
             : ''
         }
