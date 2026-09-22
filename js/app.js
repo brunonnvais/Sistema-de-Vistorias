@@ -4,7 +4,7 @@
  * ========================================================================= */
 
 const App = (() => {
-  const APP_VERSION = 'v74'; // marcador de versão (aparece no rodapé da home)
+  const APP_VERSION = 'v75'; // marcador de versão (aparece no rodapé da home)
   const root = () => document.getElementById('app');
   let atual = null; // vistoria carregada em memória
 
@@ -633,9 +633,9 @@ const App = (() => {
           return `
         <button class="card vist-card" ${attrs([v.empreendimento, v.cliente, v.mesAnoRef].filter(Boolean).join(' '))}>
           <div class="vist-card-top">
-            <strong>${esc(v.empreendimento || 'Sem nome')}</strong>${badge}
+            <strong>${esc(v.cliente || v.empreendimento || 'Sem nome')}</strong>${badge}
           </div>
-          <div class="muted">${esc(v.cliente || '')} · Ref. ${esc(v.mesAnoRef || '')}</div>
+          <div class="muted">${[v.empreendimento, v.mesAnoRef ? 'Ref. ' + v.mesAnoRef : ''].filter(Boolean).map(esc).join(' · ')}</div>
           <div class="vist-card-stats"><span>☁ na nuvem — toque para abrir</span></div>
         </button>`;
         }
@@ -654,9 +654,9 @@ const App = (() => {
         return `
         <button class="card vist-card" ${attrs([v.empreendimento, v.cliente, v.mesAnoRef].filter(Boolean).join(' '))}>
           <div class="vist-card-top">
-            <strong>${esc(v.empreendimento || 'Sem nome')}</strong>${badge}
+            <strong>${esc(v.cliente || v.empreendimento || 'Sem nome')}</strong>${badge}
           </div>
-          <div class="muted">${esc(v.cliente || '')} · Ref. ${esc(v.mesAnoRef || '')}</div>
+          <div class="muted">${[v.empreendimento, v.mesAnoRef ? 'Ref. ' + v.mesAnoRef : ''].filter(Boolean).map(esc).join(' · ')}</div>
           <div class="vist-card-stats">
             <span>${st.total} itens</span>
             <span class="dot dot-crit">${st.risco.Critico} críticos</span>
@@ -1794,13 +1794,10 @@ const App = (() => {
         </section>
 
         <section class="bloco"><h3>Contrato e partes</h3>
-          ${campo('im-locadora', 'Locadora', v.locadora)}
+          ${campo('im-locadora', 'Locadora', v.locadora || 'VRI')}
           ${campo('im-locataria', 'Locatária', v.locataria)}
           ${campo('im-fiadora', 'Fiador(a)', v.fiadora, 'text', 'Não se aplica')}
-          <div class="row">
-            ${campo('im-cnum', 'Nº do contrato de locação', v.contratoNumero)}
-            ${campo('im-cdata', 'Data do contrato', v.contratoData, 'date')}
-          </div>
+          ${campo('im-cnum', 'Nº do contrato de locação', v.contratoNumero)}
           <div class="row">
             ${campo('im-cini', 'Início do contrato', v.contratoInicio, 'date')}
             ${campo('im-cfim', 'Final do contrato', v.contratoFim, 'date')}
@@ -1917,8 +1914,8 @@ const App = (() => {
         endereco: g('im-end'), geoLink: g('im-geo'),
         tipoLocacao: g('im-locacao'), tipoAreaLocada: tipoArea, tipologia: tipoArea,
         areaConstruida: g('im-area'), areaTerreno: g('im-terreno'),
-        locadora: g('im-locadora'), locataria: g('im-locataria'), fiadora: g('im-fiadora'),
-        contratoNumero: g('im-cnum'), contratoData: g('im-cdata'),
+        locadora: g('im-locadora') || 'VRI', locataria: g('im-locataria'), fiadora: g('im-fiadora'),
+        contratoNumero: g('im-cnum'),
         contratoInicio: g('im-cini'), contratoFim: g('im-cfim'),
         dataVistoria: dataV, dataVistoriaFim: g('im-datafim'),
         vistoriador: g('im-vist'), vistoriadorTel: g('im-vtel'), vistoriadorCel: g('im-vcel'), vistoriadorEmail: g('im-vmail'),
@@ -2639,8 +2636,6 @@ const App = (() => {
         tipoLabel: osTipoLabel(os.tipo),
         itemStatusLabel: osItemStatusLabel,
         prioridadeLabel: (OS_PRIORIDADE.find((x) => x[0] === os.prioridade) || [, os.prioridade])[1],
-        complexidadeLabel: (OS_COMPLEXIDADE.find((x) => x[0] === os.complexidade) || [, os.complexidade])[1],
-        recorrenciaMeses: (os.recorrencia && os.recorrencia.meses) || 0,
         execNome: os.executorId ? osNome(os.executorId) : '',
         assinaturas: os.assinaturas || {},
         diasUteis: diasUteis(os.previsaoInicio, os.previsaoTermino),
@@ -2822,32 +2817,6 @@ const App = (() => {
     if (isNaN(d)) return String(iso);
     return d.toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
   }
-  // Cria a próxima OS de uma preventiva recorrente (datas deslocadas em N meses,
-  // itens/tarefas reiniciados). Sem cron no servidor: gerada ao concluir.
-  function clonarOSRecorrente(os) {
-    const meses = (os.recorrencia && os.recorrencia.meses) || 0;
-    if (!meses) return null;
-    const shift = (d) => { if (!d) return null; const dt = new Date(d + 'T00:00:00'); if (isNaN(dt)) return null; dt.setMonth(dt.getMonth() + meses); return dt.toISOString().slice(0, 10); };
-    const nova = OSData.novaOS({
-      empresaId: os.empresaId, origem: 'manual',
-      imovel: os.imovel, endereco: os.endereco, areaLocada: os.areaLocada, locatario: os.locatario,
-      observacoes: os.observacoes,
-      responsabilidade: os.responsabilidade, prioridade: os.prioridade,
-      previsaoInicio: shift(os.previsaoInicio), previsaoTermino: shift(os.previsaoTermino),
-      itens: (os.itens || []).map((it) => OSData.novoItem(it.ambiente, it.item, {
-        codigo: it.codigo, observacao: it.observacao, classificacao: it.classificacao,
-        tarefas: (it.tarefas || []).map((t) => ({ id: OSData.uuid(), texto: t.texto, feito: false })),
-      })),
-    });
-    nova.tipo = 'preventiva';
-    nova.recorrencia = { meses };
-    nova.complexidade = os.complexidade || null;
-    nova.especialidades = (os.especialidades || []).slice();
-    nova.executorId = os.executorId || null;
-    nova.aberturaStatus = 'concluida';
-    return nova;
-  }
-
   // Texto legível de um evento do histórico da OS (campo/de/para vêm da trigger).
   function osHistTexto(h) {
     const campo = h.campo || '';
@@ -3056,17 +3025,11 @@ const App = (() => {
     const blocoGestor = !gestor ? '' : `
       <section class="bloco"><h3>Classificação (gestor)</h3>
         ${campoSel('g-tipo', 'Tipo de OS', os.tipo || 'corretiva', OS_TIPO)}
-        ${campo('g-recorr', 'Repetir a cada (meses) — 0 = não repete', (os.recorrencia && os.recorrencia.meses) || '', 'number', '0', 'inputmode="numeric" min="0"')}
         ${campoSel('g-resp', 'Responsabilidade', os.responsabilidade || '', [['', '—']].concat(osRespOpcoes()))}
         ${campoSel('g-prio', 'Prioridade', os.prioridade || '', [['', '—']].concat(OS_PRIORIDADE))}
-        ${campoSel('g-compl', 'Complexidade', os.complexidade || '', [['', '—']].concat(OS_COMPLEXIDADE))}
-        <span class="field-label">Especialidades</span>
+        <span class="field-label">Área do responsável</span>
         <div class="chips" id="g-esp">${espOpcoes.map((e) => `<button type="button" class="chip ${(os.especialidades || []).includes(e) ? 'sel' : ''}" data-esp="${esc(e)}" style="--c:#1C4F9A">${esc(e)}</button>`).join('')}</div>
-        <button type="button" class="btn btn-ghost btn-sm" data-go="/os/especialidades">Editar especialidades</button>
-        <div class="row">
-          ${campoSel('g-ferr', 'Ferramentas', os.ferramentas || '', [['', '—']].concat(OS_RECURSO))}
-          ${campoSel('g-ins', 'Insumos', os.insumos || '', [['', '—']].concat(OS_RECURSO))}
-        </div>
+        <button type="button" class="btn btn-ghost btn-sm" data-go="/os/especialidades">Editar áreas</button>
         ${campoSel('g-mdo', 'Mão de obra', os.maoDeObra || '', [['', '—']].concat(OS_RECURSO))}
         ${campoSel('g-exec', 'Executor', os.executorId || '', [['', '—']].concat(opsExec))}
         <div class="row">
@@ -3083,7 +3046,7 @@ const App = (() => {
         <div class="hub-head"><div class="muted">${esc(os.imovel || os.endereco || '')}${os.areaLocada ? ' · ' + esc(os.areaLocada) : ''}</div>
           <span class="badge" style="background:${osStatusCor(os.status)};color:#fff">${esc(stTxt)}</span></div>
         ${(() => { const s = osSLA(os); return s ? `<span class="sla-tag" style="--c:${s.cor};margin-bottom:8px;display:inline-block">${esc(s.texto)}</span>` : ''; })()}
-        <p class="muted">Tipo: ${esc(osTipoLabel(os.tipo))}${(os.recorrencia && os.recorrencia.meses) ? ' · 🔁 repete a cada ' + os.recorrencia.meses + ' mes(es)' : ''}</p>
+        <p class="muted">Tipo: ${esc(osTipoLabel(os.tipo))}</p>
         ${os.locatario ? `<p class="muted">Locatário: ${esc(os.locatario)}</p>` : ''}
         ${os.vistoriaId ? `<button class="btn btn-ghost btn-sm" data-go="/v/${esc(os.vistoriaId)}">🔗 Ver vistoria de origem</button>` : ''}
         ${os.observacoes ? `<p>${esc(os.observacoes)}</p>` : ''}
@@ -3171,22 +3134,14 @@ const App = (() => {
       });
       document.getElementById('g-salvar').onclick = async () => {
         const g = (x) => { const el = document.getElementById(x); return el ? el.value : ''; };
-        const statusAntes = os.status;
-        const meses = Math.max(0, parseInt(g('g-recorr'), 10) || 0);
         await OSData.atualizarCabecalho(os, {
           tipo: g('g-tipo') || 'corretiva',
           responsabilidade: g('g-resp') || null, prioridade: g('g-prio') || null,
-          complexidade: g('g-compl') || null, especialidades: esp,
-          ferramentas: g('g-ferr') || null, insumos: g('g-ins') || null, maoDeObra: g('g-mdo') || null,
+          especialidades: esp, maoDeObra: g('g-mdo') || null,
           executorId: g('g-exec') || null,
           previsaoInicio: g('g-pini') || null, previsaoTermino: g('g-pfim') || null,
-          status: g('g-status'), recorrencia: meses ? { meses } : {},
+          status: g('g-status'),
         });
-        // Preventiva recorrente: ao concluir, cria a próxima automaticamente.
-        if (meses && g('g-status') === 'concluida' && statusAntes !== 'concluida') {
-          const nova = clonarOSRecorrente(os);
-          if (nova) { try { await OSData.salvar(nova); toast('Classificação salva · próxima preventiva criada'); } catch (e) { toast('Salvo; falha ao criar a próxima'); } return telaOSDetalhe(id); }
-        }
         toast('Classificação salva'); telaOSDetalhe(id);
       };
     }
@@ -4553,9 +4508,8 @@ const App = (() => {
 
   function exportarOSCSV(lista) {
     if (!lista || !lista.length) return toast('Nenhuma OS para exportar');
-    const cabec = ['Código', 'Tipo', 'Imóvel/Local', 'Área', 'Locatário/Ocupante', 'Status', 'Prazo', 'Responsabilidade', 'Prioridade', 'Complexidade', 'Especialidades', 'Executor', 'Previsão início', 'Previsão término', 'Itens'];
+    const cabec = ['Código', 'Tipo', 'Imóvel/Local', 'Área', 'Locatário/Ocupante', 'Status', 'Prazo', 'Responsabilidade', 'Prioridade', 'Área do responsável', 'Executor', 'Previsão início', 'Previsão término', 'Itens'];
     const prio = (p) => (OS_PRIORIDADE.find((x) => x[0] === p) || [, p || ''])[1];
-    const compl = (c) => (OS_COMPLEXIDADE.find((x) => x[0] === c) || [, c || ''])[1];
     const linhas = lista.map((o) => [
       o.codigo || '(rascunho)',
       osTipoLabel(o.tipo),
@@ -4566,7 +4520,6 @@ const App = (() => {
       (osSLA(o) || { texto: '' }).texto.replace('⏰ ', ''),
       o.responsabilidade || '',
       prio(o.prioridade),
-      compl(o.complexidade),
       (o.especialidades || []).join(', '),
       o.executorId ? osNome(o.executorId) : '',
       o.previsaoInicio || '',
@@ -4636,7 +4589,7 @@ const App = (() => {
         <button class="btn btn-primary btn-lg" id="btn-consolidar">📄 Gerar relatório consolidado</button>
       </div>`;
     bindGo();
-    wireBusca('busca-todas', '.todas-row');
+    wireBusca('busca-todas', '.todas-row', '.cli-bloco');
     const btnSairEmp = document.getElementById('btn-sair-emp');
     if (btnSairEmp) btnSairEmp.onclick = () => { sairEmpresa(); nav('/empresas'); };
     document.getElementById('btn-consolidar').onclick = async () => {
@@ -5631,7 +5584,7 @@ const App = (() => {
   }
   /* Liga a barra de busca aos itens. Cada item precisa de data-busca (texto
    * pesquisável, minúsculo) e, se houver chips, data-filtro. */
-  function wireBusca(id, seletorItens) {
+  function wireBusca(id, seletorItens, grupoSel) {
     const input = document.getElementById(id);
     if (!input) return;
     const vazio = document.getElementById(id + '-vazio');
@@ -5646,6 +5599,10 @@ const App = (() => {
         const ok = (!q || txt.includes(q)) && (!fAtivo || fil === fAtivo);
         el.hidden = !ok;
         if (ok) visiveis++;
+      });
+      // Esconde grupos (ex.: cliente em "Todas") que ficaram sem itens visíveis.
+      if (grupoSel) root().querySelectorAll(grupoSel).forEach((g) => {
+        g.hidden = ![...g.querySelectorAll(seletorItens)].some((el) => !el.hidden);
       });
       if (vazio) vazio.hidden = visiveis !== 0;
     };

@@ -1981,7 +1981,7 @@ const PDFLaudo = (() => {
     const sub = (t) => String(t || '')
       .replace(/\{TERMO\}/g, termoNome)
       .replace(/\{CONTRATO\}/g, v.contratoNumero || 'XXXXXXX')
-      .replace(/\{DATA_CONTRATO\}/g, fmt(v.contratoData) || 'xx/xx/xxxx');
+      .replace(/\{DATA_CONTRATO\}/g, fmt(v.contratoData || v.contratoInicio) || 'xx/xx/xxxx');
     // AA4: estas cláusulas são exclusivas do TERMO DE VISTORIA INICIAL.
     // Cláusulas do tipo de vistoria, configuráveis por empresa.
     clausulas.forEach((t) => paragrafo(sub(t), 10, 5.3));
@@ -2154,15 +2154,13 @@ const PDFLaudo = (() => {
 
     /* ---- classificação ---- */
     secao('Classificação e planejamento');
-    if (opts.tipoLabel) linha('Tipo de OS', opts.tipoLabel + (opts.recorrenciaMeses ? ' (repete a cada ' + opts.recorrenciaMeses + ' mes(es))' : ''));
+    if (opts.tipoLabel) linha('Tipo de OS', opts.tipoLabel);
     linha('Responsabilidade', val(os.responsabilidade));
     linha('Prioridade', val(opts.prioridadeLabel || os.prioridade));
-    linha('Complexidade', val(opts.complexidadeLabel || os.complexidade));
-    if ((os.especialidades || []).length) linha('Especialidades', os.especialidades.join(', '));
+    if ((os.especialidades || []).length) linha('Área do responsável', os.especialidades.join(', '));
     linha('Executor', val(opts.execNome || os.executorId));
     if (os.previsaoInicio || os.previsaoTermino) linha('Previsão', (fmt(os.previsaoInicio) || '—') + ' a ' + (fmt(os.previsaoTermino) || '—') + (opts.diasUteis != null ? '  (' + opts.diasUteis + ' dia(s) útil(eis))' : ''));
-    const recursos = [os.ferramentas ? 'Ferramentas: ' + os.ferramentas : '', os.insumos ? 'Insumos: ' + os.insumos : '', os.maoDeObra ? 'Mão de obra: ' + os.maoDeObra : ''].filter(Boolean).join('  ·  ');
-    if (recursos) linha('Recursos', recursos);
+    if (os.maoDeObra) linha('Mão de obra', os.maoDeObra);
 
     if (os.observacoes) { secao('Observações'); paragrafo(os.observacoes); }
 

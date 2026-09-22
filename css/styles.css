@@ -21,6 +21,8 @@
 }
 
 * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+/* [hidden] precisa vencer regras de display de .card/.todas-row etc. (filtros). */
+[hidden] { display: none !important; }
 html, body {
   margin: 0; padding: 0;
   background: var(--bg);
