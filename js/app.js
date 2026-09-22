@@ -4,7 +4,7 @@
  * ========================================================================= */
 
 const App = (() => {
-  const APP_VERSION = 'v77'; // marcador de versão (aparece no rodapé da home)
+  const APP_VERSION = 'v78'; // marcador de versão (aparece no rodapé da home)
   const root = () => document.getElementById('app');
   let atual = null; // vistoria carregada em memória
 
@@ -598,6 +598,82 @@ const App = (() => {
     if (Auth.ehPlataforma()) ativarAcessoOcultoPlataforma();
   }
 
+  /* Imagem-placeholder (canvas) para o exemplo de apresentação ter fotos. */
+  function placeholderFoto(texto, cor) {
+    try {
+      const c = document.createElement('canvas'); c.width = 640; c.height = 480;
+      const x = c.getContext('2d');
+      x.fillStyle = cor || '#cbd5e1'; x.fillRect(0, 0, 640, 480);
+      x.fillStyle = 'rgba(255,255,255,.85)'; x.fillRect(0, 380, 640, 100);
+      x.fillStyle = '#0B2A54'; x.font = 'bold 34px Arial'; x.textAlign = 'center';
+      x.fillText('📷 ' + (texto || 'Foto'), 320, 235);
+      x.fillStyle = '#334155'; x.font = '20px Arial';
+      x.fillText('exemplo de apresentação', 320, 435);
+      return c.toDataURL('image/jpeg', 0.7);
+    } catch (e) { return ''; }
+  }
+
+  /* Exemplo de vistoria de imóvel (VRI) baseado no modelo RJM267, para o
+   * usuário abrir e gerar o PDF na apresentação. */
+  function criarExemploVRI() {
+    const capt = new Date().toISOString();
+    const geo = { latitude: -22.97086, longitude: -46.99521, precisaoM: 8 };
+    const foto = (t, cor) => ({ id: uid(), url: placeholderFoto(t, cor), conformidade: 'Conforme', responsavel: '', classificacao: '', descricao: '', capturadaEm: capt, geo });
+    const item = (nome, conf, resp, cls, desc, corFoto) => ({
+      id: uid(), nome, conformidade: conf,
+      responsavel: conf === 'NaoConforme' ? (resp || 'Proprietário') : '',
+      classificacao: cls || '', descricao: desc || '',
+      fotos: [Object.assign(foto(nome, corFoto), { conformidade: conf, responsavel: conf === 'NaoConforme' ? (resp || 'Proprietário') : '', classificacao: cls || '' })],
+    });
+    return {
+      id: uid(), modo: 'imovel', empresaId: empresaAlvoId(), status: 'finalizada',
+      tipoTermo: 'inicial',
+      codigoImovel: 'RJM267', areaLocada: 'Kitnet 6',
+      endereco: 'Rua José Milani, 267, Vila Bissoto, CEP 13270-200, Valinhos-SP',
+      geoLink: '-22.97086, -46.99521',
+      tipoLocacao: 'Residencial', tipoAreaLocada: 'Kitnet', tipologia: 'Kitnet',
+      areaConstruida: '30m2', areaTerreno: '30m2',
+      locadora: 'VRI Negócios e Participações Ltda', locataria: 'Fabiola das Graças Rodrigues de Assis', fiadora: 'Não se aplica',
+      contratoNumero: 'RJM267/2026', contratoInicio: '2026-07-22', contratoFim: '2029-01-21',
+      dataVistoria: '2026-08-04', dataVistoriaFim: '2026-08-04',
+      vistoriador: 'Antonio Augusto Verucci (11-3912-6411 / 11-98408-3750 / averucci@serbom.com.br)',
+      repLocadorAusente: true, repLocatarioAusente: true,
+      empreendimento: 'RJM267', cliente: 'Fabiola das Graças Rodrigues de Assis', mesAnoRef: mesAnoDe('2026-08-04'),
+      sistemas: ['GERAL'],
+      ambientes: [
+        { id: uid(), nome: 'Cozinha', sistema: 'GERAL', itens: [
+          item('Vidro da porta', 'Conforme', '', 'Novo', '', '#94a3b8'),
+          item('Janela', 'NaoConforme', 'Proprietário', 'Bom', 'Fecho da janela com folga; não trava por completo.', '#a3b1c6'),
+        ] },
+        { id: uid(), nome: 'Quarto', sistema: 'GERAL', itens: [
+          item('Vista Geral', 'NaoConforme', 'Proprietário', 'Novo', 'Ponto de tomada sem espelho de acabamento.', '#9aa7bd'),
+        ] },
+        { id: uid(), nome: 'Sala', sistema: 'GERAL', itens: [
+          item('Luminária', 'Conforme', '', 'Ruim', 'Funciona; luminária com desgaste aparente.', '#8f9db4'),
+        ] },
+      ],
+      resumo: {
+        chaves: [
+          { id: uid(), quantidade: '1', descricao: 'Chave do portão de entrada' },
+          { id: uid(), quantidade: '1', descricao: 'Chave da Kitnet' },
+          { id: uid(), quantidade: '1', descricao: 'Chave da caixa dos correios' },
+        ],
+        medidores: [
+          { id: uid(), tipo: 'energia', origem: 'concessionaria', concessionaria: 'CPFL', codigo: '4003293744', instalacao: '3002994455', numero: '23922845', leitura: '001431', classificacao: 'Bifásico B3', situacao: 'Ativo', fotos: [{ id: uid(), url: placeholderFoto('Medidor CPFL', '#b8c2d0') }] },
+          { id: uid(), tipo: 'energia', origem: 'privativo', concessionaria: '', codigo: '', instalacao: '', numero: '01816632', leitura: '001450', classificacao: 'Bifásico', situacao: 'Ativo', fotos: [] },
+        ],
+      },
+      assinaturas: {
+        locadora: { nome: 'VRI Negócios e Participações Ltda', documento: '', imagemAssinatura: null, dataHora: capt },
+        locataria: { nome: 'Fabiola das Graças Rodrigues de Assis', documento: '', imagemAssinatura: null, dataHora: capt },
+        vistoriador: { nome: 'Antonio Augusto Verucci', documento: '', imagemAssinatura: null, dataHora: capt },
+        testemunha1: { nome: 'Paulo César Carrio', documento: '322.051.458-86', imagemAssinatura: null, dataHora: capt },
+        testemunha2: { nome: 'Sidney César da Silva', documento: '267.348.718-27', imagemAssinatura: null, dataHora: capt },
+      },
+      criadoEm: capt,
+    };
+  }
+
   /* ------------------------------- HOME --------------------------------- */
   async function telaHome() {
     // Mescla as vistorias deste aparelho (local) com as MINHAS da nuvem
@@ -717,7 +793,7 @@ const App = (() => {
           <button class="btn btn-ghost" data-go="/locais">📍 Locais</button>
           <button class="btn btn-ghost" data-go="/config">⚙️ Configurações</button>
           <button class="btn btn-ghost" id="btn-importar">Importar JSON</button>
-          <button class="btn btn-ghost" id="btn-demo">Carregar exemplo (Swift G3)</button>
+          <button class="btn btn-ghost" id="btn-demo">${modoImovel() ? 'Carregar exemplo VRI (RJM267)' : 'Carregar exemplo (Swift G3)'}</button>
         </div>
         <input type="file" id="file-importar" accept="application/json" hidden>
       </main>
@@ -742,7 +818,7 @@ const App = (() => {
       telaLogin();
     };
     document.getElementById('btn-demo').onclick = async () => {
-      const ex = criarVistoriaExemplo();
+      const ex = modoImovel() ? criarExemploVRI() : criarVistoriaExemplo();
       await DB.salvar(ex);
       toast('Vistoria de exemplo carregada');
       nav('/v/' + ex.id);
