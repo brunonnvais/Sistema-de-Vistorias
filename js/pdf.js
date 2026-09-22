@@ -1394,9 +1394,17 @@ const PDFLaudo = (() => {
 
     /* ------------------------- layout base ------------------------- */
     function cabecalho() {
-      if (IMG.logo && IMG.logo.data) { const lw = 22; try { desenharMarca(doc, A4.w - M - lw / 2, 6, lw); } catch (e) {} }
-      doc.setFont('helvetica', 'normal'); doc.setFontSize(8); doc.setTextColor(...COR.cinza);
-      doc.text('Laudo ' + (v.codigoImovel || v.endereco || ''), M, 13);
+      // Marca do sistema (VS INSPECTA) à esquerda — símbolo + wordmark.
+      let lx = M;
+      if (IMG.simbolo && IMG.simbolo.data) { try { doc.addImage(IMG.simbolo.data, 'PNG', M, 5, 7, 7, undefined, 'FAST'); lx = M + 9; } catch (e) {} }
+      doc.setFont('helvetica', 'bold'); doc.setFontSize(8.5);
+      doc.setTextColor(...COR.azul); doc.text('VS', lx, 10);
+      const wvs = doc.getTextWidth('VS ');
+      doc.setTextColor(...COR.ciano); doc.text('INSPECTA', lx + wvs, 10);
+      doc.setFont('helvetica', 'normal'); doc.setFontSize(7); doc.setTextColor(...COR.cinzaMed);
+      doc.text('Laudo ' + (v.codigoImovel || v.endereco || ''), lx, 15);
+      // Logo do locador (empresa) à direita, maior.
+      if (IMG.logo && IMG.logo.data) { const lw = 24; try { desenharMarca(doc, A4.w - M - lw / 2, 5, lw); } catch (e) {} }
       doc.setDrawColor(...COR.cinzaClaro); doc.setLineWidth(0.3); doc.line(M, 20, A4.w - M, 20);
     }
     function novaPagina() { doc.addPage(); y = TOPO; cabecalho(); }
