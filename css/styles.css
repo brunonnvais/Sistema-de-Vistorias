@@ -92,6 +92,8 @@ html, body {
 .badge { font-size: .72rem; padding: 3px 9px; border-radius: 20px; font-weight: 700; white-space: nowrap; }
 .badge-ok { background: #dcfce7; color: #15803d; }
 .badge-prog { background: #dbeafe; color: #1d4ed8; }
+.badge-warn { background: #fef3c7; color: #b45309; }
+.badge-info { background: #ede9fe; color: #6d28d9; }
 .dot-crit { color: var(--vermelho); font-weight: 700; }
 .home-actions { display: flex; flex-direction: column; gap: 8px; margin-top: 22px; }
 

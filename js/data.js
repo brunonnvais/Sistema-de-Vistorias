@@ -331,11 +331,11 @@ const MODELO_VRI = {
   tiposTermo: {
     inicial: {
       ordem: 1,
-      nome: 'Move in',
-      titulo: 'TERMO DE VISTORIA — MOVE IN',
+      nome: 'Entrada',
+      titulo: 'TERMO DE VISTORIA DE ENTRADA',
       subtitulo: 'ENTREGA DA ÁREA LOCADA AO LOCATÁRIO(A)',
-      rotuloResumo: 'Move in (entrega da área locada ao locatário(a))',
-      rotuloApp: 'Move in — entrega da área locada ao locatário',
+      rotuloResumo: 'Entrada (entrega da área locada ao locatário(a))',
+      rotuloApp: 'Entrada — entrega da área locada ao locatário(a)',
       objetivo: 'Este trabalho tem como objetivo constatar como a ÁREA LOCADA está sendo entregue pela LOCADORA à LOCATÁRIA.',
       conformidadePadrao: 'Conforme',
       responsavelPadrao: 'Proprietário',
@@ -359,11 +359,11 @@ const MODELO_VRI = {
     },
     final: {
       ordem: 3,
-      nome: 'Move out',
-      titulo: 'TERMO DE VISTORIA — MOVE OUT',
+      nome: 'Saída',
+      titulo: 'TERMO DE VISTORIA DE SAÍDA',
       subtitulo: 'ENTREGA DA ÁREA LOCADA DA LOCATÁRIA AO LOCADOR',
-      rotuloResumo: 'Move out (devolução da área locada à locadora)',
-      rotuloApp: 'Move out — devolução da área locada à locadora',
+      rotuloResumo: 'Saída (devolução da área locada à locadora)',
+      rotuloApp: 'Saída — devolução da área locada à locadora',
       objetivo: 'Este trabalho tem como objetivo constatar como a ÁREA LOCADA está sendo recebida pela LOCADORA da LOCATÁRIA.',
       conformidadePadrao: 'NaoConforme',
       responsavelPadrao: 'Locatário',
@@ -452,7 +452,7 @@ const MODELO_VRI = {
 
   tituloResumo: 'RESUMO DA VISTORIA, DO IMÓVEL, DA ÁREA LOCADA E DO CONTRATO',
   legendaGeo: 'Colocar aqui o link do endereço do imóvel no google e/ou latitude longitude',
-  tituloPlanta: 'PLANTA BAIXA / CROQUI DO IMÓVEL',
+  tituloPlanta: 'PLANTA BAIXA / CROQUI DO IMÓVEL OU ÁREA LOCADA',
 
   tituloFotografico: 'RELATÓRIO FOTOGRÁFICO',
   subtituloFotografico: 'VISTORIA',

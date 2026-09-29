@@ -66,6 +66,7 @@ const Sync = (() => {
   }
 
   function temPendentes() { return pend().length; }
+  function estaPendente(id) { return pend().includes(id); }
 
   /* -------- leitura (admin) -------- */
   // Metadados de todas as vistorias visíveis (RLS: dono vê as suas, admin vê todas).
@@ -103,5 +104,37 @@ const Sync = (() => {
     return data ? data.dados : null;
   }
 
-  return { push, sincronizarPendentes, temPendentes, listarTodas, listarMinhas, obter };
+  // Apaga a vistoria da NUVEM (RLS: dono/gestor pode). Sem isso, apagar só no
+  // aparelho faz a vistoria "voltar" quando a home recarrega da nuvem.
+  async function excluirNuvem(id) {
+    if (!Auth.atual()) return { ok: false };
+    try {
+      const { error } = await sb().from('vistorias').delete().eq('id', id);
+      if (error) throw error;
+      return { ok: true };
+    } catch (e) {
+      return { ok: false, erro: (e && e.message) || String(e) };
+    }
+  }
+
+  // Corretivas da empresa direto da NUVEM — só METADADOS (LEVE, sem baixar as
+  // fotos). A tela lista as corretivas em qualquer aparelho sem puxar megabytes.
+  async function listarCorretivasEmpresa(empresaId) {
+    let q = sb().from('vistorias')
+      .select('id,empreendimento,cliente,mes_ano_ref,status,origem:dados->>origemId')
+      .eq('dados->>ehCorretiva', 'true');
+    if (empresaId) q = q.eq('empresa_id', empresaId);
+    const { data, error } = await q;
+    if (error) throw error;
+    return data || [];
+  }
+  // Só o carimbo de atualização (barato) — para decidir se vale rebaixar o
+  // objeto completo (que pode ter megabytes de foto) ou usar a cópia local.
+  async function obterMeta(id) {
+    const { data, error } = await sb().from('vistorias').select('atualizado_em').eq('id', id).single();
+    if (error) throw error;
+    return data || null;
+  }
+
+  return { push, sincronizarPendentes, temPendentes, estaPendente, listarTodas, listarMinhas, obter, obterMeta, excluirNuvem, listarCorretivasEmpresa };
 })();

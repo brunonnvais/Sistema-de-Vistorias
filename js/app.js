@@ -4,7 +4,7 @@
  * ========================================================================= */
 
 const App = (() => {
-  const APP_VERSION = 'v80'; // marcador de versão (aparece no rodapé da home)
+  const APP_VERSION = 'v87'; // marcador de versão (aparece no rodapé da home)
   const root = () => document.getElementById('app');
   let atual = null; // vistoria carregada em memória
 
@@ -302,6 +302,25 @@ const App = (() => {
     else location.hash = hash;
   }
 
+  /* Pilha de navegação: o botão "voltar" (‹) volta para a TELA ANTERIOR de
+   * verdade, não para um alvo fixo (que fazia sempre cair na tela inicial).
+   * `navVoltando` evita reempilhar a tela que estamos deixando durante o voltar. */
+  const navHistoria = [];
+  let navVoltando = false;
+  function registrarHistoria(hashAntigo) {
+    if (navVoltando) { navVoltando = false; return; }
+    if (hashAntigo == null) return;
+    if (navHistoria[navHistoria.length - 1] === hashAntigo) return;
+    navHistoria.push(hashAntigo);
+    if (navHistoria.length > 60) navHistoria.shift();
+  }
+  // fallback: alvo fixo do data-back quando não há histórico (ex.: link direto).
+  function voltar(fallback) {
+    const alvo = navHistoria.pop();
+    if (alvo != null) { navVoltando = true; nav(alvo); }
+    else nav(fallback || '/');
+  }
+
   /* ------------------------------ ROTEADOR ------------------------------ */
   async function router() {
     const h = location.hash.replace(/^#/, '') || '/';
@@ -322,7 +341,7 @@ const App = (() => {
     if (partes[0] === 'local') return telaLocalForm(partes[1] || null);
     // Rotas de administração (somente admin/dev)
     if (partes[0] === 'config') return telaConfig();
-    if (partes[0] === 'empresas') return Auth.ehPlataforma() ? telaEmpresas() : telaHome();
+    if (partes[0] === 'empresas') return (Auth.ehPlataforma() || Auth.ehAdmin()) ? telaEmpresas() : telaHome();
     if (partes[0] === 'painel') {
       if (!(Auth.pode('ver_todos') || Auth.pode('ver_departamento'))) return telaHome();
       if (Auth.ehPlataforma() && !empresaAtiva) { toast('Escolha uma empresa para acessar'); return telaEmpresas(); }
@@ -371,11 +390,18 @@ const App = (() => {
     if (partes[0] === 'v') {
       const id = partes[1];
       atual = await DB.obter(id);
-      if (!atual) {
-        // não está neste aparelho: tenta baixar da nuvem (feita em outro device)
+      // Atualiza a partir da NUVEM quando online e sem edição local pendente.
+      // Sem isso, uma cópia antiga no aparelho "gruda" (ex.: fotos/itens que
+      // chegaram depois não apareciam). Para não rebaixar megabytes toda vez,
+      // compara o carimbo de atualização e só baixa o objeto completo se mudou.
+      if (navigator.onLine && !Sync.estaPendente(id)) {
         try {
-          const nuvem = await Sync.obter(id);
-          if (nuvem) { atual = nuvem; await DB.salvar(nuvem); }
+          const meta = await Sync.obterMeta(id);
+          const carimbo = meta && meta.atualizado_em;
+          if (!atual || (carimbo && atual._cloudAt !== carimbo)) {
+            const nuvem = await Sync.obter(id);
+            if (nuvem) { nuvem._cloudAt = carimbo || null; atual = nuvem; await DB.salvar(nuvem); }
+          }
         } catch (e) {}
       }
       if (!atual) {
@@ -707,11 +733,10 @@ const App = (() => {
     const lista = Object.values(byId);
     const cards = lista
       .map((v) => {
-        const finalizada = v.status === 'finalizada';
-        const badge = finalizada
-            ? '<span class="badge badge-ok">Finalizada</span>'
-            : '<span class="badge badge-prog">Em andamento</span>';
-        const attrs = (texto) => `data-go="/v/${v.id}" data-filtro="${finalizada ? 'finalizada' : 'andamento'}" data-busca="${esc(texto.toLowerCase())}"`;
+        const status = v.status || 'em_andamento';
+        const [stLbl, stCls] = STATUS_VIS[status] || STATUS_VIS.em_andamento;
+        const badge = `<span class="badge ${stCls}">${stLbl}</span>`;
+        const attrs = (texto) => `data-go="/v/${v.id}" data-filtro="${status}" data-busca="${esc(texto.toLowerCase())}"`;
         if (v._nuvem) {
           return `
         <button class="card vist-card" ${attrs([v.empreendimento, v.cliente, v.mesAnoRef].filter(Boolean).join(' '))}>
@@ -790,19 +815,18 @@ const App = (() => {
             } else if (Auth.pode('gestor_departamento') && u.departamentoId) {
               tiles.push(`<button class="card hub-tile" data-go="/departamento/${u.departamentoId}">🏢<span>Meu departamento</span></button>`);
             }
+            if (Auth.ehPlataforma() || Auth.ehAdmin())
+              tiles.push(`<button class="card hub-tile" data-go="/empresas">🏭<span>Criar empresa</span></button>`);
             return tiles.length ? `<div class="admin-grid">${tiles.join('')}</div>` : '';
           })()
         }
         <h2 class="section-title">Minhas vistorias</h2>
-        ${lista.length > 4 ? barraBusca('busca-home', 'Buscar por imóvel, cliente, código...', [{ label: 'Em andamento', valor: 'andamento' }, { label: 'Finalizadas', valor: 'finalizada' }]) : ''}
+        ${lista.length > 4 ? barraBusca('busca-home', 'Buscar por imóvel, cliente, código...', [{ label: 'Em andamento', valor: 'em_andamento' }, { label: 'Finalizado', valor: 'finalizada' }, { label: 'Assinado', valor: 'assinada' }, { label: 'Aprovado', valor: 'aprovada' }]) : ''}
         ${lista.length ? cards : '<p class="muted center">Nenhuma vistoria ainda. Crie a primeira.</p>'}
         <div class="home-actions">
           <button class="btn btn-ghost" data-go="/locais">📍 Locais</button>
           <button class="btn btn-ghost" data-go="/config">⚙️ Configurações</button>
-          <button class="btn btn-ghost" id="btn-importar">Importar JSON</button>
-          <button class="btn btn-ghost" id="btn-demo">${modoImovel() ? 'Carregar exemplo VRI (RJM267)' : 'Carregar exemplo (Swift G3)'}</button>
         </div>
-        <input type="file" id="file-importar" accept="application/json" hidden>
       </main>
       <footer class="rodape muted center">Salvo no aparelho e sincronizado na nuvem · ${esc(APP_VERSION)}</footer>`;
 
@@ -824,16 +848,6 @@ const App = (() => {
       location.hash = '';
       telaLogin();
     };
-    document.getElementById('btn-demo').onclick = async () => {
-      const ex = modoImovel() ? criarExemploVRI() : criarVistoriaExemplo();
-      await DB.salvar(ex);
-      toast('Vistoria de exemplo carregada');
-      nav('/v/' + ex.id);
-    };
-    document.getElementById('btn-importar').onclick = () =>
-      document.getElementById('file-importar').click();
-    document.getElementById('file-importar').onchange = importarJSON;
-
     // Acesso OCULTO ao painel de empresas (só dono da plataforma): segurar a
     // marca "VS INSPECTA" por ~1s. Sem botão visível — seguro em apresentações.
     if (Auth.ehPlataforma()) ativarAcessoOcultoPlataforma();
@@ -1117,6 +1131,8 @@ const App = (() => {
   function telaHub() {
     const st = estatisticas(atual);
     const finalizada = atual.status === 'finalizada';
+    const eu = (Auth.atual() || {}).id;
+    const jaAprovei = (atual.aprovacoes || []).some((a) => a.por === eu);
     root().innerHTML = `
       ${barra(atual.empreendimento, '/vistorias')}
       <main class="container">
@@ -1125,6 +1141,7 @@ const App = (() => {
           <span class="badge ${finalizada ? 'badge-ok' : 'badge-prog'}">
             ${finalizada ? 'Finalizada' : 'Em andamento'}</span>
         </div>
+        ${(atual.aprovacoes || []).length ? `<div class="aprovado-box">✔ Documento aprovado por ${esc((atual.aprovacoes || []).map((a) => a.nome).join(', '))}</div>` : ''}
 
         <div class="resumo-mini">
           <div><b>${st.total}</b><span>itens</span></div>
@@ -1155,21 +1172,33 @@ const App = (() => {
 
         <div class="hub-actions">
           ${Auth.pode('finalizar_exportar') ? `<button class="btn btn-ghost" id="btn-excel">📊 Cronograma (Excel)</button>` : ''}
-          ${Auth.pode('finalizar_exportar') ? `<button class="btn btn-ghost" id="btn-export">Exportar JSON</button>` : ''}
           ${Auth.pode('finalizar_exportar') ? `<button class="btn btn-ghost" id="btn-finalizar">${finalizada ? 'Reabrir vistoria' : 'Finalizar vistoria'}</button>` : ''}
+          ${finalizada && Auth.pode('aprovar') ? `<button class="btn btn-ok" id="btn-aprovar">${jaAprovei ? 'Retirar aprovação' : 'Aprovar documento'}</button>` : ''}
           <button class="btn btn-danger-ghost" id="btn-excluir">Excluir</button>
         </div>
       </main>`;
     bindGo();
     bindBack();
+    const btnAprovar = document.getElementById('btn-aprovar');
+    if (btnAprovar) btnAprovar.onclick = async () => {
+      const u = Auth.atual() || {};
+      atual.aprovacoes = atual.aprovacoes || [];
+      if (jaAprovei) {
+        if (!(await confirmar('Retirar sua aprovação deste documento?', { titulo: 'Retirar aprovação', okLabel: 'Retirar' }))) return;
+        atual.aprovacoes = atual.aprovacoes.filter((a) => a.por !== u.id);
+      } else {
+        if (!(await confirmar('Aprovar este documento oficialmente?\n\nSeu nome e a data ficarão registrados.', { titulo: 'Aprovar documento', okLabel: 'Aprovar' }))) return;
+        atual.aprovacoes.push({ por: u.id, nome: u.nome || u.email || 'Aprovador', em: new Date().toISOString() });
+      }
+      await persistir();
+      router();
+    };
     const tilePdf = document.getElementById('tile-pdf');
     if (tilePdf) tilePdf.onclick = () => gerarPDF();
     const tileGos = document.getElementById('tile-gerar-os');
     if (tileGos) tileGos.onclick = () => gerarOSDaVistoria(atual);
     const btnExcel = document.getElementById('btn-excel');
     if (btnExcel) btnExcel.onclick = () => exportarExcel(atual);
-    const btnExport = document.getElementById('btn-export');
-    if (btnExport) btnExport.onclick = exportarJSON;
     const btnFinalizar = document.getElementById('btn-finalizar');
     if (btnFinalizar)
       btnFinalizar.onclick = async () => {
@@ -1183,6 +1212,8 @@ const App = (() => {
       };
     document.getElementById('btn-excluir').onclick = async () => {
       if (!(await confirmar('Excluir esta vistoria definitivamente?', { titulo: 'Excluir vistoria', okLabel: 'Excluir', perigo: true }))) return;
+      const r = await Sync.excluirNuvem(atual.id);
+      if (r && r.ok === false && r.erro) return toast('Não foi possível excluir na nuvem (sem permissão?).');
       await DB.excluir(atual.id);
       atual = null;
       nav('/vistorias');
@@ -1209,40 +1240,68 @@ const App = (() => {
     bindBack();
     let todas = [];
     try { todas = await DB.listar(); } catch (e) {}
+    // NUVEM (LEVE, só metadados — sem baixar fotos): lista as corretivas da
+    // empresa para aparecerem em qualquer aparelho, sem puxar megabytes.
+    let corrNuvem = [];
+    try { if (navigator.onLine) corrNuvem = await Sync.listarCorretivasEmpresa(escopoEmpresaId()); } catch (e) {}
+
+    // Corretivas = nuvem (leve) + locais, deduplicadas por id.
+    const corrById = {};
+    corrNuvem.forEach((c) => { corrById[c.id] = { id: c.id, empreendimento: c.empreendimento, cliente: c.cliente, mesAnoRef: c.mes_ano_ref, status: c.status, origem: c.origem || null, local: null }; });
+    todas.filter((v) => v.ehCorretiva).forEach((v) => { corrById[v.id] = { id: v.id, empreendimento: v.empreendimento, cliente: v.cliente, mesAnoRef: v.mesAnoRef, status: v.status, origem: v.origemId || null, local: v }; });
+    // Dedupe por origem: uma corretiva por vistoria de origem — some a cópia
+    // vazia criada por engano com "Fazer corretiva". Prefere a da NUVEM
+    // (autoritativa, com as fotos) quando há duas para a mesma origem.
     const porOrigem = {};
-    todas.filter((v) => v.ehCorretiva && v.origemId).forEach((c) => {
-      (porOrigem[c.origemId] = porOrigem[c.origemId] || []).push(c);
+    const semOrigem = [];
+    Object.values(corrById).forEach((c) => {
+      if (!c.origem) { semOrigem.push(c); return; }
+      const cur = porOrigem[c.origem];
+      if (!cur) { porOrigem[c.origem] = c; return; }
+      if (cur.local && !c.local) porOrigem[c.origem] = c; // nuvem vence a local
     });
+    const corretivas = [...Object.values(porOrigem), ...semOrigem]
+      .sort((a, b) => (b.mesAnoRef || '').localeCompare(a.mesAnoRef || ''));
+
+    const cardsCorr = corretivas.map((c) => {
+      let prog = '';
+      if (c.local && Array.isArray(c.local.itens)) {
+        const tot = c.local.itens.length;
+        const ok = c.local.itens.filter((i) => statusCorretiva(i) === 'corrigido').length;
+        prog = `<div class="muted">${ok}/${tot} corrigidos</div>`;
+      }
+      const badge = c.status === 'finalizada' ? '<span class="badge badge-ok">Finalizada</span>' : '<span class="badge badge-prog">Em andamento</span>';
+      return `
+      <div class="card user-row">
+        <div class="ur-info"><b>${esc(c.empreendimento || 'Corretiva')}</b>
+          <div class="muted">${esc(c.cliente || '')}${c.mesAnoRef ? ' · Ref. ' + esc(c.mesAnoRef) : ''}</div>
+          ${prog}
+        </div>
+        <div class="ur-acoes">${badge} <button class="btn btn-primary btn-sm" data-abrir="${esc(c.id)}">Abrir ›</button></div>
+      </div>`;
+    }).join('');
+
+    // Fazer nova: vistorias finalizadas com NC (locais) que ainda não têm corretiva.
+    const origensComCorr = new Set(corretivas.map((c) => c.origem).filter(Boolean));
     const origens = todas
-      .filter((v) => !v.ehCorretiva && v.status === 'finalizada' && temNaoConf(v))
+      .filter((v) => !v.ehCorretiva && v.status === 'finalizada' && temNaoConf(v) && !origensComCorr.has(v.id))
       .sort((a, b) => (b.criadoEm || '').localeCompare(a.criadoEm || ''));
-    const cards = origens
-      .map((v) => {
-        const nc = v.itens.filter((i) => i.situacao !== 'Conforme').length;
-        const corr = porOrigem[v.id] || [];
-        let acao, status = '';
-        if (corr.length) {
-          const c = corr[0];
-          const tot = c.itens.length;
-          const ok = c.itens.filter((i) => i.corretivaStatus === 'corrigido').length;
-          status = `<div class="muted">Corretiva: ${ok}/${tot} corrigidos</div>`;
-          acao = `<button class="btn btn-primary btn-sm" data-abrir="${c.id}">Abrir corretiva ›</button>`;
-        } else {
-          acao = `<button class="btn btn-primary btn-sm" data-nova="${v.id}">Fazer corretiva</button>`;
-        }
-        return `
+    const cardsNova = origens.map((v) => {
+      const nc = v.itens.filter((i) => i.situacao !== 'Conforme').length;
+      return `
       <div class="card user-row">
         <div class="ur-info"><b>${esc(v.empreendimento || '—')}</b>
           <div class="muted">${esc(v.cliente || '')} · Ref. ${esc(v.mesAnoRef || '')} · ${nc} não conf.</div>
-          ${status}
         </div>
-        <div class="ur-acoes">${acao}</div>
+        <div class="ur-acoes"><button class="btn btn-ghost btn-sm" data-nova="${v.id}">Fazer corretiva</button></div>
       </div>`;
-      })
-      .join('');
+    }).join('');
+
     root().querySelector('main').innerHTML = `
-      <p class="muted">Vistorias concluídas com não conformidades. Faça a corretiva para registrar o que foi corrigido (antes × depois).</p>
-      ${origens.length ? cards : '<p class="muted center">Nenhuma vistoria concluída com não conformidades ainda.</p>'}`;
+      <p class="muted">Registre o que foi corrigido (antes × depois) nas não conformidades.</p>
+      <h3 class="section-title">Corretivas (${corretivas.length})</h3>
+      ${corretivas.length ? cardsCorr : '<p class="muted center">Nenhuma corretiva ainda.</p>'}
+      ${origens.length ? `<h3 class="section-title">Fazer nova corretiva</h3>${cardsNova}` : ''}`;
     root().querySelectorAll('[data-nova]').forEach((b) => (b.onclick = () => fazerCorretiva(b.dataset.nova)));
     root().querySelectorAll('[data-abrir]').forEach((b) => (b.onclick = () => nav('/v/' + b.dataset.abrir)));
   }
@@ -1351,6 +1410,8 @@ const App = (() => {
     };
     document.getElementById('c-excluir').onclick = async () => {
       if (!(await confirmar('Excluir esta corretiva?', { titulo: 'Excluir corretiva', okLabel: 'Excluir', perigo: true }))) return;
+      const r = await Sync.excluirNuvem(atual.id);
+      if (r && r.ok === false && r.erro) return toast('Não foi possível excluir na nuvem (sem permissão?).');
       await DB.excluir(atual.id);
       atual = null;
       nav('/corretivas');
@@ -1511,7 +1572,6 @@ const App = (() => {
   // Campos de um medidor. 'concessionaria' e 'codigo' só se aplicam quando o
   // medidor é da concessionária — em medidor privativo eles nem aparecem.
   const MEDIDOR_CAMPOS = [['concessionaria', 'Concessionária', 'conc'], ['codigo', 'Código do cliente', 'conc'],
-    ['instalacao', 'Código de instalação', 'conc'],
     ['numero', 'Nº do medidor', 'sempre'], ['leitura', 'Leitura na data da vistoria', 'sempre'],
     ['classificacao', 'Classificação', 'sempre'], ['situacao', 'Situação', 'sempre']];
 
@@ -1878,7 +1938,7 @@ const App = (() => {
 
         <section class="bloco"><h3>Contrato e partes</h3>
           ${campo('im-locadora', 'Locadora', v.locadora || 'VRI')}
-          ${campo('im-locataria', 'Locatária', v.locataria)}
+          ${campo('im-locataria', 'Locatária(o)', v.locataria)}
           ${campo('im-fiadora', 'Fiador(a)', v.fiadora, 'text', 'Não se aplica')}
           ${campo('im-cnum', 'Nº do contrato de locação', v.contratoNumero)}
           <div class="row">
@@ -1955,7 +2015,7 @@ const App = (() => {
     document.getElementById('im-salvar').onclick = async () => {
       const campos = capturar();
       if (!campos.endereco) return toast('Informe o endereço');
-      if (editando) { Object.assign(atual, campos); await persistir(); toast('Cabeçalho atualizado'); return nav('/v/' + atual.id); }
+      if (editando) { if (travadoAviso()) return; Object.assign(atual, campos); await persistir(); toast('Cabeçalho atualizado'); return nav('/v/' + atual.id); }
       const nova = {
         id: uid(), modo: 'imovel', empresaId: empresaAlvoId(), ...campos, status: 'em_andamento',
         ambientes: [], resumo: { chaves: [], medidores: [] }, sistemas: sistemas.slice(),
@@ -2018,6 +2078,53 @@ const App = (() => {
   /* Pendências de qualidade de uma vistoria de imóvel — usadas para AVISAR
    * (não travar) antes de finalizar/aprovar. Um laudo com NC sem foto é
    * evidência fraca; melhor o vistoriador saber antes de bater o martelo. */
+  /* Ciclo de vida da vistoria de imóvel:
+   *   em_andamento → finalizada → assinada → aprovada
+   * A partir de "assinada" a vistoria fica TRAVADA (somente leitura); para
+   * iniciar outra usa-se o botão "espelho" (nova vistoria, numeração nova). */
+  function statusVis(v) { return (v && v.status) || 'em_andamento'; }
+  function imovelTravada(v) { const s = statusVis(v); return s === 'assinada' || s === 'aprovada'; }
+  const STATUS_VIS = {
+    em_andamento: ['Em andamento', 'badge-prog'],
+    finalizada: ['Finalizado', 'badge-warn'],
+    assinada: ['Assinado', 'badge-info'],
+    aprovada: ['Aprovado', 'badge-ok'],
+  };
+  // Guarda usada nos handlers de edição: bloqueia salvar quando travada.
+  function travadoAviso() {
+    if (imovelTravada(atual)) {
+      const s = statusVis(atual);
+      toast('Vistoria ' + (STATUS_VIS[s] ? STATUS_VIS[s][0].toLowerCase() : s) + ' — somente leitura');
+      return true;
+    }
+    return false;
+  }
+  // Espelho: cria uma NOVA vistoria a partir desta (mesmos dados do imóvel e
+  // estrutura), com numeração/registro novos, status "em andamento" e sem
+  // assinaturas/aprovações. Usado depois que a vistoria foi assinada/aprovada.
+  async function espelhoImovel() {
+    if (!(await confirmar(
+      'Criar uma NOVA vistoria a partir desta (mesmo imóvel e estrutura)?\n\n'
+      + 'A nova entra como "Em andamento", com numeração nova e sem assinaturas.',
+      { titulo: 'Nova vistoria (espelho)', okLabel: 'Criar' }))) return;
+    const base = JSON.parse(JSON.stringify(atual));
+    const novo = {
+      ...base,
+      id: uid(),
+      status: 'em_andamento',
+      assinaturas: { locadora: null, locataria: null, vistoriador: null, testemunha1: null, testemunha2: null },
+      aprovacoes: [],
+      criadoEm: new Date().toISOString(),
+      espelhoDe: atual.id,
+    };
+    delete novo.comparaVistoriaId;
+    delete novo.demanda;
+    await DB.salvar(novo);
+    atual = novo;
+    toast('Nova vistoria criada — numeração nova');
+    nav('/v/' + novo.id);
+  }
+
   function pendenciasImovel(v) {
     const p = [];
     if (!(v.codigoImovel || '').trim() && !(v.endereco || '').trim()) p.push('Código/endereço do imóvel não informado');
@@ -2045,16 +2152,20 @@ const App = (() => {
   function telaHubImovel() {
     const ambs = atual.ambientes || [];
     const nItens = ambs.reduce((s, a) => s + (a.itens || []).length, 0);
-    const finalizada = atual.status === 'finalizada';
+    const status = statusVis(atual);
+    const travada = imovelTravada(atual);
     const eu = (Auth.atual() || {}).id;
     const jaAprovei = (atual.aprovacoes || []).some((a) => a.por === eu);
+    const podeFin = Auth.pode('finalizar_exportar');
+    const [stLabel, stClass] = STATUS_VIS[status] || STATUS_VIS.em_andamento;
     const tipoLabel = TERMO_LABEL_DE(atual);
     const stI = estatisticasImovel(atual);
     const titulo = [atual.codigoImovel, atual.areaLocada].filter(Boolean).join(' · ') || atual.endereco || 'Vistoria de imóvel';
     root().innerHTML = `${barra(titulo, '/vistorias')}
       <main class="container">
         <div class="hub-head"><div class="muted">${esc(atual.locataria || '')} · ${esc(tipoLabel)}</div>
-          <span class="badge ${finalizada ? 'badge-ok' : 'badge-prog'}">${finalizada ? 'Finalizada' : 'Em andamento'}</span></div>
+          <span class="badge ${stClass}">${stLabel}</span></div>
+        ${travada ? `<div class="aprovado-box">🔒 Vistoria ${esc(stLabel.toLowerCase())} — somente leitura. Use <b>Nova vistoria (espelho)</b> para iniciar outra.</div>` : ''}
         ${(atual.aprovacoes || []).length ? `<div class="aprovado-box">✔ Documento aprovado por ${esc((atual.aprovacoes || []).map((a) => a.nome).join(', '))}</div>` : ''}
         <div class="resumo-mini"><div><b>${ambs.length}</b><span>ambientes</span></div><div><b>${nItens}</b><span>itens</span></div>
           <div><b>${stI.conforme}</b><span>conformes</span></div><div><b>${stI.naoConforme}</b><span>não conf.</span></div></div>
@@ -2065,12 +2176,16 @@ const App = (() => {
           <button class="card hub-tile" data-go="/v/${atual.id}/assinaturas">✍️<span>Assinaturas</span></button>
           <button class="card hub-tile" data-go="/v/${atual.id}/cabecalho">⚙️<span>Cabeçalho</span></button>
           ${Auth.pode('gerenciar_usuarios') ? '<button class="card hub-tile" data-go="/config-termo">📐<span>Config. do termo</span></button>' : ''}
-          ${Auth.pode('finalizar_exportar') ? `<button class="card hub-tile" id="im-pdf">📄<span>Gerar PDF</span></button>` : ''}
+          ${podeFin ? `<button class="card hub-tile" id="im-pdf">📄<span>Gerar PDF</span></button>` : ''}
           ${(Auth.pode('abrir_os') || Auth.pode('gerir_os')) && stI.naoConforme ? `<button class="card hub-tile" id="im-gerar-os">🧰<span>Gerar OS (${stI.naoConforme})</span></button>` : ''}
         </div>
         <div class="hub-actions">
-          ${Auth.pode('finalizar_exportar') ? `<button class="btn btn-ghost" id="im-finalizar">${finalizada ? 'Reabrir' : 'Finalizar'}</button>` : ''}
-          ${finalizada && Auth.pode('aprovar') ? `<button class="btn btn-ghost" id="im-aprovar">${jaAprovei ? 'Retirar aprovação' : 'Aprovar documento'}</button>` : ''}
+          ${status === 'em_andamento' && podeFin ? `<button class="btn btn-ghost" id="im-finalizar">Finalizar</button>` : ''}
+          ${status === 'finalizada' && podeFin ? `<button class="btn btn-primary" id="im-assinar">Marcar como assinada</button>` : ''}
+          ${(status === 'finalizada' || status === 'assinada') && podeFin ? `<button class="btn btn-ghost" id="im-reabrir">Reabrir</button>` : ''}
+          ${status === 'assinada' && Auth.pode('aprovar') ? `<button class="btn btn-ok" id="im-aprovar">Aprovar documento</button>` : ''}
+          ${status === 'aprovada' && jaAprovei ? `<button class="btn btn-ghost" id="im-retirar">Retirar aprovação</button>` : ''}
+          ${travada && podeFin ? `<button class="btn btn-primary" id="im-espelho">🪞 Nova vistoria (espelho)</button>` : ''}
           <button class="btn btn-danger-ghost" id="im-excluir">Excluir</button>
         </div>
       </main>`;
@@ -2082,42 +2197,70 @@ const App = (() => {
     if (gos) gos.onclick = () => gerarOSDaVistoria(atual);
     const fin = document.getElementById('im-finalizar');
     if (fin) fin.onclick = async () => {
-      const vaiFinalizar = !finalizada;
-      if (vaiFinalizar) {
-        const pend = pendenciasImovel(atual);
-        if (pend.length && !(await confirmar(
-          'Antes de finalizar, confira as pendências:\n\n• ' + pend.join('\n• ') + '\n\nFinalizar mesmo assim?',
-          { titulo: 'Pendências da vistoria', okLabel: 'Finalizar assim mesmo' }))) return;
-      }
-      atual.status = finalizada ? 'em_andamento' : 'finalizada';
+      const pend = pendenciasImovel(atual);
+      if (pend.length && !(await confirmar(
+        'Antes de finalizar, confira as pendências:\n\n• ' + pend.join('\n• ') + '\n\nFinalizar mesmo assim?',
+        { titulo: 'Pendências da vistoria', okLabel: 'Finalizar assim mesmo' }))) return;
+      atual.status = 'finalizada';
       await persistir();
       // Veio de uma demanda? Ao finalizar, conclui a demanda (igual ao predial).
-      if (vaiFinalizar && atual.demanda && atual.demanda.id) {
+      if (atual.demanda && atual.demanda.id) {
         try { await Auth.client().from('demandas').update({ status: 'concluida' }).eq('id', atual.demanda.id); } catch (e) {}
       }
+      router();
+    };
+    const ass = document.getElementById('im-assinar');
+    if (ass) ass.onclick = async () => {
+      const a = atual.assinaturas || {};
+      const temAlguma = ['locadora', 'locataria', 'vistoriador', 'testemunha1', 'testemunha2']
+        .some((k) => a[k] && (a[k].imagemAssinatura || (a[k].nome || '').trim()));
+      const aviso = temAlguma ? '' : '\n\n⚠ Nenhuma assinatura foi registrada ainda.';
+      if (!(await confirmar(
+        'Marcar a vistoria como ASSINADA?' + aviso + '\n\nDepois de assinada ela fica travada (somente leitura).',
+        { titulo: 'Marcar como assinada', okLabel: 'Marcar assinada' }))) return;
+      atual.status = 'assinada';
+      await persistir();
+      router();
+    };
+    const reab = document.getElementById('im-reabrir');
+    if (reab) reab.onclick = async () => {
+      if (!(await confirmar('Reabrir a vistoria para edição? Ela volta para "Em andamento".',
+        { titulo: 'Reabrir vistoria', okLabel: 'Reabrir' }))) return;
+      atual.status = 'em_andamento';
+      await persistir();
       router();
     };
     const apr = document.getElementById('im-aprovar');
     if (apr) apr.onclick = async () => {
       const u = Auth.atual() || {};
       atual.aprovacoes = atual.aprovacoes || [];
-      if (jaAprovei) {
-        if (!(await confirmar('Retirar sua aprovação deste documento?', { titulo: 'Retirar aprovação', okLabel: 'Retirar' }))) return;
-        atual.aprovacoes = atual.aprovacoes.filter((a) => a.por !== u.id);
-      } else {
-        const pend = pendenciasImovel(atual);
-        const resumo = `Itens: ${stI.total} · Não conformes: ${stI.naoConforme}`;
-        const aviso = pend.length ? `\n\n⚠ Pendências:\n• ${pend.join('\n• ')}` : '';
-        if (!(await confirmar(
-          `Aprovar este documento oficialmente?\n\n${resumo}${aviso}\n\nSeu nome e a data ficarão registrados no relatório.`,
-          { titulo: 'Aprovar documento', okLabel: 'Aprovar' }))) return;
-        atual.aprovacoes.push({ por: u.id, nome: u.nome || u.email || 'Aprovador', em: new Date().toISOString() });
-      }
+      const pend = pendenciasImovel(atual);
+      const resumo = `Itens: ${stI.total} · Não conformes: ${stI.naoConforme}`;
+      const aviso = pend.length ? `\n\n⚠ Pendências:\n• ${pend.join('\n• ')}` : '';
+      if (!(await confirmar(
+        `Aprovar este documento oficialmente?\n\n${resumo}${aviso}\n\nSeu nome e a data ficarão registrados no relatório. Depois de aprovado, tudo fica travado.`,
+        { titulo: 'Aprovar documento', okLabel: 'Aprovar' }))) return;
+      atual.aprovacoes.push({ por: u.id, nome: u.nome || u.email || 'Aprovador', em: new Date().toISOString() });
+      atual.status = 'aprovada';
       await persistir();
       router();
     };
+    const ret = document.getElementById('im-retirar');
+    if (ret) ret.onclick = async () => {
+      const u = Auth.atual() || {};
+      if (!(await confirmar('Retirar sua aprovação deste documento?', { titulo: 'Retirar aprovação', okLabel: 'Retirar' }))) return;
+      atual.aprovacoes = (atual.aprovacoes || []).filter((a) => a.por !== u.id);
+      // Sem aprovações restantes, volta para "assinada".
+      if (!atual.aprovacoes.length) atual.status = 'assinada';
+      await persistir();
+      router();
+    };
+    const esp = document.getElementById('im-espelho');
+    if (esp) esp.onclick = () => espelhoImovel();
     document.getElementById('im-excluir').onclick = async () => {
       if (!(await confirmar('Excluir esta vistoria?', { titulo: 'Excluir vistoria', okLabel: 'Excluir', perigo: true }))) return;
+      const r = await Sync.excluirNuvem(atual.id);
+      if (r && r.ok === false && r.erro) return toast('Não foi possível excluir na nuvem (sem permissão?).');
       await DB.excluir(atual.id); atual = null; nav('/vistorias');
     };
   }
@@ -2146,6 +2289,7 @@ const App = (() => {
     bindGo();
     bindBack();
     document.getElementById('novo-amb').onclick = async () => {
+      if (travadoAviso()) return;
       const nome = await pedirTexto('Nome do ambiente:', { titulo: 'Novo ambiente', placeholder: 'Ex.: Sala, Cozinha, Quarto 1' });
       if (!nome) return;
       atual.ambientes = atual.ambientes || [];
@@ -2388,6 +2532,7 @@ const App = (() => {
       };
 
       document.getElementById('im-salvar-item').onclick = async () => {
+        if (travadoAviso()) return;
         capturar();
         if (!it.nome) return toast('Informe o item');
         // Responsabilidade é obrigatória sempre que houver não conformidade.
@@ -2523,6 +2668,7 @@ const App = (() => {
       }));
 
       document.getElementById('rs-salvar').onclick = async () => {
+        if (travadoAviso()) return;
         capturar();
         atual.resumo = {
           chaves: chaves.filter((c) => (c.descricao || '').trim()),
@@ -2538,7 +2684,7 @@ const App = (() => {
   function telaAssinaturasImovel() {
     atual.assinaturas = atual.assinaturas || {};
     const a = atual.assinaturas;
-    const blocos = [['locadora', 'Locadora'], ['locataria', 'Locatária'], ['vistoriador', 'Vistoriador'], ['testemunha1', 'Testemunha 1'], ['testemunha2', 'Testemunha 2']];
+    const blocos = [['locadora', 'Locadora'], ['locataria', 'Locatária(o)'], ['vistoriador', 'Vistoriador'], ['testemunha1', 'Acompanhante 1'], ['testemunha2', 'Acompanhante 2']];
     root().innerHTML = `${barra('Assinaturas', `/v/${atual.id}`)}
       <main class="container">
         <p class="ciencia">${esc((typeof MODELO_VRI !== 'undefined' && MODELO_VRI.cienciaInLoco) || 'As partes declaram estar cientes e assinam o presente Termo de Vistoria.')}</p>
@@ -2562,6 +2708,7 @@ const App = (() => {
     blocos.forEach(([k]) => { pads[k] = SignaturePad(document.getElementById('cv-' + k)); });
     root().querySelectorAll('[data-limpar]').forEach((b) => (b.onclick = () => pads[b.dataset.limpar].limpar()));
     document.getElementById('as-salvar').onclick = async () => {
+      if (travadoAviso()) return;
       const agora = new Date().toISOString();
       const g = (id) => document.getElementById(id).value.trim();
       blocos.forEach(([k]) => {
@@ -3132,7 +3279,7 @@ const App = (() => {
         ${(() => { const s = osSLA(os); return s ? `<span class="sla-tag" style="--c:${s.cor};margin-bottom:8px;display:inline-block">${esc(s.texto)}</span>` : ''; })()}
         <p class="muted">Tipo: ${esc(osTipoLabel(os.tipo))}</p>
         ${os.locatario ? `<p class="muted">Locatário: ${esc(os.locatario)}</p>` : ''}
-        ${os.vistoriaId ? `<button class="btn btn-ghost btn-sm" data-go="/v/${esc(os.vistoriaId)}">🔗 Ver vistoria de origem</button>` : ''}
+        ${os.vistoriaId && (Auth.pode('ver_todos') || Auth.pode('ver_departamento') || Auth.pode('criar_vistorias')) ? `<button class="btn btn-ghost btn-sm" data-go="/v/${esc(os.vistoriaId)}">🔗 Ver vistoria de origem</button>` : ''}
         ${os.observacoes ? `<p>${esc(os.observacoes)}</p>` : ''}
         ${os.executorId ? `<p class="muted">Executor: ${esc(osNome(os.executorId))}${os.prioridade ? ' · Prioridade ' + (OS_PRIORIDADE.find((x) => x[0] === os.prioridade) || [, os.prioridade])[1] : ''}</p>` : ''}
 
@@ -4636,12 +4783,12 @@ const App = (() => {
         const linhas = grupos[cli]
           .map(
             (v) => `
-          <label class="todas-row" data-filtro="${v.status === 'finalizada' ? 'finalizada' : 'andamento'}" data-busca="${esc([v.empreendimento, cli, v.vistoriador_nome, v.mes_ano_ref, rotuloTipoVist(v.tipo_vistoria)].filter(Boolean).join(' ').toLowerCase())}">
+          <label class="todas-row" data-filtro="${(v.status || 'em_andamento')}" data-busca="${esc([v.empreendimento, cli, v.vistoriador_nome, v.mes_ano_ref, rotuloTipoVist(v.tipo_vistoria)].filter(Boolean).join(' ').toLowerCase())}">
             <input type="checkbox" class="chk-vist" value="${v.id}" data-cli="${esc(cli)}">
             <div class="tr-info">
               <div><b>${esc(v.empreendimento || '—')}</b> · ${esc(rotuloTipoVist(v.tipo_vistoria))}</div>
               <div class="muted">${esc(v.vistoriador_nome || '—')} · ${esc(v.mes_ano_ref || '')} · ${
-              v.status === 'finalizada' ? 'Finalizada' : 'Em andamento'
+              (STATUS_VIS[v.status || 'em_andamento'] || STATUS_VIS.em_andamento)[0]
             }</div>
             </div>
           </label>`
@@ -4667,7 +4814,7 @@ const App = (() => {
       ${banner}
       ${btnUsuarios}
       <p class="muted">Selecione as vistorias de um mesmo cliente (feitas por departamentos diferentes) e gere um relatório único.</p>
-      ${lista.length > 4 ? barraBusca('busca-todas', 'Buscar por empreendimento, cliente, vistoriador...', [{ label: 'Em andamento', valor: 'andamento' }, { label: 'Finalizadas', valor: 'finalizada' }]) : ''}
+      ${lista.length > 4 ? barraBusca('busca-todas', 'Buscar por empreendimento, cliente, vistoriador...', [{ label: 'Em andamento', valor: 'em_andamento' }, { label: 'Finalizado', valor: 'finalizada' }, { label: 'Assinado', valor: 'assinada' }, { label: 'Aprovado', valor: 'aprovada' }]) : ''}
       ${lista.length ? blocos : '<p class="muted center">Nenhuma vistoria na nuvem ainda.</p>'}
       <div class="acoes-fixas">
         <button class="btn btn-primary btn-lg" id="btn-consolidar">📄 Gerar relatório consolidado</button>
@@ -4760,22 +4907,6 @@ const App = (() => {
   }
 
   // Exclui a conta de vez (via Edge Function admin-usuarios; só dev).
-  async function excluirUsuario(id) {
-    const { data, error } = await Auth.client().functions.invoke('admin-usuarios', {
-      body: { acao: 'excluir', id },
-    });
-    if (error) {
-      let msg = error.message || 'Falha na exclusão';
-      try {
-        const ctx = await error.context.json();
-        if (ctx && ctx.error) msg = ctx.error;
-      } catch (e) {}
-      throw new Error(msg);
-    }
-    if (data && data.error) throw new Error(data.error);
-    return data;
-  }
-
   async function telaUsuarios() {
     const emp = Auth.ehPlataforma() ? empresaAtiva : null;
     root().innerHTML = `${barra(emp ? 'Usuários · ' + emp.nome : 'Usuários', emp ? '/todas' : '/vistorias')}<main class="container"><p class="muted center">Carregando...</p></main>`;
@@ -4835,10 +4966,7 @@ const App = (() => {
               inativo ? 'Ativar' : 'Desativar'
             }</button>`
           : '';
-        const btnExcluir =
-          souDev && podeGerenciar
-            ? `<button class="btn btn-danger-ghost btn-sm" data-excluir="${p.id}">Excluir</button>`
-            : '';
+        // Usuário nunca é excluído em definitivo — apenas Ativar/Desativar (preserva histórico e vínculos).
         const dNome = deptNome(p.departamento_id);
         const btnPerm = podeGerenciar
           ? `<button class="btn btn-outline btn-sm" data-perm="${p.id}">⚙ Permissões</button>`
@@ -4853,7 +4981,6 @@ const App = (() => {
           ${selectPapel}
           ${btnPerm}
           ${btnAtivo}
-          ${btnExcluir}
         </div>
       </div>`;
       })
@@ -4951,30 +5078,6 @@ const App = (() => {
             telaUsuarios();
           } catch (e) {
             toast('Erro ao atualizar');
-          }
-        };
-      });
-
-    root()
-      .querySelectorAll('[data-excluir]')
-      .forEach((b) => {
-        b.onclick = async () => {
-          if (
-            !(await confirmar('Excluir este usuário definitivamente? Esta ação não pode ser desfeita.', {
-              titulo: 'Excluir usuário',
-              okLabel: 'Excluir',
-              perigo: true,
-            }))
-          )
-            return;
-          b.disabled = true;
-          try {
-            await excluirUsuario(b.dataset.excluir);
-            toast('Usuário excluído');
-            telaUsuarios();
-          } catch (e) {
-            b.disabled = false;
-            toast('Erro ao excluir: ' + ((e && e.message) || ''));
           }
         };
       });
@@ -5709,7 +5812,7 @@ const App = (() => {
   function bindBack() {
     root()
       .querySelectorAll('[data-back]')
-      .forEach((el) => (el.onclick = () => nav(el.dataset.back)));
+      .forEach((el) => (el.onclick = () => voltar(el.dataset.back)));
   }
 
   /* --------------------- SERVICE WORKER / AUTO-UPDATE ------------------- */
@@ -5812,7 +5915,14 @@ const App = (() => {
     } catch (e) {}
     await Auth.carregarSessao();
     await carregarEmpresaAtiva();
-    window.addEventListener('hashchange', router);
+    window.addEventListener('hashchange', (e) => {
+      // Guarda a tela que estamos deixando, para o botão "voltar" (‹).
+      try {
+        const antigo = new URL(e.oldURL).hash.replace(/^#/, '') || '/';
+        registrarHistoria(antigo);
+      } catch (_) {}
+      router();
+    });
     ensureLocais();
     router();
     // Reenvia vistorias pendentes (feitas offline) quando houver conexão.

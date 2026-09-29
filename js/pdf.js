@@ -1450,6 +1450,15 @@ const PDFLaudo = (() => {
       y += lh + 1;
     }
 
+    // Linha separadora do resumo (divide o quadro em 3 blocos).
+    function linhaSeparadora() {
+      garantir(4);
+      y += 1.5;
+      doc.setDrawColor(...COR.cinzaMed); doc.setLineWidth(0.3);
+      doc.line(M, y, M + LARG, y);
+      y += 2.5;
+    }
+
     /* Tabela genérica com quebra de página.
      * cols: [{ w, label, align }] · linhas: [[celula, ...]]
      * célula: string ou { t, cor, bold, fill, span } */
@@ -1574,10 +1583,9 @@ const PDFLaudo = (() => {
     linhaRotulo('DATA DA VISTORIA', periodo());
     y += 6;
 
-    /* ============ CONFIDENCIALIDADE + OBJETIVO ============ */
-    secao((MOD && MOD.tituloConfidencialidade) || 'NOTA DE CONFIDENCIALIDADE');
-    ((MOD && MOD.confidencialidade) || []).forEach((t) => paragrafo(t, 10.5, 5.6));
-    y += 2;
+    /* ============ OBJETIVO ============ */
+    /* A NOTA DE CONFIDENCIALIDADE foi movida para o FIM do documento
+     * (logo antes dos rodapés) — decisão da reunião. */
     secao((MOD && MOD.tituloObjetivo) || 'OBJETIVO DA VISTORIA');
     paragrafo(tipoInfo.objetivo, 10.5, 5.6);
     y += 2;
@@ -1648,26 +1656,28 @@ const PDFLaudo = (() => {
       return (v.vistoriador || '') + (partes.length ? ' (' + partes.join(' / ') + ')' : '');
     };
     [
-      ['Locatário(a)', v.locataria],
+      ['Locatária(o)', v.locataria],
       ['Fiador(a)', (v.fiadora || '').trim() || 'Não se aplica'],
-      ['Testemunha 1', testem('testemunha1')],
-      ['Testemunha 2', testem('testemunha2')],
+      ['Acompanhante 1', testem('testemunha1')],
+      ['Acompanhante 2', testem('testemunha2')],
       ['Início do Contrato', fmt(v.contratoInicio)],
       ['Final do Contrato', fmt(v.contratoFim)],
       ['Imóvel', v.codigoImovel],
       ['Área Locada', v.areaLocada],
+      ['--sep--'],
       ['Endereço do Imóvel', v.endereco],
       ['Tipo de Locação', v.tipoLocacao],
       ['Tipo da Área Locada', v.tipoAreaLocada || v.tipologia],
       ['Construção da Área Locada (m2)', v.areaConstruida],
       ['Terreno da Área Locada (m2)', v.areaTerreno],
+      ['--sep--'],
       ['Tipo da Vistoria', tipoInfo.rotuloResumo],
       ['Data da Vistoria', periodo()],
       ['Vistoriador', vistTexto()],
       ['Representante do Locador(a) na vistoria', v.repLocador || 'ausente'],
       ['Representante do Locatário(a) na vistoria', v.repLocatario || 'ausente'],
       ['Observações', v.observacoes],
-    ].forEach(([l, valor]) => linhaRotulo(l, valor));
+    ].forEach(([l, valor]) => (l === '--sep--' ? linhaSeparadora() : linhaRotulo(l, valor)));
 
     // Localização: imagem do mapa (se houver) e link clicável.
     y += 3;
@@ -1713,7 +1723,7 @@ const PDFLaudo = (() => {
     // A planta precisa de espaço de verdade: com menos de 90 mm sobrando,
     // leva o título junto para a próxima página.
     if (plantaImg && BASE - y < 90 + 14) novaPagina();
-    secao((MOD && MOD.tituloPlanta) || 'PLANTA BAIXA DO IMÓVEL / ÁREA LOCADA', 12);
+    secao((MOD && MOD.tituloPlanta) || 'PLANTA BAIXA / CROQUI DO IMÓVEL OU ÁREA LOCADA', 12);
     if (plantaImg) {
       const { w, h } = imagemAjustada(plantaImg, LARG, BASE - y - 4);
       try { doc.addImage(plantaImg.data, plantaImg.fmt, M + (LARG - w) / 2, y, w, h, undefined, 'FAST'); } catch (e) {}
@@ -1769,7 +1779,6 @@ const PDFLaudo = (() => {
         if (!priv) {
           linhas.push([{ t: 'Concessionária', bold: true }, m ? val(m.concessionaria) : 'N/A']);
           linhas.push([{ t: 'Código do Cliente', bold: true }, m ? val(m.codigo) : 'N/A']);
-          linhas.push([{ t: 'Código de Instalação', bold: true }, m ? val(m.instalacao) : 'N/A']);
         }
         linhas.push([{ t: 'Nº do Medidor', bold: true }, m ? val(m.numero) : 'N/A']);
         const unLeit = k === 'energia' ? ' kWh' : (k === 'agua' || k === 'gas') ? ' m³' : '';
@@ -1996,50 +2005,41 @@ const PDFLaudo = (() => {
     if (MOD && MOD.clausulaContrato) paragrafo(sub(MOD.clausulaContrato), 10, 5.3);
     if (MOD && MOD.clausulaVias) paragrafo(sub(MOD.clausulaVias), 10, 5.3);
 
-    (function fecho() {
-      const meses = ['janeiro', 'fevereiro', 'março', 'abril', 'maio', 'junho', 'julho', 'agosto', 'setembro', 'outubro', 'novembro', 'dezembro'];
-      const cidade = (v.cidadeAssinatura || '').trim()
-        || (v.endereco || '').split(',').slice(-1)[0].replace(/^[\s\d.\-–—]+/, '').trim()
-        || 'XXXXXXX';
-      let dtxt = 'xx de xxxxx de xxxx';
-      const base = v.dataVistoriaFim || v.dataVistoria;
-      if (base) { const d = new Date(base + 'T00:00:00'); if (!isNaN(d)) dtxt = d.getDate() + ' de ' + meses[d.getMonth()] + ' de ' + d.getFullYear(); }
-      y += 6; garantir(10);
-      doc.setFont('helvetica', 'normal'); doc.setFontSize(10.5); doc.setTextColor(...COR.preto);
-      doc.text(cidade + ', ' + dtxt + '.', M, y + 4); y += 14;
-    })();
+    // Fecho "Cidade, data." removido a pedido da reunião — as assinaturas
+    // seguem direto após as cláusulas.
+    y += 6;
 
-    // Campos de assinatura: PARTES à esquerda, TESTEMUNHAS à direita.
+    // Campos de assinatura: PARTES à esquerda, ACOMPANHANTES à direita.
     const colW = (LARG - 12) / 2;
     const partes = [
       { ass: a.locadora, nome: (a.locadora && a.locadora.nome) || v.locadora, papel: 'Locadora' },
-      { ass: a.locataria, nome: (a.locataria && a.locataria.nome) || v.locataria, papel: 'Locatária' },
+      { ass: a.locataria, nome: (a.locataria && a.locataria.nome) || v.locataria, papel: 'Locatária(o)' },
     ];
     const testemunhas = [
-      { ass: a.testemunha1, papel: 'Testemunha 1' },
-      { ass: a.testemunha2, papel: 'Testemunha 2' },
+      { ass: a.testemunha1, papel: 'Acompanhante 1' },
+      { ass: a.testemunha2, papel: 'Acompanhante 2' },
     ];
     const nLinhas = Math.max(partes.length, testemunhas.length);
     garantir(10 + nLinhas * 40);
     doc.setFont('helvetica', 'bold'); doc.setFontSize(10); doc.setTextColor(...COR.preto);
     doc.text('PARTES:', M, y + 4);
-    doc.text('TESTEMUNHAS:', M + colW + 12, y + 4);
+    doc.text('ACOMPANHANTES:', M + colW + 12, y + 4);
     y += 10;
 
     // Parte: NOME em caixa alta e o papel abaixo.
     const drawParte = (x, yy, p) => {
       const ass = p.ass || {};
-      if (ass.imagemAssinatura) { try { doc.addImage(ass.imagemAssinatura, 'PNG', x + 2, yy, 62, 20); } catch (e) {} }
+      // Assinaturas finais ficam SEMPRE em branco no laudo (a assinatura
+      // acontece à mão / em outra plataforma). A imagem in loco não é impressa.
       doc.setDrawColor(...COR.preto); doc.setLineWidth(0.4); doc.line(x, yy + 23, x + colW, yy + 23);
       doc.setFont('helvetica', 'bold'); doc.setFontSize(9); doc.setTextColor(...COR.preto);
       if (p.nome) doc.text(doc.splitTextToSize(String(p.nome).toUpperCase(), colW)[0], x, yy + 28);
       doc.setFont('helvetica', 'normal'); doc.setFontSize(9);
       doc.text(p.papel, x, yy + 32.5);
     };
-    // Testemunha: "Nome:" e "CPF:" como no modelo.
+    // Acompanhante: "Nome:" e "CPF:" como no modelo (linha em branco para assinar).
     const drawTestemunha = (x, yy, t) => {
       const ass = t.ass || {};
-      if (ass.imagemAssinatura) { try { doc.addImage(ass.imagemAssinatura, 'PNG', x + 2, yy, 62, 20); } catch (e) {} }
       doc.setDrawColor(...COR.preto); doc.setLineWidth(0.4); doc.line(x, yy + 23, x + colW, yy + 23);
       doc.setFont('helvetica', 'normal'); doc.setFontSize(9); doc.setTextColor(...COR.preto);
       doc.text('Nome: ' + (ass.nome || ''), x, yy + 28);
@@ -2049,6 +2049,14 @@ const PDFLaudo = (() => {
       if (partes[i]) drawParte(M, y, partes[i]);
       if (testemunhas[i]) drawTestemunha(M + colW + 12, y, testemunhas[i]);
       y += 40;
+    }
+
+    /* ---- NOTA DE CONFIDENCIALIDADE (no fim do documento) ---- */
+    const notaConfid = (MOD && MOD.confidencialidade) || [];
+    if (notaConfid.length) {
+      y += 4;
+      secao((MOD && MOD.tituloConfidencialidade) || 'NOTA DE CONFIDENCIALIDADE');
+      notaConfid.forEach((t) => paragrafo(t, 9.5, 5));
     }
 
     /* ---- rodapés ---- */
