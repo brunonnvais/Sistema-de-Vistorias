@@ -1673,12 +1673,32 @@ const App = (() => {
     catch (e) { toast('Salvo neste aparelho; sincroniza quando a nuvem responder'); }
   }
 
-  // Tipo com a configuração da empresa já aplicada.
+  /* Modelos de termo nomeados (reunião 29/09): a empresa pode ter vários
+   * modelos (VRI, Anhanguera 1..6…). Cada modelo guarda os overrides por tipo
+   * (escala, subtítulo, objetivo) e as cláusulas. Retrocompatível: config
+   * antiga { tipos, textoFinal } vira um modelo "Padrão". */
+  function modelosVRI() {
+    const c = cfgVRI();
+    if (Array.isArray(c.modelos) && c.modelos.length) return c.modelos;
+    return [{ id: 'padrao', nome: 'Padrão', tipos: c.tipos || {}, textoFinal: c.textoFinal || {} }];
+  }
+  function modeloPadraoId() {
+    const c = cfgVRI();
+    const mods = modelosVRI();
+    return (c.modeloPadrao && mods.some((m) => m.id === c.modeloPadrao)) ? c.modeloPadrao : mods[0].id;
+  }
+  function modeloDe(vOuChave) {
+    const mods = modelosVRI();
+    const id = (vOuChave && typeof vOuChave === 'object' && vOuChave.modeloTermoId) || modeloPadraoId();
+    return mods.find((m) => m.id === id) || mods[0];
+  }
+
+  // Tipo com a configuração da empresa (do modelo escolhido) já aplicada.
   function infoTipo(vOuChave) {
     const k = typeof vOuChave === 'string' ? vOuChave : tipoChave(vOuChave);
     const mv = MV();
     const base = (mv && mv.tiposTermo[k]) || {};
-    const over = (cfgVRI().tipos || {})[k] || {};
+    const over = (modeloDe(vOuChave).tipos || {})[k] || {};
     return { chave: k, ...base, ...over };
   }
   // Escala em vigor para a vistoria: lista de {nome, chave, cor, desc}.
@@ -1703,7 +1723,7 @@ const App = (() => {
   // Texto final (cláusulas) do tipo, já considerando a configuração da empresa.
   function textoFinalDe(vOuChave) {
     const k = typeof vOuChave === 'string' ? vOuChave : tipoChave(vOuChave);
-    const over = (cfgVRI().textoFinal || {})[k];
+    const over = (modeloDe(vOuChave).textoFinal || {})[k];
     if (Array.isArray(over)) return over;
     return ((MV() && MV().textoFinal) || {})[k] || [];
   }
@@ -1958,6 +1978,7 @@ const App = (() => {
         <section class="bloco"><h3>Identificação</h3>
           ${campoSel('im-tipo', 'Tipo de vistoria', tt, TIPOS_VRI().map((t) => [t.chave, t.rotuloApp]))}
           <p class="muted regra-tipo" id="im-regra">${esc(regraDoTipo(tt))}</p>
+          ${modelosVRI().length > 1 ? campoSel('im-modelo', 'Modelo de termo', v.modeloTermoId || modeloPadraoId(), modelosVRI().map((mm) => [mm.id, mm.nome])) : ''}
           <div class="row">
             ${campo('im-codigo', 'Código do imóvel', v.codigoImovel, 'text', 'Ex.: RJM267')}
             ${campo('im-arealocada', 'Área locada', v.areaLocada, 'text', 'Ex.: Kitnet 6')}
@@ -2113,6 +2134,7 @@ const App = (() => {
       const tipoArea = g('im-tipoarea');
       const c = {
         tipoTermo: g('im-tipo'),
+        modeloTermoId: (document.getElementById('im-modelo') && document.getElementById('im-modelo').value) || v.modeloTermoId || modeloPadraoId(),
         sistemas: sistemas.slice(),
         repLocadorAusente: repAusente.locador, repLocatarioAusente: repAusente.locataria,
         codigoImovel: g('im-codigo'), areaLocada: g('im-arealocada'),
@@ -2850,20 +2872,54 @@ const App = (() => {
     root().innerHTML = `${barra('Configuração do termo', '/vistorias')}<main class="container"><p class="muted center">Carregando...</p></main>`;
     bindBack();
     await carregarCfgVRI();
-    const cfg = JSON.parse(JSON.stringify(cfgVRI()));
-    cfg.tipos = cfg.tipos || {};
-    cfg.textoFinal = cfg.textoFinal || {};
+    const c0 = JSON.parse(JSON.stringify(cfgVRI()));
+    // Migra config antiga { tipos, textoFinal } para a lista de modelos.
+    let modelos = (Array.isArray(c0.modelos) && c0.modelos.length)
+      ? c0.modelos
+      : [{ id: 'padrao', nome: 'Padrão', tipos: c0.tipos || {}, textoFinal: c0.textoFinal || {} }];
+    let padrao = (c0.modeloPadrao && modelos.some((m) => m.id === c0.modeloPadrao)) ? c0.modeloPadrao : modelos[0].id;
+    let selId = padrao;
     const mv = MV();
     const escalasOps = Object.keys((mv && mv.escalas) || {}).map((k) => [k, (mv.escalas[k].rotulo || 'Sem escala')]);
+    const g = (id) => { const el = document.getElementById(id); return el ? el.value : ''; };
+
+    // Lê os campos da tela para o modelo selecionado (antes de trocar/salvar).
+    const capturarModelo = () => {
+      const m = modelos.find((x) => x.id === selId);
+      if (!m) return;
+      m.tipos = {}; m.textoFinal = {};
+      TIPOS_VRI().forEach((t) => {
+        m.tipos[t.chave] = {
+          escala: g('cf-esc-' + t.chave),
+          subtitulo: g('cf-sub-' + t.chave).trim(),
+          objetivo: g('cf-obj-' + t.chave).trim(),
+        };
+        m.textoFinal[t.chave] = g('cf-txt-' + t.chave).split(/\n\s*\n/).map((x) => x.trim()).filter(Boolean);
+      });
+    };
 
     const render = () => {
+      const m = modelos.find((x) => x.id === selId) || modelos[0];
+      selId = m.id;
       root().innerHTML = `${barra('Configuração do termo', '/vistorias')}
       <main class="container form-item">
-        <p class="muted">Vale para todas as vistorias desta empresa. Os campos em branco usam o texto padrão do modelo.</p>
+        <section class="bloco">
+          <h3>Modelo de termo</h3>
+          <p class="muted">Cada empresa pode ter vários modelos (ex.: VRI, Anhanguera 1, 2, 3…). Cada vistoria escolhe qual modelo usar, e o laudo sai conforme o modelo.</p>
+          ${campoSel('cf-modelo', 'Modelo em edição', selId, modelos.map((x) => [x.id, x.nome + (x.id === padrao ? ' (padrão)' : '')]))}
+          <div class="row" style="gap:8px;flex-wrap:wrap">
+            <button type="button" class="btn btn-ghost btn-sm" id="cf-novo">+ Novo modelo</button>
+            <button type="button" class="btn btn-ghost btn-sm" id="cf-ren">Renomear</button>
+            <button type="button" class="btn btn-ghost btn-sm" id="cf-dup">Duplicar</button>
+            <button type="button" class="btn btn-ghost btn-sm" id="cf-setpadrao" ${selId === padrao ? 'disabled' : ''}>Definir como padrão</button>
+            <button type="button" class="btn btn-danger-ghost btn-sm" id="cf-del" ${modelos.length <= 1 ? 'disabled' : ''}>Excluir</button>
+          </div>
+        </section>
+        <p class="muted">Os campos em branco usam o texto padrão do modelo do sistema.</p>
         ${TIPOS_VRI().map((t) => {
-          const o = cfg.tipos[t.chave] || {};
+          const o = (m.tipos || {})[t.chave] || {};
           const escolhida = o.escala || t.escala;
-          const tf = cfg.textoFinal[t.chave];
+          const tf = (m.textoFinal || {})[t.chave];
           const textoAtual = Array.isArray(tf) ? tf.join('\n\n') : (((mv && mv.textoFinal) || {})[t.chave] || []).join('\n\n');
           return `
         <section class="bloco">
@@ -2876,33 +2932,55 @@ const App = (() => {
         </section>`;
         }).join('')}
         <div class="acoes-fixas">
-          <button class="btn btn-ghost btn-lg" id="cf-reset">Restaurar padrão</button>
+          <button class="btn btn-ghost btn-lg" id="cf-reset">Restaurar este modelo</button>
           <button class="btn btn-ok btn-lg" id="cf-salvar">Salvar</button>
         </div>
       </main>`;
       bindBack();
 
+      document.getElementById('cf-modelo').onchange = (e) => { capturarModelo(); selId = e.target.value; render(); };
+      document.getElementById('cf-novo').onclick = async () => {
+        const nome = await pedirTexto('Nome do novo modelo:', { titulo: 'Novo modelo', placeholder: 'Ex.: Anhanguera 1' });
+        if (!nome) return;
+        capturarModelo();
+        const id = uid();
+        modelos.push({ id, nome, tipos: {}, textoFinal: {} });
+        selId = id; render();
+      };
+      document.getElementById('cf-dup').onclick = async () => {
+        const nome = await pedirTexto('Nome do modelo duplicado:', { titulo: 'Duplicar modelo', valor: m.nome + ' (cópia)' });
+        if (!nome) return;
+        capturarModelo();
+        const src = modelos.find((x) => x.id === selId);
+        const id = uid();
+        modelos.push({ id, nome, tipos: JSON.parse(JSON.stringify(src.tipos || {})), textoFinal: JSON.parse(JSON.stringify(src.textoFinal || {})) });
+        selId = id; render();
+      };
+      document.getElementById('cf-ren').onclick = async () => {
+        const nome = await pedirTexto('Nome do modelo:', { titulo: 'Renomear modelo', valor: m.nome });
+        if (!nome) return;
+        capturarModelo(); m.nome = nome; render();
+      };
+      document.getElementById('cf-setpadrao').onclick = () => { capturarModelo(); padrao = selId; render(); };
+      document.getElementById('cf-del').onclick = async () => {
+        if (modelos.length <= 1) return;
+        if (!(await confirmar('Excluir o modelo "' + m.nome + '"?', { titulo: 'Excluir modelo', okLabel: 'Excluir', perigo: true }))) return;
+        modelos = modelos.filter((x) => x.id !== selId);
+        if (padrao === selId) padrao = modelos[0].id;
+        selId = modelos[0].id; render();
+      };
+
       document.getElementById('cf-salvar').onclick = async () => {
-        const g = (id) => { const el = document.getElementById(id); return el ? el.value : ''; };
-        const novo = { tipos: {}, textoFinal: {} };
-        TIPOS_VRI().forEach((t) => {
-          novo.tipos[t.chave] = {
-            escala: g('cf-esc-' + t.chave),
-            subtitulo: g('cf-sub-' + t.chave).trim(),
-            objetivo: g('cf-obj-' + t.chave).trim(),
-          };
-          novo.textoFinal[t.chave] = g('cf-txt-' + t.chave)
-            .split(/\n\s*\n/).map((x) => x.trim()).filter(Boolean);
-        });
-        await salvarCfgVRI(novo);
+        capturarModelo();
+        await salvarCfgVRI({ modelos, modeloPadrao: padrao });
         toast('Configuração salva');
         nav('/vistorias');
       };
       document.getElementById('cf-reset').onclick = async () => {
-        if (!(await confirmar('Voltar todos os tipos ao texto e à escala padrão do modelo?', { titulo: 'Restaurar padrão', okLabel: 'Restaurar' }))) return;
-        await salvarCfgVRI({});
-        toast('Configuração restaurada');
-        nav('/config-termo');
+        if (!(await confirmar('Voltar este modelo ao texto e à escala padrão do sistema?', { titulo: 'Restaurar modelo', okLabel: 'Restaurar' }))) return;
+        const mm = modelos.find((x) => x.id === selId);
+        if (mm) { mm.tipos = {}; mm.textoFinal = {}; }
+        render();
       };
     };
     render();
