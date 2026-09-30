@@ -1931,13 +1931,23 @@ const App = (() => {
   }
 
   // Bloco de representante: "Ausente" (padrão) ou nome com contato.
-  function blocoRepresentante(chave, titulo, ausente, valor) {
+  function blocoRepresentante(chave, titulo, ausente, obj) {
+    obj = obj || {};
     return `<span class="field-label">${titulo}</span>
       <div class="chips" style="margin-bottom:10px">
         <button type="button" class="chip ${ausente ? 'sel' : ''}" data-rep-ausente="${chave}" data-valor="1" style="--c:#64748b">Ausente</button>
         <button type="button" class="chip ${ausente ? '' : 'sel'}" data-rep-ausente="${chave}" data-valor="0" style="--c:#1C4F9A">Presente</button>
       </div>
-      ${ausente ? '' : `<textarea id="im-rep${chave}" rows="2" placeholder="Nome, CPF, celular e e-mail">${esc(valor && valor.toLowerCase() !== 'ausente' ? valor : '')}</textarea>`}`;
+      ${ausente ? '' : `
+      <p class="muted" style="margin:-4px 0 6px">Se presente, estes dados vão para a página de assinaturas.</p>
+      <div class="row">
+        ${campo('im-rep' + chave + '-nome', 'Nome', obj.nome)}
+        ${campo('im-rep' + chave + '-doc', 'CPF', obj.doc, 'text', '000.000.000-00', 'data-doc="1" inputmode="numeric" maxlength="18"')}
+      </div>
+      <div class="row">
+        ${campo('im-rep' + chave + '-cel', 'Celular', obj.cel, 'text', '(11) 90000-0000')}
+        ${campo('im-rep' + chave + '-mail', 'E-mail', obj.mail, 'text', 'email@exemplo.com')}
+      </div>`}`;
   }
 
   /* Helpers de formulário do modo imóvel (textarea, select e input com sugestões). */
@@ -1969,8 +1979,11 @@ const App = (() => {
     // Representante ausente é o caso mais comum — guardamos o "ausente" à parte
     // do nome/contato para o relatório sair como o modelo pede.
     const repAusente = { locador: v.repLocadorAusente !== false, locataria: v.repLocatarioAusente !== false };
-    if (v.repLocador && v.repLocador.trim() && v.repLocador.trim().toLowerCase() !== 'ausente') repAusente.locador = false;
-    if (v.repLocatario && v.repLocatario.trim() && v.repLocatario.trim().toLowerCase() !== 'ausente') repAusente.locataria = false;
+    if ((v.repLocadorObj && v.repLocadorObj.nome) || (v.repLocador && v.repLocador.trim() && v.repLocador.trim().toLowerCase() !== 'ausente')) repAusente.locador = false;
+    if ((v.repLocatarioObj && v.repLocatarioObj.nome) || (v.repLocatario && v.repLocatario.trim() && v.repLocatario.trim().toLowerCase() !== 'ausente')) repAusente.locataria = false;
+    // Objeto do representante (novo formato) com retrocompat do texto antigo.
+    const repObjDe = (obj, str) => obj || (str && str.toLowerCase() !== 'ausente' ? { nome: str } : {});
+    const repObj = { locador: repObjDe(v.repLocadorObj, v.repLocador), locataria: repObjDe(v.repLocatarioObj, v.repLocatario) };
 
     const render = () => {
     root().innerHTML = `${barra(editando ? 'Editar cabeçalho' : 'Nova vistoria de imóvel', editando ? `/v/${v.id}` : '/')}
@@ -2025,8 +2038,8 @@ const App = (() => {
             ${campo('im-vcel', 'Celular', v.vistoriadorCel, 'text', '11-98408-3750')}
           </div>
           ${campo('im-vmail', 'E-mail do vistoriador', editando ? v.vistoriadorEmail : (v.vistoriadorEmail || meu.email || ''), 'text')}
-          ${blocoRepresentante('locador', 'Representante do locador(a) na vistoria', repAusente.locador, v.repLocador)}
-          ${blocoRepresentante('locataria', 'Representante do locatário(a) na vistoria', repAusente.locataria, v.repLocatario)}
+          ${blocoRepresentante('locador', 'Representante do locador(a) na vistoria', repAusente.locador, repObj.locador)}
+          ${blocoRepresentante('locataria', 'Representante do locatário(a) na vistoria', repAusente.locataria, repObj.locataria)}
           <div class="row">
             ${campo('im-cidade', 'Cidade (fecho do documento)', v.cidadeAssinatura, 'text', 'Ex.: Valinhos')}
             ${campo('im-datafecho', 'Data do fecho (assinaturas)', v.dataAssinatura, 'date')}
@@ -2048,6 +2061,7 @@ const App = (() => {
         <button class="btn btn-primary btn-block btn-lg" id="im-salvar">${editando ? 'Salvar alterações' : 'Criar e iniciar'}</button>
       </main>`;
     bindBack();
+    ligarMascaraDoc(root()); // máscara CPF nos campos do representante
 
     document.getElementById('im-tipo').onchange = (e) => {
       capturar(); tt = e.target.value; render();
@@ -2146,8 +2160,10 @@ const App = (() => {
         contratoInicio: g('im-cini'), contratoFim: g('im-cfim'),
         dataVistoria: dataV, dataVistoriaFim: g('im-datafim'),
         vistoriador: g('im-vist'), vistoriadorTel: g('im-vtel'), vistoriadorCel: g('im-vcel'), vistoriadorEmail: g('im-vmail'),
-        repLocador: repAusente.locador ? 'ausente' : g('im-replocador'),
-        repLocatario: repAusente.locataria ? 'ausente' : g('im-replocataria'),
+        repLocadorObj: repAusente.locador ? null : { nome: g('im-replocador-nome'), doc: g('im-replocador-doc'), cel: g('im-replocador-cel'), mail: g('im-replocador-mail') },
+        repLocatarioObj: repAusente.locataria ? null : { nome: g('im-replocataria-nome'), doc: g('im-replocataria-doc'), cel: g('im-replocataria-cel'), mail: g('im-replocataria-mail') },
+        repLocador: repAusente.locador ? 'ausente' : [g('im-replocador-nome'), g('im-replocador-doc') && '(' + g('im-replocador-doc') + ')', g('im-replocador-cel'), g('im-replocador-mail')].filter(Boolean).join(' '),
+        repLocatario: repAusente.locataria ? 'ausente' : [g('im-replocataria-nome'), g('im-replocataria-doc') && '(' + g('im-replocataria-doc') + ')', g('im-replocataria-cel'), g('im-replocataria-mail')].filter(Boolean).join(' '),
         cidadeAssinatura: g('im-cidade'), dataAssinatura: g('im-datafecho'), observacoes: g('im-obs'),
         fotoCapa: imgs.fotoCapa, mapaImagem: imgs.mapaImagem, plantaBaixa: imgs.plantaBaixa,
         empreendimento: g('im-codigo') || g('im-end'), cliente: g('im-locataria'), mesAnoRef: mesAnoDe(dataV),
@@ -2832,12 +2848,15 @@ const App = (() => {
         <p class="ciencia">${esc((typeof MODELO_VRI !== 'undefined' && MODELO_VRI.cienciaInLoco) || 'As partes declaram estar cientes e assinam o presente Termo de Vistoria.')}</p>
         ${blocos.map(([k, t]) => {
           const s = a[k] || {};
-          // Pré-preenche com o que já foi informado no cabeçalho da vistoria.
-          const padrao = k === 'vistoriador' ? atual.vistoriador : k === 'locadora' ? atual.locadora : k === 'locataria' ? atual.locataria : '';
+          // Pré-preenche: representante (se presente) para locadora/locatária,
+          // dados do vistoriador para o bloco do vistoriador.
+          const rep = k === 'locadora' ? atual.repLocadorObj : k === 'locataria' ? atual.repLocatarioObj : null;
+          const padraoNome = k === 'vistoriador' ? atual.vistoriador : (rep && rep.nome) || (k === 'locadora' ? atual.locadora : k === 'locataria' ? atual.locataria : '');
+          const padraoDoc = (rep && rep.doc) || '';
           return `
           <h3 class="section-title">${t}</h3>
-          ${campo('as-' + k + '-nome', 'Nome', s.nome || padrao)}
-          ${campo('as-' + k + '-doc', k === 'locadora' ? 'CNPJ / CPF' : 'CPF', s.documento, 'text', k === 'locadora' ? '00.000.000/0000-00' : '000.000.000-00', 'data-doc="1" inputmode="numeric" maxlength="18"')}
+          ${campo('as-' + k + '-nome', 'Nome', s.nome || padraoNome)}
+          ${campo('as-' + k + '-doc', k === 'locadora' ? 'CNPJ / CPF' : 'CPF', s.documento || padraoDoc, 'text', k === 'locadora' ? '00.000.000/0000-00' : '000.000.000-00', 'data-doc="1" inputmode="numeric" maxlength="18"')}
           <span class="field-label">Assinatura</span>
           <div class="sign-wrap"><canvas id="cv-${k}" class="sign-canvas"></canvas></div>
           <button class="btn btn-ghost btn-sm" data-limpar="${k}">Limpar</button>
