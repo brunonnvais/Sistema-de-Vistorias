@@ -2233,7 +2233,7 @@ const App = (() => {
           <div><b>${stI.conforme}</b><span>conformes</span></div><div><b>${stI.naoConforme}</b><span>não conf.</span></div></div>
         <button class="btn btn-primary btn-block btn-xl" data-go="/v/${atual.id}/amb">🏠 Ambientes</button>
         <div class="hub-grid">
-          <button class="card hub-tile" data-go="/v/${atual.id}/resumo">🔑<span>Resumo</span></button>
+          <button class="card hub-tile" data-go="/v/${atual.id}/resumo">🔑<span>Chaves e Medidores</span></button>
           <button class="card hub-tile" data-go="/v/${atual.id}/galeria">🖼️<span>Galeria</span></button>
           <button class="card hub-tile" data-go="/v/${atual.id}/assinaturas">✍️<span>Assinaturas</span></button>
           <button class="card hub-tile" data-go="/v/${atual.id}/cabecalho">⚙️<span>Cabeçalho</span></button>
@@ -2337,7 +2337,7 @@ const App = (() => {
         return `
       <div class="card user-row" data-go="/v/${atual.id}/amb/${a.id}">
         <div class="ur-info"><b>🏠 ${si}.${ai} ${esc(a.nome)}</b>
-          <div class="muted">${esc(a.sistema || 'GERAL')} · ${(a.itens || []).length} item(ns)</div></div>
+          <div class="muted">${esc(a.sistema || 'GERAL')} · ${(a.itens || []).length} item(ns) · ${(a.itens || []).reduce((s, it) => s + ((it.fotos || []).length || 1), 0)} registro(s)</div></div>
         <span class="tag" style="--c:#1C4F9A">Abrir ›</span>
       </div>`;
       })
@@ -2676,7 +2676,7 @@ const App = (() => {
         </section>`;
       }).join('');
 
-      root().innerHTML = `${barra('Resumo da vistoria', `/v/${atual.id}`)}
+      root().innerHTML = `${barra('Chaves e Medidores', `/v/${atual.id}`)}
       <main class="container form-item">
         <section class="bloco"><h3>🔑 Chaves do imóvel</h3>
           <p class="muted">Quantidade e local de cada chave entregue.</p>
@@ -2781,16 +2781,22 @@ const App = (() => {
         render();
       }));
 
-      document.getElementById('rs-salvar').onclick = async () => {
-        if (travadoAviso()) return;
+      const gravarResumo = async () => {
         capturar();
         atual.resumo = {
-          chaves: chaves.filter((c) => (c.descricao || '').trim()),
+          chaves: chaves.filter((c) => (c.descricao || '').trim() || (c.fotos || []).length),
           medidores,
           chavesTexto: chaves.filter((c) => (c.descricao || '').trim()).map((c) => `${c.quantidade || '1'} - ${c.descricao}`).join('\n'),
         };
-        await persistir(); toast('Resumo salvo'); nav('/v/' + atual.id);
+        await persistir();
       };
+      document.getElementById('rs-salvar').onclick = async () => {
+        if (travadoAviso()) return;
+        await gravarResumo(); toast('Salvo'); nav('/v/' + atual.id);
+      };
+      // Autosave: salva ao voltar (reunião 29/09 — não perder o que foi digitado).
+      const bb = root().querySelector('[data-back]');
+      if (bb) bb.onclick = async (ev) => { ev.preventDefault(); if (!imovelTravada(atual)) await gravarResumo(); nav('/v/' + atual.id); };
     };
     render();
   }
@@ -5887,6 +5893,7 @@ const App = (() => {
       <header class="topbar">
         <button class="back-btn" data-back="${back}">‹</button>
         <div class="topbar-title">${esc(titulo)}</div>
+        <button class="home-btn" data-home="1" title="Início" aria-label="Início">⌂</button>
       </header>`;
   }
 
@@ -5947,9 +5954,16 @@ const App = (() => {
       .forEach((el) => (el.onclick = () => nav(el.dataset.go)));
   }
   function bindBack() {
+    // Reunião 29/09: o "voltar" (‹) vai SEMPRE para a tela-pai (data-back),
+    // de forma determinística — antes usava a pilha de histórico e às vezes
+    // "voltava tudo" ou exigia clicar duas vezes (ex.: novo ambiente).
     root()
       .querySelectorAll('[data-back]')
-      .forEach((el) => (el.onclick = () => voltar(el.dataset.back)));
+      .forEach((el) => (el.onclick = (ev) => { ev.preventDefault(); nav(el.dataset.back || '/'); }));
+    // Botão Home (⌂): volta direto para a tela inicial.
+    root()
+      .querySelectorAll('[data-home]')
+      .forEach((el) => (el.onclick = (ev) => { ev.preventDefault(); nav('/'); }));
   }
 
   /* --------------------- SERVICE WORKER / AUTO-UPDATE ------------------- */
