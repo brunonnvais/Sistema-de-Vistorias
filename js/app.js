@@ -4,7 +4,7 @@
  * ========================================================================= */
 
 const App = (() => {
-  const APP_VERSION = 'v87'; // marcador de versão (aparece no rodapé da home)
+  const APP_VERSION = 'v88'; // marcador de versão (aparece no rodapé da home)
   const root = () => document.getElementById('app');
   let atual = null; // vistoria carregada em memória
 
