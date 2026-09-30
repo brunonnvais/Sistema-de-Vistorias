@@ -882,6 +882,40 @@ const App = (() => {
   // Unidade da leitura por tipo de medidor (P4 da revisão).
   const unidadeMedidor = (tipo) => (tipo === 'energia' ? 'kWh' : (tipo === 'agua' || tipo === 'gas') ? 'm³' : '');
 
+  // Máscara de documento — CPF (até 11 dígitos) ou CNPJ (12+). Reunião 29/09.
+  function fmtDocBR(v) {
+    const d = (v || '').replace(/\D/g, '').slice(0, 14);
+    if (d.length <= 11) {
+      if (d.length > 9) return `${d.slice(0, 3)}.${d.slice(3, 6)}.${d.slice(6, 9)}-${d.slice(9)}`;
+      if (d.length > 6) return `${d.slice(0, 3)}.${d.slice(3, 6)}.${d.slice(6)}`;
+      if (d.length > 3) return `${d.slice(0, 3)}.${d.slice(3)}`;
+      return d;
+    }
+    return `${d.slice(0, 2)}.${d.slice(2, 5)}.${d.slice(5, 8)}/${d.slice(8, 12)}-${d.slice(12)}`;
+  }
+  function ligarMascaraDoc(scope) {
+    (scope || document).querySelectorAll('[data-doc]').forEach((el) => {
+      el.oninput = () => { el.value = fmtDocBR(el.value); };
+      if (el.value) el.value = fmtDocBR(el.value);
+    });
+  }
+  // Cola/arrasta imagem num alvo → chama onArquivos(FileList-like). Reunião 29/09.
+  function ligarColarArrastar(el, onArquivos) {
+    if (!el) return;
+    const stop = (e) => { e.preventDefault(); e.stopPropagation(); };
+    ['dragenter', 'dragover'].forEach((ev) => el.addEventListener(ev, (e) => { stop(e); el.classList.add('drop-ativo'); }));
+    ['dragleave', 'dragend'].forEach((ev) => el.addEventListener(ev, (e) => { stop(e); el.classList.remove('drop-ativo'); }));
+    el.addEventListener('drop', (e) => {
+      stop(e); el.classList.remove('drop-ativo');
+      const fs = (e.dataTransfer && e.dataTransfer.files) || [];
+      if (fs.length) onArquivos(fs);
+    });
+    el.addEventListener('paste', (e) => {
+      const items = (e.clipboardData && e.clipboardData.files) || [];
+      if (items.length) { stop(e); onArquivos(items); }
+    });
+  }
+
   async function telaFormVistoria(v) {
     const editando = !!v;
     v = v || {};
@@ -1449,7 +1483,10 @@ const App = (() => {
           <div class="corr-col">
             <div class="corr-lbl">DEPOIS</div>
             <div class="fotos-row">${depoisThumbs}</div>
-            <button type="button" class="btn btn-foto btn-sm btn-block" data-adddep="${gi}">📷 Foto do depois</button>
+            <div class="row" style="gap:8px">
+              <button type="button" class="btn btn-foto btn-sm" style="flex:1" data-adddep="cam:${gi}">📷 Câmera</button>
+              <button type="button" class="btn btn-ghost btn-sm" style="flex:1" data-adddep="gal:${gi}">🖼️ Galeria</button>
+            </div>
           </div>
         </div>
         <div class="chips" style="margin-top:8px">${chips}</div>
@@ -1465,7 +1502,7 @@ const App = (() => {
           <p class="muted">Em cada foto: marque a situação e anexe a foto do <b>depois</b>.</p>
         </section>
         ${blocos}
-        <input type="file" id="c-inp" accept="image/*" capture="environment" multiple hidden>
+        <input type="file" id="c-inp" accept="image/*" multiple hidden>
         <div class="acoes-fixas"><button class="btn btn-ok btn-lg" id="c-salvar">Salvar</button></div>
       </main>`;
     bindBack();
@@ -1493,7 +1530,7 @@ const App = (() => {
       };
     });
     root().querySelectorAll('[data-adddep]').forEach((b) => {
-      b.onclick = () => { capNotas(); corrGrupoAlvo = Number(b.dataset.adddep); document.getElementById('c-inp').click(); };
+      b.onclick = () => { capNotas(); const [modo, gi] = b.dataset.adddep.split(':'); corrGrupoAlvo = Number(gi); const inp = document.getElementById('c-inp'); if (modo === 'cam') inp.setAttribute('capture', 'environment'); else inp.removeAttribute('capture'); inp.click(); };
     });
     document.getElementById('c-inp').onchange = async (e) => {
       if (!e.target.files.length) return;
@@ -1574,6 +1611,15 @@ const App = (() => {
   const MEDIDOR_CAMPOS = [['concessionaria', 'Concessionária', 'conc'], ['codigo', 'Código do cliente', 'conc'],
     ['numero', 'Nº do medidor', 'sempre'], ['leitura', 'Leitura na data da vistoria', 'sempre'],
     ['classificacao', 'Classificação', 'sempre'], ['situacao', 'Situação', 'sempre']];
+  // Reunião 29/09: Classificação e Situação são escolha (não texto livre).
+  // Classificação por tipo (o Paulo vai confirmar a lista da concessionária).
+  const MED_CLASSIF = {
+    energia: ['Monofásico', 'Bifásico', 'Trifásico'],
+    agua: ['Individual', 'Coletivo', 'Cavalete'],
+    gas: ['Individual', 'Coletivo', 'Encanado', 'Botijão (P13)', 'Botijão (P45)'],
+  };
+  // Situação: suspenso = sem cobrança, com relógio; cortado = sem relógio.
+  const MED_SITUACAO = ['Ativo', 'Inativo', 'Cortado', 'Suspenso'];
 
   /* -------------------- tipos de vistoria e escalas -------------------- */
   // Normaliza o tipo gravado na vistoria (aceita os nomes antigos).
@@ -1960,15 +2006,20 @@ const App = (() => {
           ${campo('im-vmail', 'E-mail do vistoriador', editando ? v.vistoriadorEmail : (v.vistoriadorEmail || meu.email || ''), 'text')}
           ${blocoRepresentante('locador', 'Representante do locador(a) na vistoria', repAusente.locador, v.repLocador)}
           ${blocoRepresentante('locataria', 'Representante do locatário(a) na vistoria', repAusente.locataria, v.repLocatario)}
-          ${campo('im-cidade', 'Cidade (fecho do documento)', v.cidadeAssinatura, 'text', 'Ex.: Valinhos')}
+          <div class="row">
+            ${campo('im-cidade', 'Cidade (fecho do documento)', v.cidadeAssinatura, 'text', 'Ex.: Valinhos')}
+            ${campo('im-datafecho', 'Data do fecho (assinaturas)', v.dataAssinatura, 'date')}
+          </div>
+          <p class="muted" style="margin:-4px 0 8px">A data do fecho aparece na frase final do termo. Em branco, usa a data da vistoria.</p>
           ${campoArea('im-obs', 'Observações', v.observacoes, 3, 'Texto livre que aparece no resumo do termo')}
         </section>
 
         ${ANEXOS_IMOVEL.map(([chave, tit, ajuda, icone]) => `
-        <section class="bloco"><h3>${tit}</h3>
+        <section class="bloco dropzone" data-img-drop="${chave}"><h3>${tit}</h3>
           ${imgs[chave] ? `<div class="planta-prev"><img src="${imgs[chave]}"><button type="button" class="btn btn-danger-ghost btn-sm" data-img-del="${chave}">Remover</button></div>`
                         : `<p class="muted">${ajuda}</p>`}
           <input type="file" data-img-inp="${chave}" accept="image/*" hidden>
+          <p class="muted" style="font-size:.8rem;margin:2px 0 6px">Dica: clique para escolher, ou <b>cole (Ctrl+V)</b> / <b>arraste</b> a imagem aqui.</p>
           <button type="button" class="btn btn-ghost btn-block" data-img-add="${chave}">${icone} ${imgs[chave] ? 'Trocar imagem' : 'Anexar imagem'}</button>
           ${chave === 'plantaBaixa' ? `<button type="button" class="btn btn-ghost btn-block" data-croqui="1">✏️ Desenhar croqui</button>` : ''}
         </section>`).join('')}
@@ -2009,12 +2060,23 @@ const App = (() => {
     root().querySelectorAll('[data-img-del]').forEach((b) => {
       b.onclick = () => { capturar(); imgs[b.dataset.imgDel] = null; render(); };
     });
+    // Colar (Ctrl+V) / arrastar imagem nos anexos (reunião 29/09).
+    root().querySelectorAll('[data-img-drop]').forEach((zona) => {
+      ligarColarArrastar(zona, async (files) => {
+        const img = Array.from(files).find((f) => /^image\//.test(f.type));
+        if (!img) return;
+        capturar(); toast('Processando imagem...');
+        try { const urls = await ImageUtil.comprimirVarios([img]); imgs[zona.dataset.imgDrop] = urls[0]; render(); }
+        catch (err) { toast('Erro ao processar imagem'); }
+      });
+    });
     const croq = root().querySelector('[data-croqui]');
     if (croq) croq.onclick = () => { capturar(); abrirCroqui((dataURL) => { imgs.plantaBaixa = dataURL; render(); }); };
 
     document.getElementById('im-salvar').onclick = async () => {
       const campos = capturar();
-      if (!campos.endereco) return toast('Informe o endereço');
+      // Reunião: permite iniciar/salvar como rascunho — endereço pode vir depois.
+      if (!campos.endereco) toast('Dica: você pode preencher o endereço depois');
       if (editando) { if (travadoAviso()) return; Object.assign(atual, campos); await persistir(); toast('Cabeçalho atualizado'); return nav('/v/' + atual.id); }
       const nova = {
         id: uid(), modo: 'imovel', empresaId: empresaAlvoId(), ...campos, status: 'em_andamento',
@@ -2064,7 +2126,7 @@ const App = (() => {
         vistoriador: g('im-vist'), vistoriadorTel: g('im-vtel'), vistoriadorCel: g('im-vcel'), vistoriadorEmail: g('im-vmail'),
         repLocador: repAusente.locador ? 'ausente' : g('im-replocador'),
         repLocatario: repAusente.locataria ? 'ausente' : g('im-replocataria'),
-        cidadeAssinatura: g('im-cidade'), observacoes: g('im-obs'),
+        cidadeAssinatura: g('im-cidade'), dataAssinatura: g('im-datafecho'), observacoes: g('im-obs'),
         fotoCapa: imgs.fotoCapa, mapaImagem: imgs.mapaImagem, plantaBaixa: imgs.plantaBaixa,
         empreendimento: g('im-codigo') || g('im-end'), cliente: g('im-locataria'), mesAnoRef: mesAnoDe(dataV),
       };
@@ -2438,8 +2500,8 @@ const App = (() => {
         <section class="bloco"><h3>Fotos (${fotos.length}/${MAX_FOTOS_ITEM})</h3>
           <p class="muted">Saem lado a lado no relatório, com o mesmo código. Toque numa foto para avaliá-la.</p>
           ${blocosFoto || '<p class="muted center">Sem foto.</p>'}
-          <input type="file" id="im-inp" accept="image/*" capture="environment" multiple hidden>
-          ${fotos.length < MAX_FOTOS_ITEM ? '<button type="button" class="btn btn-foto btn-block btn-lg" id="im-addfoto">📷 Adicionar foto</button>' : '<p class="muted center">Limite de 5 fotos atingido.</p>'}
+          <input type="file" id="im-inp" accept="image/*" multiple hidden>
+          ${fotos.length < MAX_FOTOS_ITEM ? '<div class="row" style="gap:8px"><button type="button" class="btn btn-foto btn-lg" style="flex:1" id="im-addfoto">📷 Câmera</button><button type="button" class="btn btn-ghost btn-lg" style="flex:1" id="im-galfoto">🖼️ Galeria</button></div>' : '<p class="muted center">Limite de 5 fotos atingido.</p>'}
         </section>
 
         <div class="acoes-fixas">
@@ -2501,7 +2563,9 @@ const App = (() => {
 
       // --- fotos ---
       const add = document.getElementById('im-addfoto');
-      if (add) add.onclick = () => document.getElementById('im-inp').click();
+      if (add) add.onclick = () => { const inp = document.getElementById('im-inp'); inp.setAttribute('capture', 'environment'); inp.click(); };
+      const galBtn = document.getElementById('im-galfoto');
+      if (galBtn) galBtn.onclick = () => { const inp = document.getElementById('im-inp'); inp.removeAttribute('capture'); inp.click(); }; // galeria
       document.getElementById('im-inp').onchange = async (e) => {
         if (!e.target.files.length) return;
         capturar(); toast('Processando foto...');
@@ -2561,20 +2625,37 @@ const App = (() => {
 
     const render = () => {
       const linhasChaves = chaves.map((c, i) => `
-        <div class="chave-row">
-          <input class="chave-qtd" data-ch-qtd="${i}" value="${esc(c.quantidade || '')}" inputmode="numeric" placeholder="1">
-          <input class="chave-desc" data-ch-desc="${i}" value="${esc(c.descricao || '')}" placeholder="Ex.: Chave do portão de entrada">
-          <button type="button" class="chave-del" data-ch-del="${i}">✕</button>
+        <div class="chave-bloco">
+          <div class="chave-row">
+            <input class="chave-qtd" data-ch-qtd="${i}" value="${esc(c.quantidade || '')}" inputmode="numeric" placeholder="1">
+            <input class="chave-desc" data-ch-desc="${i}" value="${esc(c.descricao || '')}" placeholder="Ex.: Chave do portão de entrada">
+            <button type="button" class="chave-del" data-ch-del="${i}">✕</button>
+          </div>
+          <div class="fotos-row">${(c.fotos || []).map((f, fi) => `<div class="foto-thumb"><img src="${f.url}"><button type="button" class="foto-del" data-ch-fdel="${i}:${fi}">✕</button></div>`).join('')}</div>
+          <input type="file" id="ch-${i}-foto-inp" accept="image/*" multiple hidden>
+          <div class="row" style="gap:8px">
+            <button type="button" class="btn btn-foto btn-sm" style="flex:1" data-ch-foto="cam:${i}">📷 Foto (opcional)</button>
+            <button type="button" class="btn btn-ghost btn-sm" style="flex:1" data-ch-foto="gal:${i}">🖼️ Galeria</button>
+          </div>
         </div>`).join('');
 
       const blocosMed = medidores.map((m, i) => {
         const priv = m.origem === 'privativo';
         const un = unidadeMedidor(m.tipo);
+        const optSel = (v0, arr) => {
+          const base = arr.slice();
+          if (v0 && !base.includes(v0)) base.unshift(v0); // preserva valor antigo (texto livre)
+          return [['', '— selecione —']].concat(base.map((o) => [o, o]));
+        };
         const campos = MEDIDOR_CAMPOS
           .filter(([, , escopo]) => escopo === 'sempre' || !priv) // AA1: privativo não abre concessionária/código
-          .map(([k, l]) => k === 'leitura'
-            ? campo('md-' + i + '-' + k, l + (un ? ' (' + un + ')' : ''), m[k] || '', 'text', 'Ex.: 12345' + (un ? ' ' + un : ''), 'inputmode="decimal"')
-            : campo('md-' + i + '-' + k, l, m[k] || '')).join('');
+          .map(([k, l]) => {
+            if (k === 'leitura') return campo('md-' + i + '-' + k, l + (un ? ' (' + un + ')' : ''), m[k] || '', 'text', 'Ex.: 12345' + (un ? ' ' + un : ''), 'inputmode="decimal"');
+            // Reunião: Classificação e Situação viram seletor (escolha cadastrada).
+            if (k === 'classificacao') return campoSel('md-' + i + '-' + k, l, m[k] || '', optSel(m[k], MED_CLASSIF[m.tipo] || []));
+            if (k === 'situacao') return campoSel('md-' + i + '-' + k, l, m[k] || '', optSel(m[k], MED_SITUACAO));
+            return campo('md-' + i + '-' + k, l, m[k] || '');
+          }).join('');
         return `
         <section class="bloco medidor-bloco">
           <div class="medidor-top">
@@ -2587,8 +2668,11 @@ const App = (() => {
           ${campos}
           <span class="field-label">Foto do medidor (número e leitura)</span>
           <div class="fotos-row">${(m.fotos || []).map((f, fi) => `<div class="foto-thumb"><img src="${f.url}"><button type="button" class="foto-del" data-md-fdel="${i}:${fi}">✕</button></div>`).join('') || '<span class="muted">Sem foto — recomendado registrar a leitura.</span>'}</div>
-          <input type="file" id="md-${i}-foto-inp" accept="image/*" capture="environment" multiple hidden>
-          <button type="button" class="btn btn-foto btn-block btn-sm" data-md-foto="${i}">📷 Foto do medidor</button>
+          <input type="file" id="md-${i}-foto-inp" accept="image/*" multiple hidden>
+          <div class="row" style="gap:8px">
+            <button type="button" class="btn btn-foto btn-sm" style="flex:1" data-md-foto="cam:${i}">📷 Câmera</button>
+            <button type="button" class="btn btn-ghost btn-sm" style="flex:1" data-md-foto="gal:${i}">🖼️ Galeria</button>
+          </div>
         </section>`;
       }).join('');
 
@@ -2632,8 +2716,32 @@ const App = (() => {
         });
       };
 
-      document.getElementById('ch-add').onclick = () => { capturar(); chaves.push({ id: uid(), quantidade: '1', descricao: '' }); render(); };
+      document.getElementById('ch-add').onclick = () => { capturar(); chaves.push({ id: uid(), quantidade: '1', descricao: '', fotos: [] }); render(); };
       root().querySelectorAll('[data-ch-del]').forEach((b) => (b.onclick = () => { capturar(); chaves.splice(Number(b.dataset.chDel), 1); render(); }));
+      // Foto (opcional) da chave — câmera x galeria (reunião 29/09).
+      root().querySelectorAll('[data-ch-foto]').forEach((b) => (b.onclick = () => {
+        const [modo, i] = b.dataset.chFoto.split(':');
+        const inp = document.getElementById('ch-' + i + '-foto-inp');
+        if (!inp) return;
+        if (modo === 'cam') inp.setAttribute('capture', 'environment'); else inp.removeAttribute('capture');
+        inp.click();
+      }));
+      chaves.forEach((c, i) => {
+        const inp = document.getElementById('ch-' + i + '-foto-inp');
+        if (inp) inp.onchange = async (e) => {
+          if (!e.target.files.length) return;
+          capturar(); toast('Processando foto...');
+          try { const urls = await ImageUtil.comprimirVarios(e.target.files); (c.fotos = c.fotos || []).push(...urls.map((u) => ({ id: uid(), url: u }))); render(); }
+          catch (err) { toast('Erro ao processar foto'); }
+          e.target.value = '';
+        };
+      });
+      root().querySelectorAll('[data-ch-fdel]').forEach((b) => (b.onclick = () => {
+        capturar();
+        const [ci, fi] = b.dataset.chFdel.split(':').map(Number);
+        if (chaves[ci] && chaves[ci].fotos) chaves[ci].fotos.splice(fi, 1);
+        render();
+      }));
       root().querySelectorAll('[data-md-add]').forEach((b) => (b.onclick = () => {
         capturar();
         medidores.push({ id: uid(), tipo: b.dataset.mdAdd, origem: 'concessionaria', concessionaria: '', codigo: '', instalacao: '', numero: '', leitura: '', classificacao: '', situacao: '', fotos: [] });
@@ -2648,8 +2756,14 @@ const App = (() => {
         const o = document.getElementById('md-' + i + '-origem');
         if (o) o.onchange = () => { capturar(); render(); };
       });
-      // Foto do medidor (evidência da leitura).
-      root().querySelectorAll('[data-md-foto]').forEach((b) => (b.onclick = () => document.getElementById('md-' + b.dataset.mdFoto + '-foto-inp').click()));
+      // Foto do medidor (evidência da leitura) — câmera x galeria (reunião 29/09).
+      root().querySelectorAll('[data-md-foto]').forEach((b) => (b.onclick = () => {
+        const [modo, i] = b.dataset.mdFoto.split(':');
+        const inp = document.getElementById('md-' + i + '-foto-inp');
+        if (!inp) return;
+        if (modo === 'cam') inp.setAttribute('capture', 'environment'); else inp.removeAttribute('capture');
+        inp.click();
+      }));
       medidores.forEach((m, i) => {
         const inp = document.getElementById('md-' + i + '-foto-inp');
         if (inp) inp.onchange = async (e) => {
@@ -2684,7 +2798,7 @@ const App = (() => {
   function telaAssinaturasImovel() {
     atual.assinaturas = atual.assinaturas || {};
     const a = atual.assinaturas;
-    const blocos = [['locadora', 'Locadora'], ['locataria', 'Locatária(o)'], ['vistoriador', 'Vistoriador'], ['testemunha1', 'Acompanhante 1'], ['testemunha2', 'Acompanhante 2']];
+    const blocos = [['locadora', 'Representante da Locadora'], ['locataria', 'Representante da Locatária'], ['vistoriador', 'Vistoriador'], ['testemunha1', 'Testemunha 1'], ['testemunha2', 'Testemunha 2']];
     root().innerHTML = `${barra('Assinaturas', `/v/${atual.id}`)}
       <main class="container">
         <p class="ciencia">${esc((typeof MODELO_VRI !== 'undefined' && MODELO_VRI.cienciaInLoco) || 'As partes declaram estar cientes e assinam o presente Termo de Vistoria.')}</p>
@@ -2695,7 +2809,7 @@ const App = (() => {
           return `
           <h3 class="section-title">${t}</h3>
           ${campo('as-' + k + '-nome', 'Nome', s.nome || padrao)}
-          ${campo('as-' + k + '-doc', 'CPF', s.documento, 'text', '000.000.000-00')}
+          ${campo('as-' + k + '-doc', k === 'locadora' ? 'CNPJ / CPF' : 'CPF', s.documento, 'text', k === 'locadora' ? '00.000.000/0000-00' : '000.000.000-00', 'data-doc="1" inputmode="numeric" maxlength="18"')}
           <span class="field-label">Assinatura</span>
           <div class="sign-wrap"><canvas id="cv-${k}" class="sign-canvas"></canvas></div>
           <button class="btn btn-ghost btn-sm" data-limpar="${k}">Limpar</button>
@@ -2704,6 +2818,7 @@ const App = (() => {
         <button class="btn btn-primary btn-block btn-lg" id="as-salvar">Salvar assinaturas</button>
       </main>`;
     bindBack();
+    ligarMascaraDoc(root()); // máscara CPF/CNPJ
     const pads = {};
     blocos.forEach(([k]) => { pads[k] = SignaturePad(document.getElementById('cv-' + k)); });
     root().querySelectorAll('[data-limpar]').forEach((b) => (b.onclick = () => pads[b.dataset.limpar].limpar()));
@@ -2802,21 +2917,43 @@ const App = (() => {
   function telaGaleriaImovel() {
     const num = numerarImovel(atual);
     const fotos = [];
+    // Fachada (foto de capa) entra na galeria.
+    if (atual.fotoCapa) fotos.push({ url: atual.fotoCapa, cod: '', amb: 'Fachada', item: '', desc: '', carimbo: '' });
     (atual.ambientes || []).forEach((amb) => (amb.itens || []).forEach((it) => {
       (it.fotos || []).forEach((f) => fotos.push({ url: f.url, cod: num.mapa[it.id] || '', amb: amb.nome, item: it.nome, desc: f.descricao || '', carimbo: carimboFoto(f) }));
     }));
+    // Fotos das chaves e dos medidores (relógios) também entram na galeria.
+    (atual.resumo && atual.resumo.chaves || []).forEach((c) => (c.fotos || []).forEach((f) => {
+      fotos.push({ url: f.url, cod: '', amb: 'Chave', item: c.descricao || '', desc: '', carimbo: '' });
+    }));
+    const rotMed = (t) => (MEDIDOR_TIPOS.find((x) => x[0] === t) || [, 'Medidor'])[1];
+    (atual.resumo && atual.resumo.medidores || []).forEach((m) => (m.fotos || []).forEach((f) => {
+      fotos.push({ url: f.url, cod: '', amb: 'Medidor de ' + rotMed(m.tipo), item: m.numero ? 'Nº ' + m.numero : '', desc: '', carimbo: carimboFoto(f) });
+    }));
     const marca = marcaDaguaSVG();
-    const cards = fotos.map((f) => `
+    const cards = fotos.map((f, i) => `
       <figure class="galeria-item">
-        <div class="galeria-foto"><img src="${f.url}" alt=""><span class="galeria-marca" style="background-image:url('${marca}')"></span></div>
+        <div class="galeria-foto" data-galabrir="${i}"><img src="${f.url}" alt=""><span class="galeria-marca" style="background-image:url('${marca}')"></span></div>
         <figcaption>${esc([f.cod, f.amb, f.item].filter(Boolean).join(' · '))}${f.desc ? '<br><span class="muted">' + esc(f.desc) + '</span>' : ''}${f.carimbo ? '<br><span class="muted foto-carimbo">' + esc(f.carimbo) + '</span>' : ''}</figcaption>
       </figure>`).join('');
     root().innerHTML = `${barra('Galeria de fotos', `/v/${atual.id}`)}
       <main class="container">
-        <p class="muted">${fotos.length} foto(s) desta vistoria, com marca d'água do sistema.</p>
+        <p class="muted">${fotos.length} foto(s) desta vistoria, com marca d'água do sistema. Toque para ampliar.</p>
         ${fotos.length ? `<div class="galeria-grid">${cards}</div>` : '<p class="muted center">Nenhuma foto ainda.</p>'}
       </main>`;
     bindBack();
+    root().querySelectorAll('[data-galabrir]').forEach((el) => {
+      el.onclick = () => { const f = fotos[Number(el.dataset.galabrir)]; if (f) abrirFotoCheia(f.url, [f.cod, f.amb, f.item].filter(Boolean).join(' · ')); };
+    });
+  }
+
+  // Lightbox: ver a foto em tela cheia (reunião 29/09).
+  function abrirFotoCheia(url, legenda) {
+    const back = document.createElement('div');
+    back.className = 'lightbox-back';
+    back.innerHTML = `<div class="lightbox-inner"><img src="${url}" alt="">${legenda ? `<div class="lightbox-cap">${esc(legenda)}</div>` : ''}<button type="button" class="lightbox-fechar" aria-label="Fechar">✕</button></div>`;
+    back.onclick = (e) => { if (e.target === back || e.target.classList.contains('lightbox-fechar')) back.remove(); };
+    document.body.appendChild(back);
   }
 
   async function gerarPDFImovel() {

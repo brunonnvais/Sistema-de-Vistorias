@@ -447,6 +447,17 @@ section.card { margin-bottom: 14px; }
 .chave-row { display: grid; grid-template-columns: 70px 1fr 40px; gap: 8px; margin-bottom: 8px; }
 .chave-row input { min-height: 44px; padding: 8px 10px; }
 .chave-qtd { text-align: center; }
+.dropzone.drop-ativo { outline: 2px dashed var(--azul2, #1C4F9A); outline-offset: -4px; background: #eef3fb; }
+.chave-bloco { border: 1px solid var(--linha); border-radius: 10px; padding: 10px; margin-bottom: 10px; background: #fafbfc; }
+.chave-bloco .chave-row { margin-bottom: 6px; }
+
+/* ------------------------- lightbox (ampliar foto) ------------------------- */
+.galeria-foto[data-galabrir] { cursor: zoom-in; }
+.lightbox-back { position: fixed; inset: 0; z-index: 9999; background: rgba(0,0,0,.86); display: flex; align-items: center; justify-content: center; padding: 16px; overflow: auto; }
+.lightbox-inner { position: relative; max-width: 96vw; text-align: center; }
+.lightbox-inner img { max-width: 96vw; max-height: 88vh; height: auto; border-radius: 8px; display: block; margin: 0 auto; }
+.lightbox-cap { color: #fff; font-size: .85rem; margin-top: 10px; }
+.lightbox-fechar { position: fixed; top: 12px; right: 14px; width: 44px; height: 44px; border-radius: 50%; border: none; background: rgba(255,255,255,.15); color: #fff; font-size: 1.3rem; cursor: pointer; }
 .chave-del {
   min-height: 44px; border: 1.5px solid var(--linha); border-radius: 10px;
   background: #fff; color: #dc2626; font-size: 1rem; cursor: pointer; padding: 0;
