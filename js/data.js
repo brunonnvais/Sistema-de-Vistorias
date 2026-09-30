@@ -401,7 +401,7 @@ const MODELO_VRI = {
       // Texto exatamente como no modelo aprovado — não normalizar a redação.
       valores: [
         { nome: 'NOVO', chave: 'Novo', cor: '#16a34a', desc: 'nunca foi utilizado (primeiro uso) / se grau de risco >> MÍNIMO' },
-        { nome: 'BOM', chave: 'Bom', cor: '#22a06b', desc: 'apresenta pouco desgaste / se grau de risco >> MÉDIO' },
+        { nome: 'BOM', chave: 'Bom', cor: '#2563eb', desc: 'apresenta pouco desgaste / se grau de risco >> MÉDIO' },
         { nome: 'REGULAR', chave: 'Regular', cor: '#d97706', desc: 'apresenta sinais de desgastes aparentes >> eliminar' },
         { nome: 'RUIM', chave: 'Ruim', cor: '#dc2626', desc: 'apresenta grandes sinais de deterioração >> CRÍTICO' },
       ],
@@ -456,7 +456,7 @@ const MODELO_VRI = {
 
   tituloFotografico: 'RELATÓRIO FOTOGRÁFICO',
   subtituloFotografico: 'VISTORIA',
-  tituloChaves: 'Chave do imóvel',
+  tituloChaves: 'Chaves, medidores de energia, água e gás',
   colunasChaves: ['Quantidade de chave', 'Local da chave'],
 
   tituloNaoConformidades: 'RESUMO DE NÃO CONFORMIDADES',

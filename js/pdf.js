@@ -1569,7 +1569,7 @@ const PDFLaudo = (() => {
     doc.splitTextToSize(tipoInfo.titulo, LARG).forEach((ln) => { doc.text(ln, A4.w / 2, y + 6, { align: 'center' }); y += 9; });
     y += 2;
     if (capaImg) {
-      const { w, h } = imagemAjustada(capaImg, LARG - 40, 78);
+      const { w, h } = imagemAjustada(capaImg, LARG, 108); // reunião 29/09: foto da capa maior
       garantir(h + 6);
       try { doc.addImage(capaImg.data, capaImg.fmt, M + (LARG - w) / 2, y, w, h, undefined, 'FAST'); } catch (e) {}
       y += h + 6;
@@ -1583,9 +1583,9 @@ const PDFLaudo = (() => {
     linhaRotulo('DATA DA VISTORIA', periodo());
     y += 6;
 
-    /* ============ OBJETIVO ============ */
-    /* A NOTA DE CONFIDENCIALIDADE foi movida para o FIM do documento
-     * (logo antes dos rodapés) — decisão da reunião. */
+    /* ============ OBJETIVO (pág. 2 em diante) ============ */
+    // Reunião 29/09: a partir do Objetivo, começa na página 2.
+    novaPagina();
     secao((MOD && MOD.tituloObjetivo) || 'OBJETIVO DA VISTORIA');
     paragrafo(tipoInfo.objetivo, 10.5, 5.6);
     y += 2;
@@ -1639,6 +1639,17 @@ const PDFLaudo = (() => {
       y += 7;
     });
 
+    /* ---- NOTA DE CONFIDENCIALIDADE (após os Sistemas Construtivos, pág. 2) ---- */
+    // Reunião 29/09: a nota vem logo depois dos sistemas construtivos.
+    {
+      const notaConfidP2 = (MOD && MOD.confidencialidade) || [];
+      if (notaConfidP2.length) {
+        y += 2;
+        secao((MOD && MOD.tituloConfidencialidade) || 'NOTA DE CONFIDENCIALIDADE', 11);
+        notaConfidP2.forEach((t) => paragrafo(t, 9.5, 5));
+      }
+    }
+
     /* ====== [1] QUEBRA · RESUMO DA VISTORIA / IMÓVEL / CONTRATO ====== */
     novaPagina();
     secao((MOD && MOD.tituloResumo) || 'RESUMO DA VISTORIA, DO IMÓVEL, DA ÁREA LOCADA E DO CONTRATO', 12);
@@ -1656,10 +1667,9 @@ const PDFLaudo = (() => {
       return (v.vistoriador || '') + (partes.length ? ' (' + partes.join(' / ') + ')' : '');
     };
     [
+      ['Locadora', v.locadora],
       ['Locatária(o)', v.locataria],
       ['Fiador(a)', (v.fiadora || '').trim() || 'Não se aplica'],
-      ['Acompanhante 1', testem('testemunha1')],
-      ['Acompanhante 2', testem('testemunha2')],
       ['Início do Contrato', fmt(v.contratoInicio)],
       ['Final do Contrato', fmt(v.contratoFim)],
       ['Imóvel', v.codigoImovel],
@@ -1738,9 +1748,7 @@ const PDFLaudo = (() => {
     ((MOD && MOD.tituloFotografico) || 'RELATÓRIO FOTOGRÁFICO').split(' ').forEach((palavra) => {
       doc.text(palavra, M, y + 7); y += 10;
     });
-    doc.setFontSize(14);
-    doc.text((MOD && MOD.subtituloFotografico) || 'VISTORIA', M, y + 5); y += 8;
-    doc.text(usados.join(' · '), M, y + 5); y += 12;
+    y += 6; // "Vistoria – <Sistema>" foi movido para o início dos itens
 
     /* --- chaves --- */
     doc.setFont('helvetica', 'bold'); doc.setFontSize(11); doc.setTextColor(...COR.preto);
@@ -1753,6 +1761,26 @@ const PDFLaudo = (() => {
         ? chaves.map((c) => [{ t: c.quantidade || '1', align: 'center' }, c.descricao || ''])
         : [[{ t: 'N/A', align: 'center' }, 'N/A (Não Aplicável)']],
       { fonte: 9 });
+
+    // Fotos (opcionais) das chaves, logo abaixo da tabela.
+    for (const c of chaves) {
+      const frCh = [];
+      for (const f of (c.fotos || [])) { const r = await rast(f); if (r) frCh.push(r); }
+      if (!frCh.length) continue;
+      doc.setFont('helvetica', 'normal'); doc.setFontSize(8); doc.setTextColor(...COR.cinzaMed);
+      garantir(5); doc.text('Chave: ' + (c.descricao || ''), M, y + 3); y += 5;
+      const fw = 42, fh = 32, gap = 4; let fx = M;
+      garantir(fh + 4);
+      frCh.forEach((img) => {
+        if (fx + fw > M + LARG) { y += fh + 3; fx = M; garantir(fh + 3); }
+        const rt = img.h ? img.w / img.h : 1.33; let iw = fw, ih = iw / rt; if (ih > fh) { ih = fh; iw = ih * rt; }
+        doc.setFillColor(...COR.cinzaClaro); doc.rect(fx, y, fw, fh, 'F');
+        try { doc.addImage(img.data, img.fmt, fx + (fw - iw) / 2, y + (fh - ih) / 2, iw, ih, undefined, 'FAST'); } catch (e) {}
+        doc.setDrawColor(...COR.cinzaClaro); doc.setLineWidth(0.2); doc.rect(fx, y, fw, fh, 'S');
+        fx += fw + gap;
+      });
+      y += fh + 5;
+    }
 
     /* --- medidores (AA1 / AA2 / AA3) --- */
     const medidores = (v.resumo && v.resumo.medidores) || [];
@@ -1790,7 +1818,7 @@ const PDFLaudo = (() => {
         // Fotos do medidor logo abaixo da tabela.
         const fr = (m && medFoto[m.id]) || [];
         if (fr.length) {
-          const fw = 42, fh = 32, gap = 4;
+          const fw = 56, fh = 42, gap = 5; // reunião: fotos dos relógios maiores
           let fx = M;
           garantir(fh + 4);
           fr.forEach((img) => {
@@ -1829,9 +1857,20 @@ const PDFLaudo = (() => {
         doc.text(rot, cx, yy + 4);
         cx += doc.getTextWidth(rot) + 3;
       }
-      doc.setTextColor(...(nc ? COR.vermelho : COR.verde));
-      const conf = nc ? 'NÃO CONFORME' + (aval.responsavel ? ' (' + aval.responsavel + ')' : '') : 'CONFORME';
-      doc.text(doc.splitTextToSize(conf, Math.max(larg - (cx - x) - 2, 10))[0], cx, yy + 4);
+      // Reunião: "CONFORME/NÃO CONFORME" em letra PRETA sobre fundo verde/vermelho
+      // (grifado), para não confundir com a escala NOVO/BOM (que pinta a letra).
+      const palavra = nc ? 'NÃO CONFORME' : 'CONFORME';
+      doc.setFont('helvetica', 'bold'); doc.setFontSize(7.5);
+      const wp = doc.getTextWidth(palavra);
+      doc.setFillColor(...(nc ? COR.vermelho : COR.verde));
+      doc.rect(cx - 0.8, yy + 0.6, wp + 1.6, 4.4, 'F');
+      doc.setTextColor(...COR.preto);
+      doc.text(palavra, cx, yy + 4);
+      cx += wp + 2.5;
+      if (nc && aval.responsavel) {
+        doc.setFont('helvetica', 'normal'); doc.setTextColor(...COR.preto);
+        doc.text(doc.splitTextToSize('(' + aval.responsavel + ')', Math.max(larg - (cx - x) - 2, 8))[0], cx, yy + 4);
+      }
     }
 
     function tituloItem(it) {
@@ -1846,7 +1885,7 @@ const PDFLaudo = (() => {
       doc.setFont('helvetica', 'bold'); doc.setFontSize(8);
       const tit = doc.splitTextToSize(tituloItem(it), larg - 4);
       const colW = (larg - (n - 1) * 3) / n;
-      const fotoH = Math.min(colW * 0.75, 62);
+      const fotoH = Math.min(colW * 0.75, 66); // reunião: encher melhor a página (~6 fotos/pág)
       doc.setFont('helvetica', 'normal'); doc.setFontSize(7);
       // altura da maior legenda entre as fotos da linha
       let hLegenda = 0;
@@ -1859,7 +1898,7 @@ const PDFLaudo = (() => {
       });
       // observação do item entra abaixo das fotos quando há mais de uma
       doc.setFontSize(7.5);
-      const obs = (fotos.length > 1 && it.descricao) ? doc.splitTextToSize('Observação: ' + it.descricao, larg - 4).slice(0, MAX_DESC) : [];
+      const obs = (fotos.length >= 1 && it.descricao) ? doc.splitTextToSize('Observação: ' + it.descricao, larg - 4).slice(0, MAX_DESC) : [];
       const hTit = tit.length * 3.9 + 3;
       const temAntes = fotos.some((f) => f.antes);
       return { tit, hTit, n, colW, fotoH, hLegenda, obs, larg, temAntes,
@@ -1923,6 +1962,12 @@ const PDFLaudo = (() => {
       }
     }
 
+    // Reunião: a vistoria (itens) começa em página nova, com o rótulo "Vistoria – <Sistema>".
+    novaPagina();
+    doc.setFont('helvetica', 'bold'); doc.setFontSize(16); doc.setTextColor(...COR.preto);
+    doc.text((MOD && MOD.subtituloFotografico ? capital(MOD.subtituloFotografico) : 'Vistoria') + ' – ' + usados.map(capital).join(' · '), M, y + 6);
+    y += 14;
+
     // Itens com até 1 foto vão 2 por linha; com 2+ fotos ocupam a linha toda.
     const fila = todosItens.slice();
     while (fila.length) {
@@ -1947,11 +1992,10 @@ const PDFLaudo = (() => {
     }
 
     /* ============ RESUMO DE NÃO CONFORMIDADES ============ */
-    garantir(60);
-    y += 4;
+    novaPagina(); // reunião: começa em página nova (por tópico)
     secao((MOD && MOD.tituloNaoConformidades) || 'RESUMO DE NÃO CONFORMIDADES', 13);
     doc.setFont('helvetica', 'normal'); doc.setFontSize(10); doc.setTextColor(...COR.preto);
-    garantir(6); doc.text('Total itens avaliados = ' + st.total, M, y + 3); y += 6;
+    garantir(6); doc.text('Total de registros avaliados = ' + st.total, M, y + 3); y += 6;
     garantir(6);
     doc.text('CONFORME = ' + st.conforme + ' (' + pc(st.conforme) + '%) / NÃO CONFORME = ' + st.naoConforme + ' (' + pc(st.naoConforme) + '%)', M, y + 3);
     y += 6;
@@ -1973,8 +2017,11 @@ const PDFLaudo = (() => {
       // Uma linha por UNIDADE avaliada (foto), como conta o resumo estatístico.
       const ncs = unidades.filter((u) => (u.amb.sistema || 'GERAL') === sistema && u.conformidade === 'NaoConforme');
       garantir(24);
-      doc.setFont('helvetica', 'bold'); doc.setFontSize(10.5); doc.setTextColor(...COR.preto);
-      doc.text('Sistema ' + sistema, M, y + 4); y += 8;
+      // Só rotula "Sistema X" quando há mais de um sistema (Valinhos = só GERAL).
+      if (usados.length > 1) {
+        doc.setFont('helvetica', 'bold'); doc.setFontSize(10.5); doc.setTextColor(...COR.preto);
+        doc.text('Sistema ' + sistema, M, y + 4); y += 8;
+      }
       if (!ncs.length) { paragrafo('Nenhuma não conformidade registrada neste sistema.', 9.5, 5, COR.cinza); return; }
       tabela(colsNC, ncs.map((u) => [
         { t: num.mapa[u.it.id] || '' },
@@ -2005,58 +2052,69 @@ const PDFLaudo = (() => {
     if (MOD && MOD.clausulaContrato) paragrafo(sub(MOD.clausulaContrato), 10, 5.3);
     if (MOD && MOD.clausulaVias) paragrafo(sub(MOD.clausulaVias), 10, 5.3);
 
-    // Fecho "Cidade, data." removido a pedido da reunião — as assinaturas
-    // seguem direto após as cláusulas.
-    y += 6;
+    // Fecho "Cidade, data." (reunião 29/09: aparece na página de assinaturas).
+    (function fecho() {
+      const meses = ['janeiro', 'fevereiro', 'março', 'abril', 'maio', 'junho', 'julho', 'agosto', 'setembro', 'outubro', 'novembro', 'dezembro'];
+      const cidade = (v.cidadeAssinatura || '').trim()
+        || (v.endereco || '').split(',').slice(-1)[0].replace(/^[\s\d.\-–—]+/, '').trim()
+        || 'XXXXXXX';
+      let dtxt = 'xx de xxxxx de xxxx';
+      const base = v.dataAssinatura || v.dataVistoriaFim || v.dataVistoria;
+      if (base) { const d = new Date(base + 'T00:00:00'); if (!isNaN(d)) dtxt = d.getDate() + ' de ' + meses[d.getMonth()] + ' de ' + d.getFullYear(); }
+      y += 6; garantir(10);
+      doc.setFont('helvetica', 'normal'); doc.setFontSize(10.5); doc.setTextColor(...COR.preto);
+      doc.text(cidade + ', ' + dtxt + '.', M, y + 4); y += 14;
+    })();
 
-    // Campos de assinatura: PARTES à esquerda, ACOMPANHANTES à direita.
+    // Campos de assinatura: PARTES à esquerda (Representantes + Vistoriador),
+    // TESTEMUNHAS à direita. Reunião 29/09.
     const colW = (LARG - 12) / 2;
     const partes = [
-      { ass: a.locadora, nome: (a.locadora && a.locadora.nome) || v.locadora, papel: 'Locadora' },
-      { ass: a.locataria, nome: (a.locataria && a.locataria.nome) || v.locataria, papel: 'Locatária(o)' },
+      { ass: a.locadora, nome: (a.locadora && a.locadora.nome) || '', papel: 'Representante da Locadora' },
+      { ass: a.locataria, nome: (a.locataria && a.locataria.nome) || '', papel: 'Representante da Locatária' },
+      { ass: a.vistoriador, nome: (a.vistoriador && a.vistoriador.nome) || v.vistoriador || '', papel: 'Vistoriador' },
     ];
     const testemunhas = [
-      { ass: a.testemunha1, papel: 'Acompanhante 1' },
-      { ass: a.testemunha2, papel: 'Acompanhante 2' },
+      { ass: a.testemunha1, papel: 'Testemunha 1' },
+      { ass: a.testemunha2, papel: 'Testemunha 2' },
     ];
     const nLinhas = Math.max(partes.length, testemunhas.length);
-    garantir(10 + nLinhas * 40);
     doc.setFont('helvetica', 'bold'); doc.setFontSize(10); doc.setTextColor(...COR.preto);
+    garantir(10);
     doc.text('PARTES:', M, y + 4);
-    doc.text('ACOMPANHANTES:', M + colW + 12, y + 4);
+    doc.text('TESTEMUNHAS:', M + colW + 12, y + 4);
     y += 10;
 
-    // Parte: NOME em caixa alta e o papel abaixo.
+    // Desenha a assinatura in loco (se houver) acima da linha.
+    const desenharAssinatura = (ass, x, yy) => {
+      if (ass && ass.imagemAssinatura) { try { doc.addImage(ass.imagemAssinatura, 'PNG', x + 2, yy, 62, 20); } catch (e) {} }
+    };
+    // Parte: NOME em caixa alta e o papel abaixo (+ CPF se houver).
     const drawParte = (x, yy, p) => {
       const ass = p.ass || {};
-      // Assinaturas finais ficam SEMPRE em branco no laudo (a assinatura
-      // acontece à mão / em outra plataforma). A imagem in loco não é impressa.
+      desenharAssinatura(ass, x, yy);
       doc.setDrawColor(...COR.preto); doc.setLineWidth(0.4); doc.line(x, yy + 23, x + colW, yy + 23);
       doc.setFont('helvetica', 'bold'); doc.setFontSize(9); doc.setTextColor(...COR.preto);
       if (p.nome) doc.text(doc.splitTextToSize(String(p.nome).toUpperCase(), colW)[0], x, yy + 28);
       doc.setFont('helvetica', 'normal'); doc.setFontSize(9);
-      doc.text(p.papel, x, yy + 32.5);
+      doc.text(p.papel + (ass.documento ? '  ·  CPF: ' + ass.documento : ''), x, yy + 32.5);
     };
-    // Acompanhante: "Nome:" e "CPF:" como no modelo (linha em branco para assinar).
+    // Testemunha: "Nome:" e "CPF:" como no modelo.
     const drawTestemunha = (x, yy, t) => {
       const ass = t.ass || {};
+      desenharAssinatura(ass, x, yy);
       doc.setDrawColor(...COR.preto); doc.setLineWidth(0.4); doc.line(x, yy + 23, x + colW, yy + 23);
-      doc.setFont('helvetica', 'normal'); doc.setFontSize(9); doc.setTextColor(...COR.preto);
-      doc.text('Nome: ' + (ass.nome || ''), x, yy + 28);
-      doc.text('CPF: ' + (ass.documento || ''), x, yy + 32.5);
+      doc.setFont('helvetica', 'bold'); doc.setFontSize(9); doc.setTextColor(...COR.preto);
+      doc.text(t.papel, x, yy + 27);
+      doc.setFont('helvetica', 'normal'); doc.setFontSize(9);
+      doc.text('Nome: ' + (ass.nome || ''), x, yy + 31);
+      doc.text('CPF: ' + (ass.documento || ''), x, yy + 35);
     };
     for (let i = 0; i < nLinhas; i++) {
+      garantir(40);
       if (partes[i]) drawParte(M, y, partes[i]);
       if (testemunhas[i]) drawTestemunha(M + colW + 12, y, testemunhas[i]);
       y += 40;
-    }
-
-    /* ---- NOTA DE CONFIDENCIALIDADE (no fim do documento) ---- */
-    const notaConfid = (MOD && MOD.confidencialidade) || [];
-    if (notaConfid.length) {
-      y += 4;
-      secao((MOD && MOD.tituloConfidencialidade) || 'NOTA DE CONFIDENCIALIDADE');
-      notaConfid.forEach((t) => paragrafo(t, 9.5, 5));
     }
 
     /* ---- rodapés ---- */
