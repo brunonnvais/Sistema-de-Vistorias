@@ -1612,12 +1612,21 @@ const App = (() => {
     ['numero', 'Nº do medidor', 'sempre'], ['leitura', 'Leitura na data da vistoria', 'sempre'],
     ['classificacao', 'Classificação', 'sempre'], ['situacao', 'Situação', 'sempre']];
   // Reunião 29/09: Classificação e Situação são escolha (não texto livre).
-  // Classificação por tipo (o Paulo vai confirmar a lista da concessionária).
+  // Energia depende da origem: concessionária (CPFL) × medidor interno. Lista do Paulo.
   const MED_CLASSIF = {
-    energia: ['Monofásico', 'Bifásico', 'Trifásico'],
+    energia_concessionaria: [
+      'B1 Residencial - Monofásico', 'B1 Residencial - Bifásico', 'B1 Residencial - Trifásico',
+      'B2 Rural - Monofásico', 'B2 Rural - Bifásico', 'B2 Rural - Trifásico',
+      'B3 Comercial - Monofásico', 'B3 Comercial - Bifásico', 'B3 Comercial - Trifásico',
+    ],
+    energia_privativo: ['Monofásico', 'Bifásico', 'Trifásico'],
     agua: ['Individual', 'Coletivo', 'Cavalete'],
     gas: ['Individual', 'Coletivo', 'Encanado', 'Botijão (P13)', 'Botijão (P45)'],
   };
+  function medClassifOpts(m) {
+    if (m.tipo === 'energia') return MED_CLASSIF[m.origem === 'privativo' ? 'energia_privativo' : 'energia_concessionaria'];
+    return MED_CLASSIF[m.tipo] || [];
+  }
   // Situação: suspenso = sem cobrança, com relógio; cortado = sem relógio.
   const MED_SITUACAO = ['Ativo', 'Inativo', 'Cortado', 'Suspenso'];
 
@@ -2690,7 +2699,7 @@ const App = (() => {
           .map(([k, l]) => {
             if (k === 'leitura') return campo('md-' + i + '-' + k, l + (un ? ' (' + un + ')' : ''), m[k] || '', 'text', 'Ex.: 12345' + (un ? ' ' + un : ''), 'inputmode="decimal"');
             // Reunião: Classificação e Situação viram seletor (escolha cadastrada).
-            if (k === 'classificacao') return campoSel('md-' + i + '-' + k, l, m[k] || '', optSel(m[k], MED_CLASSIF[m.tipo] || []));
+            if (k === 'classificacao') return campoSel('md-' + i + '-' + k, l, m[k] || '', optSel(m[k], medClassifOpts(m)));
             if (k === 'situacao') return campoSel('md-' + i + '-' + k, l, m[k] || '', optSel(m[k], MED_SITUACAO));
             return campo('md-' + i + '-' + k, l, m[k] || '');
           }).join('');
