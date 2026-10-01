@@ -107,7 +107,9 @@
       "Bash(git revert *)",
       "Bash(git stash *)",
       "Bash(python -c \"import json;json.load\\(open\\('.claude/settings.json'\\)\\);print\\('JSON valido'\\)\")",
-      "Bash(node --check js/auth.js)"
+      "Bash(node --check js/auth.js)",
+      "Bash(node tools/importar-vistoria.mjs *)",
+      "Bash(node tools/migrar.mjs *)"
     ],
     "additionalDirectories": [
       "\\tmp"
