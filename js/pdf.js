@@ -2035,9 +2035,37 @@ const PDFLaudo = (() => {
     });
 
     /* ====== [3] QUEBRA · ASSINATURAS IN LOCO ====== */
+    // Os rabiscos feitos na hora (dedo) ficam TODOS aqui. A página de cláusulas
+    // (campos para DocuSign / assinatura física) fica em branco.
     novaPagina();
     secao((MOD && MOD.tituloAssinaturas) || 'ASSINATURAS IN LOCO', 14);
     paragrafo((MOD && MOD.cienciaInLoco) || '', 10.5, 5.6);
+    (function assinaturasInLoco() {
+      const inloco = [
+        { ass: a.locadora, papel: 'Representante da Locadora' },
+        { ass: a.locataria, papel: 'Representante da Locatária' },
+        { ass: a.vistoriador, papel: 'Vistoriador', nome: (a.vistoriador && a.vistoriador.nome) || v.vistoriador },
+        { ass: a.testemunha1, papel: 'Testemunha 1' },
+        { ass: a.testemunha2, papel: 'Testemunha 2' },
+      ].filter((p) => p.ass && p.ass.imagemAssinatura);
+      if (!inloco.length) { paragrafo('Sem assinatura in loco registrada nesta vistoria.', 10, 5.2, COR.cinza); return; }
+      y += 4;
+      const colIL = (LARG - 12) / 2;
+      for (let i = 0; i < inloco.length; i += 2) {
+        garantir(38);
+        [inloco[i], inloco[i + 1]].forEach((p, c) => {
+          if (!p) return;
+          const x = M + c * (colIL + 12); const ass = p.ass || {};
+          try { doc.addImage(ass.imagemAssinatura, 'PNG', x + 2, y, 60, 20); } catch (e) {}
+          doc.setDrawColor(...COR.preto); doc.setLineWidth(0.4); doc.line(x, y + 23, x + colIL, y + 23);
+          doc.setFont('helvetica', 'bold'); doc.setFontSize(9); doc.setTextColor(...COR.preto);
+          doc.text(doc.splitTextToSize(String(p.nome || ass.nome || p.papel), colIL)[0], x, y + 27.5);
+          doc.setFont('helvetica', 'normal'); doc.setFontSize(8.5);
+          doc.text(p.papel + (ass.documento ? '  ·  CPF: ' + ass.documento : ''), x, y + 31.5);
+        });
+        y += 38;
+      }
+    })();
 
     /* ====== [4] QUEBRA · CLÁUSULAS + CAMPOS DE ASSINATURA ====== */
     novaPagina();
@@ -2085,14 +2113,11 @@ const PDFLaudo = (() => {
     doc.text('TESTEMUNHAS:', M + colW + 12, y + 4);
     y += 10;
 
-    // Desenha a assinatura in loco (se houver) acima da linha.
-    const desenharAssinatura = (ass, x, yy) => {
-      if (ass && ass.imagemAssinatura) { try { doc.addImage(ass.imagemAssinatura, 'PNG', x + 2, yy, 62, 20); } catch (e) {} }
-    };
+    // Página de assinatura final: linhas EM BRANCO (assinatura no DocuSign /
+    // física). Os rabiscos in loco ficam na página "Assinaturas in loco".
     // Parte: NOME em caixa alta e o papel abaixo (+ CPF se houver).
     const drawParte = (x, yy, p) => {
       const ass = p.ass || {};
-      desenharAssinatura(ass, x, yy);
       doc.setDrawColor(...COR.preto); doc.setLineWidth(0.4); doc.line(x, yy + 23, x + colW, yy + 23);
       doc.setFont('helvetica', 'bold'); doc.setFontSize(9); doc.setTextColor(...COR.preto);
       if (p.nome) doc.text(doc.splitTextToSize(String(p.nome).toUpperCase(), colW)[0], x, yy + 28);
@@ -2102,7 +2127,6 @@ const PDFLaudo = (() => {
     // Testemunha: "Nome:" e "CPF:" como no modelo.
     const drawTestemunha = (x, yy, t) => {
       const ass = t.ass || {};
-      desenharAssinatura(ass, x, yy);
       doc.setDrawColor(...COR.preto); doc.setLineWidth(0.4); doc.line(x, yy + 23, x + colW, yy + 23);
       doc.setFont('helvetica', 'bold'); doc.setFontSize(9); doc.setTextColor(...COR.preto);
       doc.text(t.papel, x, yy + 27);
