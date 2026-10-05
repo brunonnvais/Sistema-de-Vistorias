@@ -44,10 +44,14 @@ const Sync = (() => {
   // Envia uma vistoria à nuvem (não bloqueia a UI). Marca pendente em caso de falha.
   async function push(v) {
     if (!Auth.atual()) return { ok: false };
+    const linha = paraLinha(v);
     try {
-      const { error } = await sb().from('vistorias').upsert(paraLinha(v), { onConflict: 'id' });
+      const { error } = await sb().from('vistorias').upsert(linha, { onConflict: 'id' });
       if (error) throw error;
       marcarOk(v.id);
+      // Marca localmente o carimbo que acabamos de enviar, para o roteador NÃO
+      // rebaixar de volta o próprio upload (evita baixar megabytes entre telas).
+      try { v._cloudAt = linha.atualizado_em; await DB.salvar(v); } catch (e) {}
       return { ok: true };
     } catch (e) {
       marcarPendente(v.id);
@@ -136,5 +140,5 @@ const Sync = (() => {
     return data || null;
   }
 
-  return { push, sincronizarPendentes, temPendentes, estaPendente, listarTodas, listarMinhas, obter, obterMeta, excluirNuvem, listarCorretivasEmpresa };
+  return { push, marcarPendente, sincronizarPendentes, temPendentes, estaPendente, listarTodas, listarMinhas, obter, obterMeta, excluirNuvem, listarCorretivasEmpresa };
 })();

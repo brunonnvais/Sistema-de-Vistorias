@@ -4,9 +4,10 @@
  * ========================================================================= */
 
 const App = (() => {
-  const APP_VERSION = 'v90'; // marcador de versão (aparece no rodapé da home)
+  const APP_VERSION = 'v91'; // marcador de versão (aparece no rodapé da home)
   const root = () => document.getElementById('app');
   let atual = null; // vistoria carregada em memória
+  const _ultCloudCheck = {}; // último check da nuvem por vistoria (desempenho)
 
   /* ---- contexto multiempresa (dono da plataforma "entra" numa empresa) ---- */
   let empresaAtiva = null; // { id, nome, logo }
@@ -277,11 +278,26 @@ const App = (() => {
     return st;
   }
 
+  // Upload coalescido: grava local na hora e sobe à nuvem UMA vez depois de ~3s
+  // sem novas gravações (antes subia o objeto inteiro a cada toque = travava).
+  let _pushTimer = null;
+  let _pushId = null;
+  function agendarPush(v) {
+    if (!v) return;
+    _pushId = v.id;
+    try { Sync.marcarPendente(v.id); } catch (e) {} // rede de segurança (reenvio automático)
+    if (_pushTimer) clearTimeout(_pushTimer);
+    _pushTimer = setTimeout(() => {
+      _pushTimer = null;
+      const alvo = (atual && atual.id === _pushId) ? atual : null;
+      if (alvo) { try { Sync.push(alvo); } catch (e) {} }
+      else { try { Sync.sincronizarPendentes(); } catch (e) {} }
+    }, 3000);
+  }
   async function persistir() {
     if (atual) {
       await DB.salvar(atual);
-      // Envia à nuvem em segundo plano (offline-first: não bloqueia a UI).
-      try { Sync.push(atual); } catch (e) {}
+      agendarPush(atual); // offline-first: UI não espera a nuvem
     }
   }
 
@@ -389,12 +405,15 @@ const App = (() => {
 
     if (partes[0] === 'v') {
       const id = partes[1];
-      atual = await DB.obter(id);
-      // Atualiza a partir da NUVEM quando online e sem edição local pendente.
-      // Sem isso, uma cópia antiga no aparelho "gruda" (ex.: fotos/itens que
-      // chegaram depois não apareciam). Para não rebaixar megabytes toda vez,
-      // compara o carimbo de atualização e só baixa o objeto completo se mudou.
-      if (navigator.onLine && !Sync.estaPendente(id)) {
+      // Desempenho: navegando DENTRO da mesma vistoria, mantém o objeto em
+      // memória (não relê os megabytes do banco nem bate na nuvem a cada tela).
+      const mesmo = atual && atual.id === id;
+      if (!mesmo) atual = await DB.obter(id);
+      // Atualiza a partir da NUVEM só ao ABRIR a vistoria (ou a cada 60s), e
+      // sem rebaixar o próprio upload (compara o carimbo). Sem isso, uma cópia
+      // antiga "gruda" (fotos/itens que chegaram de outro aparelho).
+      const agora = Date.now();
+      if (navigator.onLine && !Sync.estaPendente(id) && (!mesmo || agora - (_ultCloudCheck[id] || 0) > 60000)) {
         try {
           const meta = await Sync.obterMeta(id);
           const carimbo = meta && meta.atualizado_em;
@@ -402,6 +421,7 @@ const App = (() => {
             const nuvem = await Sync.obter(id);
             if (nuvem) { nuvem._cloudAt = carimbo || null; atual = nuvem; await DB.salvar(nuvem); }
           }
+          _ultCloudCheck[id] = agora;
         } catch (e) {}
       }
       if (!atual) {
