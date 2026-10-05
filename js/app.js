@@ -4,7 +4,7 @@
  * ========================================================================= */
 
 const App = (() => {
-  const APP_VERSION = 'v89'; // marcador de versão (aparece no rodapé da home)
+  const APP_VERSION = 'v90'; // marcador de versão (aparece no rodapé da home)
   const root = () => document.getElementById('app');
   let atual = null; // vistoria carregada em memória
 
@@ -1584,12 +1584,14 @@ const App = (() => {
       <p class="muted">Desenhe as áreas e escreva os nomes (Sala 1, Cozinha...). As fotos referenciam esses ambientes.</p>
       <div class="croqui-wrap"><canvas id="cv-croqui" class="croqui-canvas"></canvas></div>
       <div class="modal-acoes">
+        <button class="btn btn-ghost btn-sm" data-c="desfazer">↶ Desfazer</button>
         <button class="btn btn-ghost btn-sm" data-c="limpar">Limpar</button>
         <button class="btn btn-ghost" data-c="cancel">Cancelar</button>
         <button class="btn btn-primary" data-c="ok">Usar croqui</button>
       </div>`);
     const canvas = back.querySelector('#cv-croqui');
     const pad = SignaturePad(canvas);
+    back.querySelector('[data-c="desfazer"]').onclick = () => pad.desfazer();
     back.querySelector('[data-c="limpar"]').onclick = () => pad.limpar();
     back.querySelector('[data-c="cancel"]').onclick = () => _fecharModal(back);
     back.querySelector('[data-c="ok"]').onclick = () => {
@@ -2433,8 +2435,10 @@ const App = (() => {
     root().innerHTML = `${barra(amb.nome, `/v/${atual.id}/amb`)}
       <main class="container">
         ${opcoesSis.length > 1 ? campoSel('amb-sistema', 'Sistema construtivo', amb.sistema || opcoesSis[0], opcoesSis) : ''}
+        ${amb.duplicadoDe ? '<p class="muted" style="background:#fff7e6;border:1px solid #f0c674;border-radius:8px;padding:8px">⚠️ Ambiente duplicado — revise os itens e tire as fotos (as fotos não são copiadas).</p>' : ''}
         <div class="hub-actions" style="margin-top:4px">
           <button class="btn btn-ghost btn-sm" id="amb-ren">Renomear</button>
+          <button class="btn btn-ghost btn-sm" id="amb-dup">Duplicar</button>
           <button class="btn btn-danger-ghost btn-sm" id="amb-del">Excluir ambiente</button>
         </div>
         <button class="btn btn-primary btn-block btn-lg" data-go="/v/${atual.id}/amb/${ambId}/item">+ Novo item</button>
@@ -2449,6 +2453,22 @@ const App = (() => {
       const n = await pedirTexto('Nome do ambiente:', { titulo: 'Renomear', valor: amb.nome });
       if (!n) return;
       amb.nome = n; await persistir(); telaAmbiente(ambId);
+    };
+    // Duplicar ambiente com os itens (SEM as fotos), p/ ambientes parecidos (#2).
+    document.getElementById('amb-dup').onclick = async () => {
+      if (travadoAviso && travadoAviso()) return;
+      const nome = await pedirTexto('Nome do novo ambiente:', { titulo: 'Duplicar ambiente', valor: amb.nome + ' (cópia)' });
+      if (!nome) return;
+      const novo = {
+        id: uid(), nome, sistema: amb.sistema, duplicadoDe: amb.nome,
+        itens: (amb.itens || []).map((it) => ({ ...JSON.parse(JSON.stringify(it)), id: uid(), fotos: [] })),
+      };
+      atual.ambientes = atual.ambientes || [];
+      const idx = atual.ambientes.findIndex((a) => a.id === ambId);
+      atual.ambientes.splice(idx + 1, 0, novo);
+      await persistir();
+      toast('Ambiente duplicado (sem as fotos)');
+      nav('/v/' + atual.id + '/amb/' + novo.id);
     };
     document.getElementById('amb-del').onclick = async () => {
       if (!(await confirmar('Excluir este ambiente e seus itens?', { titulo: 'Excluir ambiente', okLabel: 'Excluir', perigo: true }))) return;
@@ -2642,18 +2662,23 @@ const App = (() => {
         await persistir(); nav('/v/' + atual.id + '/amb/' + ambId);
       };
 
-      document.getElementById('im-salvar-item').onclick = async () => {
+      document.getElementById('im-salvar-item').onclick = async (ev) => {
         if (travadoAviso()) return;
+        const btn = ev.currentTarget;
+        if (btn.dataset.salvando === '1') return; // evita duplo toque (duplicidade) — #5
         capturar();
         if (!it.nome) return toast('Informe o item');
         // Responsabilidade é obrigatória sempre que houver não conformidade.
         if (it.conformidade === 'NaoConforme' && !it.responsavel) return toast('Escolha a responsabilidade da não conformidade');
         const semResp = (it.fotos || []).find((f) => (f.conformidade || it.conformidade) === 'NaoConforme' && !(f.responsavel || it.responsavel));
         if (semResp) { aberta = semResp.id; render(); return toast('Escolha a responsabilidade da foto não conforme'); }
+        // Feedback imediato: trava o botão e mostra "Salvando..." enquanto grava.
+        btn.dataset.salvando = '1'; btn.disabled = true; btn.textContent = 'Salvando...';
         amb.itens = amb.itens || [];
         const idx = amb.itens.findIndex((i) => i.id === it.id);
         if (idx >= 0) amb.itens[idx] = it; else amb.itens.push(it);
-        await persistir(); toast('Item salvo'); nav('/v/' + atual.id + '/amb/' + ambId);
+        try { await persistir(); } catch (e) { btn.dataset.salvando = ''; btn.disabled = false; btn.textContent = 'Salvar'; return toast('Erro ao salvar'); }
+        toast('Item salvo'); nav('/v/' + atual.id + '/amb/' + ambId);
       };
     };
     render();
@@ -2868,7 +2893,11 @@ const App = (() => {
           ${campo('as-' + k + '-doc', k === 'locadora' ? 'CNPJ / CPF' : 'CPF', s.documento || padraoDoc, 'text', k === 'locadora' ? '00.000.000/0000-00' : '000.000.000-00', 'data-doc="1" inputmode="numeric" maxlength="18"')}
           <span class="field-label">Assinatura</span>
           <div class="sign-wrap"><canvas id="cv-${k}" class="sign-canvas"></canvas></div>
-          <button class="btn btn-ghost btn-sm" data-limpar="${k}">Limpar</button>
+          <div class="row" style="gap:8px">
+            <button class="btn btn-ghost btn-sm" data-desfazer="${k}">↶ Desfazer</button>
+            <button class="btn btn-ghost btn-sm" data-limpar="${k}">Limpar</button>
+            ${s.imagemAssinatura ? `<button class="btn btn-danger-ghost btn-sm" data-remover="${k}">Remover assinatura salva</button>` : ''}
+          </div>
           ${s.imagemAssinatura ? `<div class="sign-prev"><span class="muted">Salva:</span><img src="${s.imagemAssinatura}"></div>` : ''}`;
         }).join('')}
         <button class="btn btn-primary btn-block btn-lg" id="as-salvar">Salvar assinaturas</button>
@@ -2877,7 +2906,18 @@ const App = (() => {
     ligarMascaraDoc(root()); // máscara CPF/CNPJ
     const pads = {};
     blocos.forEach(([k]) => { pads[k] = SignaturePad(document.getElementById('cv-' + k)); });
+    root().querySelectorAll('[data-desfazer]').forEach((b) => (b.onclick = () => pads[b.dataset.desfazer].desfazer()));
     root().querySelectorAll('[data-limpar]').forEach((b) => (b.onclick = () => pads[b.dataset.limpar].limpar()));
+    // Remover a assinatura já salva (enquanto o termo está em conferência).
+    root().querySelectorAll('[data-remover]').forEach((b) => (b.onclick = async () => {
+      if (travadoAviso()) return;
+      const k = b.dataset.remover;
+      if (!(await confirmar('Remover a assinatura salva de "' + (blocos.find((x) => x[0] === k) || [, k])[1] + '"?', { titulo: 'Remover assinatura', okLabel: 'Remover', perigo: true }))) return;
+      const prev = a[k] || {};
+      a[k] = { nome: prev.nome || '', documento: prev.documento || '', imagemAssinatura: null, dataHora: null };
+      await persistir();
+      telaAssinaturasImovel();
+    }));
     document.getElementById('as-salvar').onclick = async () => {
       if (travadoAviso()) return;
       const agora = new Date().toISOString();

@@ -8,6 +8,7 @@ function SignaturePad(canvas) {
   let desenhando = false;
   let temTraco = false;
   let ultimo = null;
+  const historico = []; // snapshots p/ desfazer (undo)
 
   function ajustarResolucao() {
     const ratio = window.devicePixelRatio || 1;
@@ -29,6 +30,8 @@ function SignaturePad(canvas) {
 
   function inicio(e) {
     e.preventDefault();
+    // Guarda o estado ANTES deste traço, para permitir desfazer.
+    try { historico.push(ctx.getImageData(0, 0, canvas.width, canvas.height)); if (historico.length > 40) historico.shift(); } catch (_) {}
     desenhando = true;
     ultimo = pos(e);
   }
@@ -62,8 +65,17 @@ function SignaturePad(canvas) {
   return {
     limpar() {
       ctx.clearRect(0, 0, canvas.width, canvas.height);
+      historico.length = 0;
       temTraco = false;
     },
+    // Desfaz o último traço (restaura o snapshot anterior).
+    desfazer() {
+      if (!historico.length) return;
+      const snap = historico.pop();
+      try { ctx.putImageData(snap, 0, 0); } catch (_) {}
+      temTraco = historico.length > 0;
+    },
+    get podeDesfazer() { return historico.length > 0; },
     get vazio() {
       return !temTraco;
     },
