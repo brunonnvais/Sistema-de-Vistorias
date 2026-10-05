@@ -55,6 +55,27 @@
     $('gal-grid').querySelectorAll('[data-i]').forEach((el) => {
       el.onclick = () => { const f = fotos[Number(el.dataset.i)]; if (f) abrirFoto(f.url, marca); };
     });
+
+    // Vídeos (com marca d'água sobreposta no player) e áudios.
+    const videos = Array.isArray(g.videos) ? g.videos : [];
+    $('gal-videos').innerHTML = videos.length
+      ? '<h2 class="section-title">Vídeos</h2>' + videos.map((v) => `
+        <figure class="galeria-item" style="margin-bottom:14px">
+          <div style="position:relative;border-radius:10px;overflow:hidden;background:#000">
+            <video src="${esc(v.url)}" controls playsinline preload="metadata" style="width:100%;display:block"></video>
+            <span class="galeria-marca" style="background-image:url('${marca}');pointer-events:none"></span>
+          </div>
+          ${v.legenda ? `<figcaption>${esc(v.legenda)}</figcaption>` : ''}
+        </figure>`).join('')
+      : '';
+    const audios = Array.isArray(g.audios) ? g.audios : [];
+    $('gal-audios').innerHTML = audios.length
+      ? '<h2 class="section-title">Áudios</h2>' + audios.map((a) => `
+        <figure class="galeria-item" style="margin-bottom:10px">
+          <audio src="${esc(a.url)}" controls preload="none" style="width:100%"></audio>
+          ${a.legenda ? `<figcaption>${esc(a.legenda)}</figcaption>` : ''}
+        </figure>`).join('')
+      : '';
   }
 
   async function entrar() {
