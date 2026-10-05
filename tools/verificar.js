@@ -97,7 +97,7 @@ global.supabase = { createClient: () => ({
   from() { const resp = Promise.resolve({ data: [], error: null }); const q = { select() { return q; }, eq() { return q; }, order() { return q; }, single: () => Promise.resolve({ data: null }), upsert() { return q; }, insert() { return q; }, update() { return q; }, then: resp.then.bind(resp) }; return q; },
   functions: { invoke: async () => ({ data: null }) } }) };
 
-for (const f of ['js/data.js', 'js/logo.js', 'js/supabase-config.js', 'js/auth.js', 'js/db.js', 'js/sync.js', 'js/os.js', 'js/image.js', 'js/signature.js', 'js/seed.js', 'vendor/jspdf.umd.min.js', 'js/pdf.js', 'js/app.js']) {
+for (const f of ['js/data.js', 'js/logo.js', 'js/supabase-config.js', 'js/auth.js', 'js/db.js', 'js/sync.js', 'js/os.js', 'js/image.js', 'js/signature.js', 'js/seed.js', 'js/grid.js', 'vendor/jspdf.umd.min.js', 'js/pdf.js', 'js/app.js']) {
   try { vm.runInThisContext(fs.readFileSync(path.join(RAIZ, f), 'utf8'), { filename: f }); } catch (e) { ok('carregar ' + f, false, e.message); }
 }
 
@@ -123,7 +123,7 @@ async function renderiza(nome, hash, papel, permissoes, modo, precisa) {
   // VRI (imóvel) — home de vistorias agora em /vistorias
   await renderiza('home de vistorias VRI', '#/vistorias', 'admin', {}, 'imovel', /Minhas vistorias|Nova vistoria/);
   await renderiza('nova vistoria VRI', '#/nova', 'admin', {}, 'imovel', /Nova vistoria de imóvel|Tipo de vistoria/);
-  await renderiza('painel de OS', '#/os', 'admin', {}, 'imovel', /Ordens de Serviço/);
+  await renderiza('painel de OS', '#/os', 'admin', {}, 'imovel', /gf-table|Código/);
   await renderiza('abrir OS', '#/os/nova', 'admin', {}, 'imovel', /Abrir OS|Identificação/);
   await renderiza('especialidades (gestor)', '#/os/especialidades', 'admin', {}, 'imovel', /Especialidades/);
   await renderiza('config do termo', '#/config-termo', 'admin', {}, 'imovel', /Configuração do termo/);

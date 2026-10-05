@@ -183,6 +183,38 @@ input:focus, textarea:focus { outline: none; border-color: var(--azul2); }
   font-size: .75rem; cursor: pointer; line-height: 1;
 }
 
+/* ------------------- grade com filtro por coluna (GridFiltravel) ------------------- */
+.gf-wrap { overflow-x: auto; -webkit-overflow-scrolling: touch; border: 1px solid var(--linha, #e2e8f0); border-radius: 10px; }
+.gf-table { border-collapse: collapse; width: 100%; font-size: .86rem; background: #fff; }
+.gf-th {
+  position: sticky; top: 0; z-index: 2; background: var(--azul, #0f2850); color: #fff;
+  text-align: left; white-space: nowrap; padding: 0; border-right: 1px solid rgba(255,255,255,.12);
+}
+.gf-th:last-child { border-right: 0; }
+.gf-lbl { background: none; border: 0; color: #fff; font-weight: 700; font-size: .84rem; cursor: pointer; padding: 10px 6px 10px 10px; }
+.gf-seta { font-size: .7rem; opacity: .9; }
+.gf-funil { background: rgba(255,255,255,.12); border: 0; color: #fff; cursor: pointer; font-size: .62rem; padding: 6px 8px; margin: 4px 6px 4px 0; border-radius: 6px; vertical-align: middle; }
+.gf-funil.gf-ativo { background: var(--ciano, #1B8CBB); color: #fff; }
+.gf-td { padding: 9px 10px; border-top: 1px solid var(--linha, #e2e8f0); white-space: nowrap; max-width: 320px; overflow: hidden; text-overflow: ellipsis; }
+.gf-center { text-align: center; }
+.gf-tr { cursor: pointer; }
+.gf-tr:nth-child(even) .gf-td { background: #f8fafc; }
+.gf-tr:hover .gf-td { background: #eef3fb; }
+.gf-vazio { padding: 18px; text-align: center; color: var(--muted, #64748b); }
+.gf-rodape { font-size: .75rem; padding: 6px 2px; }
+
+.gf-pop {
+  position: absolute; z-index: 9999; min-width: 220px; max-width: 320px; max-height: 60vh; overflow: auto;
+  background: #fff; border: 1px solid var(--linha, #e2e8f0); border-radius: 10px; box-shadow: 0 10px 30px rgba(0,0,0,.18); padding: 8px;
+}
+.gf-pop-input { width: 100%; min-height: 40px; padding: 8px 10px; border: 1.5px solid var(--linha, #e2e8f0); border-radius: 8px; font-size: .95rem; }
+.gf-pop-lista { display: flex; flex-direction: column; gap: 2px; }
+.gf-opt { display: flex; align-items: center; gap: 8px; padding: 7px 6px; border-radius: 6px; cursor: pointer; font-size: .88rem; }
+.gf-opt:hover { background: #f1f5f9; }
+.gf-opt input { width: 18px; height: 18px; }
+.gf-pop-acoes { display: flex; justify-content: flex-end; gap: 10px; padding: 8px 4px 2px; border-top: 1px solid var(--linha, #e2e8f0); margin-top: 6px; }
+.gf-pop-acoes button { background: none; border: 0; color: var(--azul2, #1C4F9A); font-weight: 600; cursor: pointer; font-size: .85rem; }
+
 /* matriz no form */
 .matriz-sel { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 10px; }
 .ms-label { display: block; font-size: .8rem; font-weight: 700; color: var(--muted); margin-bottom: 6px; }

@@ -4,7 +4,7 @@
  * ========================================================================= */
 
 const App = (() => {
-  const APP_VERSION = 'v96'; // marcador de versão (aparece no rodapé da home)
+  const APP_VERSION = 'v97'; // marcador de versão (aparece no rodapé da home)
   const root = () => document.getElementById('app');
   let atual = null; // vistoria carregada em memória
   const _ultCloudCheck = {}; // último check da nuvem por vistoria (desempenho)
@@ -3766,12 +3766,27 @@ const App = (() => {
           <div><b>${lista.filter((o) => o.status === 'concluida').length}</b><span>concluídas</span></div>
         </div>
         <h2 class="section-title">${gestor ? 'Todas as OS' : (podeOS('abrir_os') ? 'OS' : 'Minhas OS')} (${lista.length})</h2>
-        ${lista.length > 4 ? barraBusca('busca-os', 'Buscar por código, imóvel, executor...', [{ label: 'Abertas', valor: 'aberta' }, { label: 'Em execução', valor: 'em_execucao' }, { label: 'Concluídas', valor: 'concluida' }]) : ''}
-        ${lista.length ? lista.map(cartao).join('') : '<p class="muted center">Nenhuma OS ainda.</p>'}
+        <div id="os-grid"></div>
       </main>`;
     bindGo();
     bindBack();
-    wireBusca('busca-os', '.os-card');
+    const prioLabel = (o) => o.prioridade ? (OS_PRIORIDADE.find((x) => x[0] === o.prioridade) || [, o.prioridade])[1] : '—';
+    GridFiltravel.montar(document.getElementById('os-grid'), {
+      rows: lista,
+      onRow: (o) => nav('/os/' + o.id),
+      rowClass: (o) => (alerta(o) ? 'os-alerta' : ''),
+      vazio: 'Nenhuma OS com esses filtros.',
+      cols: [
+        { key: 'codigo', label: 'Código', tipo: 'texto', get: (o) => o.codigo || '(rascunho)' },
+        { key: 'imovel', label: 'Imóvel', tipo: 'texto', get: (o) => o.imovel || o.endereco || '—' },
+        { key: 'status', label: 'Status', tipo: 'selecao', get: (o) => osStatusLabel(o.status),
+          render: (o) => `<span class="tag" style="--c:${osStatusCor(o.status)}">${esc(osStatusLabel(o.status))}</span>` },
+        { key: 'executor', label: 'Executor', tipo: 'selecao', get: (o) => (o.executorId ? osNome(o.executorId) : '—') },
+        { key: 'prioridade', label: 'Prioridade', tipo: 'selecao', get: prioLabel, align: 'center' },
+        { key: 'inicio', label: 'Início', tipo: 'data', get: (o) => o.previsaoInicio || '', render: (o) => esc(o.previsaoInicio ? fmtData(o.previsaoInicio) : '—') },
+        { key: 'especialidades', label: 'Especialidades', tipo: 'texto', get: (o) => (o.especialidades || []).join(', ') },
+      ],
+    });
   }
 
   async function telaOSDetalhe(id) {
