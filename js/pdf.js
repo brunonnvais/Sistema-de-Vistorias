@@ -1650,6 +1650,17 @@ const PDFLaudo = (() => {
       }
     }
 
+    // Acesso à galeria de fotos (e vídeos) na web, pelos signatários (pág. 2).
+    if (helpers && helpers.galeriaWebUrl) {
+      y += 2;
+      secao('GALERIA DE FOTOS (ACESSO ONLINE)', 11);
+      paragrafo('As fotos (e, quando houver, os vídeos) desta vistoria podem ser consultadas em definição original na internet pelos signatários. Acesse o endereço abaixo e informe o seu CPF/CNPJ (o mesmo usado na assinatura deste termo).', 9.5, 5);
+      doc.setFont('helvetica', 'bold'); doc.setFontSize(9.5); doc.setTextColor(...COR.azulClaro);
+      garantir(7);
+      doc.textWithLink(helpers.galeriaWebUrl, M, y + 4, { url: helpers.galeriaWebUrl });
+      y += 9;
+    }
+
     /* ====== [1] QUEBRA · RESUMO DA VISTORIA / IMÓVEL / CONTRATO ====== */
     novaPagina();
     secao((MOD && MOD.tituloResumo) || 'RESUMO DA VISTORIA, DO IMÓVEL, DA ÁREA LOCADA E DO CONTRATO', 12);

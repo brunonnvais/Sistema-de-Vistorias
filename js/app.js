@@ -4,7 +4,7 @@
  * ========================================================================= */
 
 const App = (() => {
-  const APP_VERSION = 'v93'; // marcador de versão (aparece no rodapé da home)
+  const APP_VERSION = 'v94'; // marcador de versão (aparece no rodapé da home)
   const root = () => document.getElementById('app');
   let atual = null; // vistoria carregada em memória
   const _ultCloudCheck = {}; // último check da nuvem por vistoria (desempenho)
@@ -3242,6 +3242,53 @@ const App = (() => {
     document.body.appendChild(back);
   }
 
+  // Fotos da vistoria no formato da galeria web: [{url, legenda}].
+  function coletarFotosGaleria(v) {
+    const num = numerarImovel(v);
+    const out = [];
+    if (v.fotoCapa) out.push({ url: v.fotoCapa, legenda: 'Fachada' });
+    (v.ambientes || []).forEach((amb) => (amb.itens || []).forEach((it) => {
+      (it.fotos || []).forEach((f) => out.push({ url: f.url, legenda: [num.mapa[it.id] || '', amb.nome, it.nome].filter(Boolean).join(' · ') }));
+    }));
+    const rotMed = (t) => (MEDIDOR_TIPOS.find((x) => x[0] === t) || [, 'Medidor'])[1];
+    (v.resumo && v.resumo.chaves || []).forEach((c) => (c.fotos || []).forEach((f) => out.push({ url: f.url, legenda: 'Chave · ' + (c.descricao || '') })));
+    (v.resumo && v.resumo.medidores || []).forEach((m) => (m.fotos || []).forEach((f) => out.push({ url: f.url, legenda: 'Medidor de ' + rotMed(m.tipo) + (m.numero ? ' · Nº ' + m.numero : '') })));
+    return out;
+  }
+  // Documentos (só dígitos) dos signatários, p/ autorizar o acesso à galeria.
+  function coletarDocsSignatarios(v) {
+    const a = v.assinaturas || {};
+    const brutos = [
+      a.locadora && a.locadora.documento, a.locataria && a.locataria.documento,
+      a.vistoriador && a.vistoriador.documento, a.testemunha1 && a.testemunha1.documento,
+      a.testemunha2 && a.testemunha2.documento,
+      v.repLocadorObj && v.repLocadorObj.doc, v.repLocatarioObj && v.repLocatarioObj.doc,
+    ];
+    const set = {};
+    brutos.forEach((d) => { const s = String(d || '').replace(/\D/g, ''); if (s.length >= 11) set[s] = 1; });
+    return Object.keys(set);
+  }
+  // Publica/atualiza a galeria web (link por token + acesso por CPF/CNPJ do
+  // signatário). Retorna a URL pública, ou null se não der (offline/sem doc).
+  async function garantirGaleriaWeb() {
+    if (!atual || !navigator.onLine || !Auth.atual()) return null;
+    const docs = coletarDocsSignatarios(atual);
+    if (!docs.length) return null; // sem signatário com documento: não publica
+    try {
+      const token = atual.galeriaToken || ('g' + uid() + uid() + uid());
+      const row = {
+        id: token, vistoria_id: atual.id, empresa_id: empresaAlvoId(),
+        titulo: ('Vistoria ' + (atual.codigoImovel || atual.endereco || '')).trim(),
+        fotos: coletarFotosGaleria(atual), videos: [], docs,
+        criado_por: Auth.atual().id, atualizado_em: new Date().toISOString(),
+      };
+      const { error } = await Auth.client().from('galerias').upsert(row, { onConflict: 'id' });
+      if (error) throw error;
+      if (atual.galeriaToken !== token) { atual.galeriaToken = token; await persistir(); }
+      return (location.origin || '') + '/galeria.html#' + token;
+    } catch (e) { return null; }
+  }
+
   async function gerarPDFImovel() {
     if (typeof PDFLaudo.gerarImovel !== 'function') {
       return toast('PDF do Termo de Vistoria: em preparação (próxima etapa).');
@@ -3250,10 +3297,11 @@ const App = (() => {
     try {
       // Link da galeria: usa a origem atual do app (adapta a onde estiver hospedado).
       const galeriaUrl = (typeof location !== 'undefined' && location.origin ? location.origin + location.pathname : '') + '#/v/' + atual.id + '/galeria';
+      const galeriaWebUrl = await garantirGaleriaWeb(); // link público p/ signatários (pode ser null)
       await PDFLaudo.gerarImovel(atual, {
         ...brandingEmpresa(), numerarImovel, estatisticasImovel, unidadesImovel,
         infoTipo: infoTipo(atual), escala: escalaDe(atual), textoFinal: textoFinalDe(atual),
-        sistemas: sistemasDaVistoria(atual), galeriaUrl,
+        sistemas: sistemasDaVistoria(atual), galeriaUrl, galeriaWebUrl,
       });
     } catch (e) {
       console.error(e);

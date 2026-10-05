@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Galeria da Vistoria — VS Inspecta</title>
+  <link rel="stylesheet" href="css/styles.css">
+  <style>
+    .gal-wrap { max-width: 980px; margin: 0 auto; padding: 24px 16px 80px; }
+    .gal-head { display: flex; align-items: center; gap: 10px; margin-bottom: 18px; }
+    .gal-head b { color: var(--azul, #0f2850); font-size: 1.15rem; }
+    .gal-card { max-width: 420px; margin: 8vh auto 0; background: #fff; border: 1px solid var(--linha, #e2e8f0); border-radius: 14px; padding: 22px; box-shadow: 0 8px 30px rgba(0,0,0,.08); }
+    .gal-card h1 { font-size: 1.2rem; margin: 0 0 6px; }
+    .gal-card p { color: #64748b; font-size: .9rem; margin: 0 0 16px; }
+    .gal-card label { display: block; font-weight: 600; font-size: .85rem; margin-bottom: 6px; }
+    .gal-card input { width: 100%; min-height: 48px; padding: 10px 12px; border: 1.5px solid var(--linha, #e2e8f0); border-radius: 10px; font-size: 1rem; }
+    .gal-btn { width: 100%; min-height: 48px; margin-top: 14px; border: 0; border-radius: 10px; background: var(--azul, #0f2850); color: #fff; font-size: 1rem; font-weight: 600; cursor: pointer; }
+    .gal-erro { color: #dc2626; font-size: .85rem; margin-top: 10px; min-height: 1.1em; }
+    .gal-sub { color: #64748b; font-size: .85rem; margin: -6px 0 16px; }
+    .gal-hidden { display: none !important; }
+  </style>
+</head>
+<body>
+  <main class="gal-wrap">
+    <!-- login -->
+    <section id="gal-login" class="gal-card">
+      <div class="gal-head"><b>VS</b><span style="color:#1B8CBB;font-weight:700">INSPECTA</span></div>
+      <h1>Galeria da vistoria</h1>
+      <p>Acesso restrito aos signatários. Informe o seu <b>CPF</b> ou <b>CNPJ</b> (o mesmo usado na assinatura do termo).</p>
+      <label for="gal-doc">CPF / CNPJ</label>
+      <input id="gal-doc" inputmode="numeric" autocomplete="off" placeholder="000.000.000-00">
+      <button id="gal-entrar" class="gal-btn">Ver fotos</button>
+      <div id="gal-erro" class="gal-erro"></div>
+    </section>
+
+    <!-- galeria -->
+    <section id="gal-conteudo" class="gal-hidden">
+      <div class="gal-head"><b>VS</b><span style="color:#1B8CBB;font-weight:700">INSPECTA</span></div>
+      <h1 id="gal-titulo" style="font-size:1.1rem;margin:0 0 4px"></h1>
+      <p class="gal-sub" id="gal-contagem"></p>
+      <div class="galeria-grid" id="gal-grid"></div>
+    </section>
+  </main>
+
+  <script src="vendor/supabase.js"></script>
+  <script src="js/supabase-config.js"></script>
+  <script src="js/galeria.js"></script>
+</body>
+</html>
