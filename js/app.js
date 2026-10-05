@@ -4,7 +4,7 @@
  * ========================================================================= */
 
 const App = (() => {
-  const APP_VERSION = 'v92'; // marcador de versão (aparece no rodapé da home)
+  const APP_VERSION = 'v93'; // marcador de versão (aparece no rodapé da home)
   const root = () => document.getElementById('app');
   let atual = null; // vistoria carregada em memória
   const _ultCloudCheck = {}; // último check da nuvem por vistoria (desempenho)
@@ -2825,7 +2825,7 @@ const App = (() => {
             <input class="chave-desc" data-ch-desc="${i}" value="${esc(c.descricao || '')}" placeholder="Ex.: Chave do portão de entrada">
             <button type="button" class="chave-del" data-ch-del="${i}">✕</button>
           </div>
-          <div class="fotos-row">${(c.fotos || []).map((f, fi) => `<div class="foto-thumb"><img src="${f.url}"><button type="button" class="foto-del" data-ch-fdel="${i}:${fi}">✕</button></div>`).join('')}</div>
+          <div class="fotos-row">${(c.fotos || []).map((f, fi) => `<div class="foto-thumb"><img src="${f.url}"><button type="button" class="foto-edit" data-ch-fedit="${i}:${fi}">✏️</button><button type="button" class="foto-del" data-ch-fdel="${i}:${fi}">✕</button></div>`).join('')}</div>
           <input type="file" id="ch-${i}-foto-inp" accept="image/*" multiple hidden>
           <div class="row" style="gap:8px">
             <button type="button" class="btn btn-foto btn-sm" style="flex:1" data-ch-foto="cam:${i}">📷 Foto (opcional)</button>
@@ -2861,7 +2861,7 @@ const App = (() => {
           ${priv ? '<p class="muted" style="margin:-6px 0 12px">Medidor privativo: sem concessionária e sem código de cliente.</p>' : ''}
           ${campos}
           <span class="field-label">Foto do medidor (número e leitura)</span>
-          <div class="fotos-row">${(m.fotos || []).map((f, fi) => `<div class="foto-thumb"><img src="${f.url}"><button type="button" class="foto-del" data-md-fdel="${i}:${fi}">✕</button></div>`).join('') || '<span class="muted">Sem foto — recomendado registrar a leitura.</span>'}</div>
+          <div class="fotos-row">${(m.fotos || []).map((f, fi) => `<div class="foto-thumb"><img src="${f.url}"><button type="button" class="foto-edit" data-md-fedit="${i}:${fi}">✏️</button><button type="button" class="foto-del" data-md-fdel="${i}:${fi}">✕</button></div>`).join('') || '<span class="muted">Sem foto — recomendado registrar a leitura.</span>'}</div>
           <input type="file" id="md-${i}-foto-inp" accept="image/*" multiple hidden>
           <div class="row" style="gap:8px">
             <button type="button" class="btn btn-foto btn-sm" style="flex:1" data-md-foto="cam:${i}">📷 Câmera</button>
@@ -2936,6 +2936,12 @@ const App = (() => {
         if (chaves[ci] && chaves[ci].fotos) chaves[ci].fotos.splice(fi, 1);
         render();
       }));
+      root().querySelectorAll('[data-ch-fedit]').forEach((b) => (b.onclick = () => {
+        capturar();
+        const [ci, fi] = b.dataset.chFedit.split(':').map(Number);
+        const f = chaves[ci] && chaves[ci].fotos && chaves[ci].fotos[fi];
+        if (f) abrirEditorFoto(f.url, (u) => { f.url = u; render(); });
+      }));
       root().querySelectorAll('[data-md-add]').forEach((b) => (b.onclick = () => {
         capturar();
         medidores.push({ id: uid(), tipo: b.dataset.mdAdd, origem: 'concessionaria', concessionaria: '', codigo: '', instalacao: '', numero: '', leitura: '', classificacao: '', situacao: '', fotos: [] });
@@ -2973,6 +2979,12 @@ const App = (() => {
         const [mi, fi] = b.dataset.mdFdel.split(':').map(Number);
         if (medidores[mi] && medidores[mi].fotos) medidores[mi].fotos.splice(fi, 1);
         render();
+      }));
+      root().querySelectorAll('[data-md-fedit]').forEach((b) => (b.onclick = () => {
+        capturar();
+        const [mi, fi] = b.dataset.mdFedit.split(':').map(Number);
+        const f = medidores[mi] && medidores[mi].fotos && medidores[mi].fotos[fi];
+        if (f) abrirEditorFoto(f.url, (u) => { f.url = u; render(); });
       }));
 
       const gravarResumo = async () => {

@@ -177,6 +177,11 @@ input:focus, textarea:focus { outline: none; border-color: var(--azul2); }
   border-radius: 50%; background: var(--vermelho); color: #fff; border: 2px solid #fff;
   font-size: .8rem; cursor: pointer; line-height: 1;
 }
+.foto-edit {
+  position: absolute; top: -7px; left: -7px; width: 26px; height: 26px;
+  border-radius: 50%; background: var(--azul2, #1C4F9A); color: #fff; border: 2px solid #fff;
+  font-size: .75rem; cursor: pointer; line-height: 1;
+}
 
 /* matriz no form */
 .matriz-sel { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 10px; }
