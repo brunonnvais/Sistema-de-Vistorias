@@ -21,11 +21,21 @@
 
   function erro(m) { $('gal-erro').textContent = m || ''; }
 
-  // Lightbox simples (toque para ampliar).
-  function abrirFoto(url) {
+  // Marca d'água (SVG tileável) sobreposta às fotos — igual à galeria interna.
+  function marcaDagua(txt) {
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="320" height="180">`
+      + `<text x="0" y="100" transform="rotate(-30 160 90)" font-family="Arial, sans-serif" font-size="18" `
+      + `fill="rgba(255,255,255,0.5)" font-weight="bold">${esc(txt)}</text></svg>`;
+    return 'data:image/svg+xml;base64,' + btoa(unescape(encodeURIComponent(svg)));
+  }
+
+  // Lightbox simples (toque para ampliar) — com a marca d'água por cima.
+  function abrirFoto(url, marca) {
     const back = document.createElement('div');
     back.className = 'lightbox-back';
-    back.innerHTML = '<div class="lightbox-inner"><img src="' + url + '" alt=""><button type="button" class="lightbox-fechar" aria-label="Fechar">✕</button></div>';
+    back.innerHTML = '<div class="lightbox-inner"><span style="position:relative;display:inline-block">'
+      + '<img src="' + url + '" alt="">' + (marca ? '<span class="galeria-marca" style="position:absolute;inset:0;background-image:url(\'' + marca + '\')"></span>' : '')
+      + '</span><button type="button" class="lightbox-fechar" aria-label="Fechar">✕</button></div>';
     back.onclick = (e) => { if (e.target === back || e.target.classList.contains('lightbox-fechar')) back.remove(); };
     document.body.appendChild(back);
   }
@@ -36,13 +46,14 @@
     $('gal-titulo').textContent = g.titulo || 'Galeria da vistoria';
     const fotos = Array.isArray(g.fotos) ? g.fotos : [];
     $('gal-contagem').textContent = fotos.length + ' foto(s)';
+    const marca = marcaDagua(((g.titulo || '') + ' · VS INSPECTA').trim().replace(/^· /, ''));
     $('gal-grid').innerHTML = fotos.map((f, i) => `
       <figure class="galeria-item">
-        <div class="galeria-foto" data-i="${i}" style="cursor:zoom-in"><img src="${esc(f.url)}" alt=""></div>
+        <div class="galeria-foto" data-i="${i}" style="cursor:zoom-in"><img src="${esc(f.url)}" alt=""><span class="galeria-marca" style="background-image:url('${marca}')"></span></div>
         ${f.legenda ? `<figcaption>${esc(f.legenda)}</figcaption>` : ''}
       </figure>`).join('') || '<p class="muted">Sem fotos nesta galeria.</p>';
     $('gal-grid').querySelectorAll('[data-i]').forEach((el) => {
-      el.onclick = () => { const f = fotos[Number(el.dataset.i)]; if (f) abrirFoto(f.url); };
+      el.onclick = () => { const f = fotos[Number(el.dataset.i)]; if (f) abrirFoto(f.url, marca); };
     });
   }
 

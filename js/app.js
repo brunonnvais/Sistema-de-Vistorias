@@ -4,7 +4,7 @@
  * ========================================================================= */
 
 const App = (() => {
-  const APP_VERSION = 'v94'; // marcador de versão (aparece no rodapé da home)
+  const APP_VERSION = 'v95'; // marcador de versão (aparece no rodapé da home)
   const root = () => document.getElementById('app');
   let atual = null; // vistoria carregada em memória
   const _ultCloudCheck = {}; // último check da nuvem por vistoria (desempenho)
