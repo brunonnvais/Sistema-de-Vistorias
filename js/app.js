@@ -4,7 +4,7 @@
  * ========================================================================= */
 
 const App = (() => {
-  const APP_VERSION = 'v91'; // marcador de versão (aparece no rodapé da home)
+  const APP_VERSION = 'v92'; // marcador de versão (aparece no rodapé da home)
   const root = () => document.getElementById('app');
   let atual = null; // vistoria carregada em memória
   const _ultCloudCheck = {}; // último check da nuvem por vistoria (desempenho)
@@ -1627,6 +1627,98 @@ const App = (() => {
     };
   }
 
+  /* Editor simples de foto (#3): caneta/marcação (cores), desfazer e recorte.
+   * Recebe um dataURL e devolve o dataURL editado em onPronto. */
+  function abrirEditorFoto(dataURL, onPronto) {
+    const CORES = [['#e11d2a', 'Vermelho'], ['#f5c518', 'Amarelo'], ['#1C4F9A', 'Azul'], ['#111', 'Preto'], ['#16a34a', 'Verde']];
+    const ESP = [['Fino', 3], ['Médio', 6], ['Grosso', 11]];
+    const back = _abrirModal(`
+      <h3 class="modal-titulo">Editar foto</h3>
+      <div class="edf-bar">
+        ${CORES.map((c, i) => `<button type="button" class="edf-cor${i === 0 ? ' sel' : ''}" data-cor="${c[0]}" title="${c[1]}" style="background:${c[0]}"></button>`).join('')}
+        <span class="edf-sep"></span>
+        ${ESP.map((e, i) => `<button type="button" class="edf-esp${i === 1 ? ' sel' : ''}" data-esp="${e[1]}">${e[0]}</button>`).join('')}
+      </div>
+      <div class="edf-wrap"><canvas id="edf-cv" class="edf-canvas"></canvas></div>
+      <div class="modal-acoes" style="flex-wrap:wrap;gap:6px">
+        <button class="btn btn-ghost btn-sm" data-c="desfazer">↶ Desfazer</button>
+        <button class="btn btn-ghost btn-sm" data-c="recortar">✂️ Recortar</button>
+        <button class="btn btn-ghost" data-c="cancel">Cancelar</button>
+        <button class="btn btn-primary" data-c="ok">Salvar foto</button>
+      </div>`);
+    const canvas = back.querySelector('#edf-cv');
+    const ctx = canvas.getContext('2d');
+    let cor = CORES[0][0], esp = ESP[1][1];
+    let desenhando = false, ultimo = null;
+    let modoCrop = false, cropIni = null, cropSnap = null, cropSel = null;
+    const historico = [];
+    const snap = () => { try { historico.push(ctx.getImageData(0, 0, canvas.width, canvas.height)); if (historico.length > 30) historico.shift(); } catch (_) {} };
+
+    const img = new Image();
+    img.onload = () => {
+      const MAX = 1280;
+      let w = img.naturalWidth || 1000, h = img.naturalHeight || 750;
+      const k = Math.min(1, MAX / Math.max(w, h));
+      canvas.width = Math.round(w * k); canvas.height = Math.round(h * k);
+      ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+    };
+    img.src = dataURL;
+
+    const pt = (e) => {
+      const r = canvas.getBoundingClientRect(); const t = e.touches ? e.touches[0] : e;
+      return { x: (t.clientX - r.left) * (canvas.width / r.width), y: (t.clientY - r.top) * (canvas.height / r.height) };
+    };
+    const down = (e) => {
+      e.preventDefault(); const p = pt(e);
+      if (modoCrop) { cropIni = p; cropSnap = ctx.getImageData(0, 0, canvas.width, canvas.height); return; }
+      snap(); desenhando = true; ultimo = p;
+      ctx.strokeStyle = cor; ctx.lineWidth = esp; ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+    };
+    const move = (e) => {
+      if (modoCrop && cropIni) {
+        e.preventDefault(); const p = pt(e);
+        ctx.putImageData(cropSnap, 0, 0);
+        const x = Math.min(cropIni.x, p.x), y = Math.min(cropIni.y, p.y), w = Math.abs(p.x - cropIni.x), h = Math.abs(p.y - cropIni.y);
+        cropSel = { x, y, w, h };
+        ctx.save(); ctx.strokeStyle = '#1C4F9A'; ctx.lineWidth = 2; ctx.setLineDash([6, 4]); ctx.strokeRect(x, y, w, h);
+        ctx.fillStyle = 'rgba(28,79,154,0.12)'; ctx.fillRect(x, y, w, h); ctx.restore();
+        return;
+      }
+      if (!desenhando) return;
+      e.preventDefault(); const p = pt(e);
+      ctx.beginPath(); ctx.moveTo(ultimo.x, ultimo.y); ctx.lineTo(p.x, p.y); ctx.stroke(); ultimo = p;
+    };
+    const up = () => { desenhando = false; };
+    canvas.addEventListener('mousedown', down); canvas.addEventListener('mousemove', move); window.addEventListener('mouseup', up);
+    canvas.addEventListener('touchstart', down, { passive: false }); canvas.addEventListener('touchmove', move, { passive: false }); canvas.addEventListener('touchend', up, { passive: false });
+
+    back.querySelectorAll('[data-cor]').forEach((b) => (b.onclick = () => { cor = b.dataset.cor; back.querySelectorAll('.edf-cor').forEach((x) => x.classList.remove('sel')); b.classList.add('sel'); }));
+    back.querySelectorAll('[data-esp]').forEach((b) => (b.onclick = () => { esp = Number(b.dataset.esp); back.querySelectorAll('.edf-esp').forEach((x) => x.classList.remove('sel')); b.classList.add('sel'); }));
+    back.querySelector('[data-c="desfazer"]').onclick = () => { if (historico.length) { try { ctx.putImageData(historico.pop(), 0, 0); } catch (_) {} } };
+    const btnCrop = back.querySelector('[data-c="recortar"]');
+    btnCrop.onclick = () => {
+      if (!modoCrop) { modoCrop = true; cropSel = null; cropIni = null; btnCrop.textContent = '✓ Aplicar recorte'; btnCrop.classList.add('btn-primary'); toast('Arraste para selecionar a área'); return; }
+      // aplicar
+      if (cropSel && cropSel.w > 8 && cropSel.h > 8) {
+        if (cropSnap) { try { ctx.putImageData(cropSnap, 0, 0); } catch (_) {} } // tira o retângulo antes de cortar
+        const sx = Math.round(cropSel.x), sy = Math.round(cropSel.y), sw = Math.round(cropSel.w), sh = Math.round(cropSel.h);
+        const corte = ctx.getImageData(sx, sy, sw, sh);
+        canvas.width = sw; canvas.height = sh; ctx.putImageData(corte, 0, 0);
+        historico.length = 0;
+      } else if (cropSnap) { try { ctx.putImageData(cropSnap, 0, 0); } catch (_) {} }
+      modoCrop = false; cropIni = null; cropSel = null; cropSnap = null;
+      btnCrop.textContent = '✂️ Recortar'; btnCrop.classList.remove('btn-primary');
+    };
+    back.querySelector('[data-c="cancel"]').onclick = () => _fecharModal(back);
+    back.querySelector('[data-c="ok"]').onclick = () => {
+      // compõe fundo branco (JPEG não tem transparência) e exporta
+      const tmp = document.createElement('canvas'); tmp.width = canvas.width; tmp.height = canvas.height;
+      const tctx = tmp.getContext('2d'); tctx.fillStyle = '#fff'; tctx.fillRect(0, 0, tmp.width, tmp.height); tctx.drawImage(canvas, 0, 0);
+      _fecharModal(back);
+      onPronto(tmp.toDataURL('image/jpeg', 0.82));
+    };
+  }
+
   const MEDIDOR_TIPOS = [['energia', 'Energia', '⚡'], ['agua', 'Água', '💧'], ['gas', 'Gás', '🔥']];
   // Campos de um medidor. 'concessionaria' e 'codigo' só se aplicam quando o
   // medidor é da concessionária — em medidor privativo eles nem aparecem.
@@ -2554,6 +2646,7 @@ const App = (() => {
             ${chipsEscala(f.classificacao, `data-fesc="${f.id}"`)}
             <span class="field-label">Descrição desta foto</span>
             <textarea data-fdesc="${f.id}" rows="2" placeholder="Escreva só o que a foto não mostra">${esc(f.descricao || '')}</textarea>
+            <button type="button" class="btn btn-ghost btn-sm btn-block" data-fedit="${f.id}">✏️ Editar / marcar foto</button>
             <button type="button" class="btn btn-danger-ghost btn-sm btn-block" data-fdel="${f.id}">Remover foto</button>
           </div>` : ''}
         </div>`;
@@ -2646,6 +2739,15 @@ const App = (() => {
       });
       root().querySelectorAll('[data-fdel]').forEach((b) => {
         b.onclick = () => { capturar(); it.fotos = (it.fotos || []).filter((f) => f.id !== b.dataset.fdel); aberta = null; render(); };
+      });
+      // Editor de foto (caneta/marcação, recorte) — #3.
+      root().querySelectorAll('[data-fedit]').forEach((b) => {
+        b.onclick = () => {
+          capturar();
+          const f = (it.fotos || []).find((x) => x.id === b.dataset.fedit);
+          if (!f) return;
+          abrirEditorFoto(f.url, (novoURL) => { f.url = novoURL; aberta = f.id; render(); });
+        };
       });
 
       // --- fotos ---
@@ -2771,7 +2873,7 @@ const App = (() => {
       root().innerHTML = `${barra('Chaves e Medidores', `/v/${atual.id}`)}
       <main class="container form-item">
         <section class="bloco"><h3>🔑 Chaves do imóvel</h3>
-          <p class="muted">Quantidade e local de cada chave entregue.</p>
+          <p class="muted">Quantidade e local de cada chave entregue. <b>Dica:</b> você pode lançar o <b>molho completo</b> numa linha só (ex.: quantidade + "Molho de chaves") com <b>uma foto do conjunto</b> — não precisa detalhar chave por chave.</p>
           <div class="chave-head"><span>Qtd.</span><span>Local da chave</span><span></span></div>
           ${linhasChaves || '<p class="muted center">Nenhuma chave lançada.</p>'}
           <button type="button" class="btn btn-ghost btn-block btn-sm" id="ch-add">+ Adicionar chave</button>

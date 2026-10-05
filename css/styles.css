@@ -463,6 +463,16 @@ section.card { margin-bottom: 14px; }
 .lightbox-inner img { max-width: 96vw; max-height: 88vh; height: auto; border-radius: 8px; display: block; margin: 0 auto; }
 .lightbox-cap { color: #fff; font-size: .85rem; margin-top: 10px; }
 .lightbox-fechar { position: fixed; top: 12px; right: 14px; width: 44px; height: 44px; border-radius: 50%; border: none; background: rgba(255,255,255,.15); color: #fff; font-size: 1.3rem; cursor: pointer; }
+
+/* ------------------------- editor de foto ------------------------- */
+.edf-bar { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
+.edf-cor { width: 30px; height: 30px; border-radius: 50%; border: 2px solid #fff; box-shadow: 0 0 0 1px var(--linha); cursor: pointer; padding: 0; }
+.edf-cor.sel { box-shadow: 0 0 0 2px #111; transform: scale(1.1); }
+.edf-esp { border: 1px solid var(--linha); background: #fff; border-radius: 8px; padding: 6px 10px; font-size: .82rem; cursor: pointer; }
+.edf-esp.sel { background: var(--azul2, #1C4F9A); color: #fff; border-color: var(--azul2, #1C4F9A); }
+.edf-sep { width: 1px; height: 26px; background: var(--linha); margin: 0 4px; }
+.edf-wrap { max-height: 60vh; overflow: auto; text-align: center; background: #eef1f5; border-radius: 8px; padding: 6px; }
+.edf-canvas { max-width: 100%; height: auto; touch-action: none; cursor: crosshair; background: #fff; }
 .chave-del {
   min-height: 44px; border: 1.5px solid var(--linha); border-radius: 10px;
   background: #fff; color: #dc2626; font-size: 1rem; cursor: pointer; padding: 0;
