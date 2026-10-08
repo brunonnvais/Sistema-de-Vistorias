@@ -228,6 +228,15 @@ input:focus, textarea:focus { outline: none; border-color: var(--azul2); }
 }
 .fab-video-btn span { font-size: .85rem; }
 
+/* ------------------- progresso de upload ------------------- */
+.up-prog { position: fixed; inset: 0; z-index: 10000; background: rgba(15,25,40,.55); display: flex; align-items: center; justify-content: center; padding: 20px; }
+.up-prog-box { background: #fff; border-radius: 14px; padding: 20px; width: 100%; max-width: 340px; text-align: center; box-shadow: 0 12px 40px rgba(0,0,0,.3); }
+.up-prog-lbl { font-weight: 700; color: var(--azul, #0f2850); margin-bottom: 12px; }
+.up-prog-bar { height: 12px; background: #e2e8f0; border-radius: 999px; overflow: hidden; }
+.up-prog-bar i { display: block; height: 100%; width: 0; background: var(--azul2, #1C4F9A); transition: width .15s ease; }
+.up-prog-pct { font-size: 1.1rem; font-weight: 700; margin: 10px 0 14px; color: var(--azul2, #1C4F9A); }
+.up-prog-cancel { background: none; border: 1px solid var(--linha, #e2e8f0); border-radius: 9px; padding: 9px 16px; cursor: pointer; font-weight: 600; color: var(--texto, #1f2937); }
+
 /* matriz no form */
 .matriz-sel { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 10px; }
 .ms-label { display: block; font-size: .8rem; font-weight: 700; color: var(--muted); margin-bottom: 6px; }

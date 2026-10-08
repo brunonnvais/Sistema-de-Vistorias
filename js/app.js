@@ -4,7 +4,7 @@
  * ========================================================================= */
 
 const App = (() => {
-  const APP_VERSION = 'v98'; // marcador de versão (aparece no rodapé da home)
+  const APP_VERSION = 'v99'; // marcador de versão (aparece no rodapé da home)
   const root = () => document.getElementById('app');
   let atual = null; // vistoria carregada em memória
   const _ultCloudCheck = {}; // último check da nuvem por vistoria (desempenho)
@@ -3259,27 +3259,75 @@ const App = (() => {
   const MIDIA_MAX = 314572800; // 300 MB por arquivo (acompanha o limite do balde)
   // Envia uma mídia (foto/vídeo/áudio) da vistoria ATUAL ao Storage e registra
   // em atual.midiaGaleria. Reutilizado pela tela de Mídia extra e pelo FAB.
+  let _uploadXHR = null;
+  // Overlay com barra de progresso real (e Cancelar).
+  function progressoUpload(label) {
+    const back = document.createElement('div');
+    back.className = 'up-prog';
+    back.innerHTML = `<div class="up-prog-box"><div class="up-prog-lbl">${esc(label)}</div>
+      <div class="up-prog-bar"><i></i></div><div class="up-prog-pct">0%</div>
+      <button type="button" class="up-prog-cancel">Cancelar</button></div>`;
+    document.body.appendChild(back);
+    const i = back.querySelector('.up-prog-bar i'); const pct = back.querySelector('.up-prog-pct');
+    back.querySelector('.up-prog-cancel').onclick = () => { if (_uploadXHR) _uploadXHR.abort(); };
+    return {
+      set(p) { const v = Math.max(0, Math.min(100, Math.round(p * 100))); i.style.width = v + '%'; pct.textContent = v + '%'; },
+      msg(t) { back.querySelector('.up-prog-lbl').textContent = t; },
+      fim() { back.remove(); },
+    };
+  }
+  // Upload ao Storage via XHR (mostra progresso). Devolve a URL pública.
+  async function uploadStorageXHR(path, blob, ct, onProgress) {
+    let token = SUPABASE_ANON_KEY;
+    try { const s = await Auth.client().auth.getSession(); token = (s && s.data && s.data.session && s.data.session.access_token) || token; } catch (e) {}
+    const url = SUPABASE_URL + '/storage/v1/object/galeria-midia/' + path;
+    await new Promise((resolve, reject) => {
+      const xhr = new XMLHttpRequest();
+      xhr.open('POST', url, true);
+      xhr.setRequestHeader('authorization', 'Bearer ' + token);
+      xhr.setRequestHeader('apikey', SUPABASE_ANON_KEY);
+      xhr.setRequestHeader('x-upsert', 'true');
+      xhr.setRequestHeader('cache-control', '3600');
+      if (ct) xhr.setRequestHeader('content-type', ct);
+      xhr.upload.onprogress = (e) => { if (e.lengthComputable && onProgress) onProgress(e.loaded / e.total); };
+      xhr.onload = () => {
+        if (xhr.status >= 200 && xhr.status < 300) return resolve();
+        let m = 'HTTP ' + xhr.status;
+        try { const j = JSON.parse(xhr.responseText); m = j.message || j.error || m; } catch (e) {}
+        reject(new Error(m));
+      };
+      xhr.onerror = () => reject(new Error('Falha de rede'));
+      xhr.onabort = () => reject(new Error('cancelado'));
+      _uploadXHR = xhr;
+      xhr.send(blob);
+    });
+    _uploadXHR = null;
+    const { data } = Auth.client().storage.from('galeria-midia').getPublicUrl(path);
+    return data.publicUrl;
+  }
   async function enviarMidia(file, tipo) {
     if (!file || !atual) return null;
     if (!navigator.onLine) { toast('Precisa de internet para anexar mídia'); return null; }
     if (file.size > MIDIA_MAX) { toast('Arquivo muito grande (máx. 300 MB)'); return null; }
-    toast(tipo === 'video' ? 'Enviando vídeo... (pode demorar)' : 'Enviando...');
+    const prog = progressoUpload(tipo === 'video' ? 'Enviando vídeo...' : tipo === 'audio' ? 'Enviando áudio...' : 'Enviando foto...');
     try {
       let corpo = file, ct = file.type || '';
-      if (tipo === 'foto') { const urls = await ImageUtil.comprimirVarios([file]); corpo = dataURLparaBlob(urls[0]); ct = 'image/jpeg'; }
+      if (tipo === 'foto') { prog.msg('Preparando foto...'); const urls = await ImageUtil.comprimirVarios([file]); corpo = dataURLparaBlob(urls[0]); ct = 'image/jpeg'; }
       const extPadrao = tipo === 'video' ? 'mp4' : tipo === 'audio' ? 'm4a' : 'bin';
       const ext = tipo === 'foto' ? 'jpg' : (((file.name || '').split('.').pop() || extPadrao).toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 5) || extPadrao);
       const path = `${empresaAlvoId() || 'vri'}/${atual.id}/${uid()}.${ext}`;
-      const { error } = await Auth.client().storage.from('galeria-midia').upload(path, corpo, { upsert: true, contentType: ct || undefined });
-      if (error) throw error;
-      const { data } = Auth.client().storage.from('galeria-midia').getPublicUrl(path);
-      const media = { id: uid(), tipo, url: data.publicUrl, path, nome: file.name || (tipo + '-' + Date.now()), legenda: '' };
+      const url = await uploadStorageXHR(path, corpo, ct || undefined, (p) => prog.set(p));
+      const media = { id: uid(), tipo, url, path, nome: file.name || (tipo + '-' + Date.now()), legenda: '' };
       atual.midiaGaleria = atual.midiaGaleria || [];
       atual.midiaGaleria.push(media);
       await persistir();
-      toast('Mídia anexada ✓');
+      prog.fim(); toast('Mídia anexada ✓');
       return media;
-    } catch (e) { toast('Erro ao enviar: ' + ((e && e.message) || e)); return null; }
+    } catch (e) {
+      _uploadXHR = null; prog.fim();
+      if (e && String(e.message) === 'cancelado') { toast('Envio cancelado'); return null; }
+      toast('Erro ao enviar: ' + ((e && e.message) || e)); return null;
+    }
   }
 
   // Botão flutuante para gravar vídeo durante a vistoria (vai p/ Mídia extra).
