@@ -4,7 +4,7 @@
  * ========================================================================= */
 
 const App = (() => {
-  const APP_VERSION = 'v100'; // marcador de versão (aparece no rodapé da home)
+  const APP_VERSION = 'v101'; // marcador de versão (aparece no rodapé da home)
   const root = () => document.getElementById('app');
   let atual = null; // vistoria carregada em memória
   const _ultCloudCheck = {}; // último check da nuvem por vistoria (desempenho)
@@ -3256,7 +3256,10 @@ const App = (() => {
     return new Blob([u], { type: mime });
   }
 
-  const MIDIA_MAX = 314572800; // 300 MB por arquivo (acompanha o limite do balde)
+  // Limite por arquivo. O plano GRATUITO do Supabase barra acima de ~50 MB
+  // (erro "exceeded the maximum allowed size"), independentemente do balde.
+  // Ao migrar para o plano pago e subir o limite global no painel, trocar p/ 314572800 (300 MB).
+  const MIDIA_MAX = 52428800; // 50 MB
   // Envia uma mídia (foto/vídeo/áudio) da vistoria ATUAL ao Storage e registra
   // em atual.midiaGaleria. Reutilizado pela tela de Mídia extra e pelo FAB.
   let _uploadXHR = null;
@@ -3314,7 +3317,10 @@ const App = (() => {
   async function enviarMidia(file, tipo) {
     if (!file || !atual) return null;
     if (!navigator.onLine) { toast('Precisa de internet para anexar mídia'); return null; }
-    if (file.size > MIDIA_MAX) { toast('Arquivo muito grande (máx. 300 MB)'); return null; }
+    if (file.size > MIDIA_MAX) {
+      progressoUpload('').erro('Este arquivo tem ' + (file.size / 1048576).toFixed(0) + ' MB. O limite atual é 50 MB (plano gratuito do Supabase). Grave um clipe mais curto — vídeos maiores exigem o plano pago.');
+      return null;
+    }
     const prog = progressoUpload(tipo === 'video' ? 'Enviando vídeo...' : tipo === 'audio' ? 'Enviando áudio...' : 'Enviando foto...');
     try {
       let corpo = file, ct = file.type || '';
@@ -3396,7 +3402,7 @@ const App = (() => {
               <button type="button" class="btn btn-ghost btn-sm" data-mg="audio:gal">📁 Escolher</button>
             </div>
           </div>
-          <p class="muted" style="font-size:.8rem;margin-top:8px">Vídeos: até 300 MB. Em vídeos longos o envio pode demorar — prefira clipes curtos.</p>
+          <p class="muted" style="font-size:.8rem;margin-top:8px">Vídeos: até <b>50 MB</b> por enquanto (limite do plano atual do Supabase) — grave <b>clipes curtos</b>. Vídeos maiores exigem o plano pago.</p>
         </main>`;
       bindBack();
       const capLeg = () => root().querySelectorAll('[data-leg]').forEach((inp) => { const m = atual.midiaGaleria[Number(inp.dataset.leg)]; if (m) m.legenda = inp.value; });
