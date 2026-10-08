@@ -4,7 +4,7 @@
  * ========================================================================= */
 
 const App = (() => {
-  const APP_VERSION = 'v97'; // marcador de versão (aparece no rodapé da home)
+  const APP_VERSION = 'v98'; // marcador de versão (aparece no rodapé da home)
   const root = () => document.getElementById('app');
   let atual = null; // vistoria carregada em memória
   const _ultCloudCheck = {}; // último check da nuvem por vistoria (desempenho)
@@ -344,7 +344,10 @@ const App = (() => {
     window.scrollTo(0, 0);
 
     // Exige login: sem sessão, mostra a tela de login.
-    if (!Auth.atual()) return telaLogin();
+    if (!Auth.atual()) { fabVideo(false); return telaLogin(); }
+
+    // Botão flutuante de gravar vídeo: só dentro de uma vistoria de imóvel.
+    fabVideo(partes[0] === 'v' && !!partes[1] && modoImovel());
 
     if (partes.length === 0) return telaLauncher();
     if (partes[0] === 'vistorias') return telaHome();
@@ -3253,6 +3256,48 @@ const App = (() => {
     return new Blob([u], { type: mime });
   }
 
+  const MIDIA_MAX = 314572800; // 300 MB por arquivo (acompanha o limite do balde)
+  // Envia uma mídia (foto/vídeo/áudio) da vistoria ATUAL ao Storage e registra
+  // em atual.midiaGaleria. Reutilizado pela tela de Mídia extra e pelo FAB.
+  async function enviarMidia(file, tipo) {
+    if (!file || !atual) return null;
+    if (!navigator.onLine) { toast('Precisa de internet para anexar mídia'); return null; }
+    if (file.size > MIDIA_MAX) { toast('Arquivo muito grande (máx. 300 MB)'); return null; }
+    toast(tipo === 'video' ? 'Enviando vídeo... (pode demorar)' : 'Enviando...');
+    try {
+      let corpo = file, ct = file.type || '';
+      if (tipo === 'foto') { const urls = await ImageUtil.comprimirVarios([file]); corpo = dataURLparaBlob(urls[0]); ct = 'image/jpeg'; }
+      const extPadrao = tipo === 'video' ? 'mp4' : tipo === 'audio' ? 'm4a' : 'bin';
+      const ext = tipo === 'foto' ? 'jpg' : (((file.name || '').split('.').pop() || extPadrao).toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 5) || extPadrao);
+      const path = `${empresaAlvoId() || 'vri'}/${atual.id}/${uid()}.${ext}`;
+      const { error } = await Auth.client().storage.from('galeria-midia').upload(path, corpo, { upsert: true, contentType: ct || undefined });
+      if (error) throw error;
+      const { data } = Auth.client().storage.from('galeria-midia').getPublicUrl(path);
+      const media = { id: uid(), tipo, url: data.publicUrl, path, nome: file.name || (tipo + '-' + Date.now()), legenda: '' };
+      atual.midiaGaleria = atual.midiaGaleria || [];
+      atual.midiaGaleria.push(media);
+      await persistir();
+      toast('Mídia anexada ✓');
+      return media;
+    } catch (e) { toast('Erro ao enviar: ' + ((e && e.message) || e)); return null; }
+  }
+
+  // Botão flutuante para gravar vídeo durante a vistoria (vai p/ Mídia extra).
+  function fabVideo(mostrar) {
+    let fab = document.getElementById('fab-video');
+    if (!mostrar) { if (fab) fab.remove(); return; }
+    if (fab) return;
+    fab = document.createElement('div');
+    fab.id = 'fab-video';
+    fab.innerHTML = '<input type="file" id="fab-video-inp" hidden><button type="button" class="fab-video-btn" title="Gravar vídeo">⏺️<span>Vídeo</span></button>';
+    document.body.appendChild(fab);
+    const inp = fab.querySelector('#fab-video-inp');
+    inp.setAttribute('accept', 'video/' + '*');
+    inp.setAttribute('capture', 'environment');
+    fab.querySelector('.fab-video-btn').onclick = () => { if (!atual) return toast('Abra uma vistoria'); inp.click(); };
+    inp.onchange = async (e) => { const f = e.target.files[0]; e.target.value = ''; if (f) await enviarMidia(f, 'video'); };
+  }
+
   // Mídia extra da galeria (fotos/vídeos/áudios) — enviada ao Supabase Storage.
   function telaMidiaGaleria() {
     atual.midiaGaleria = atual.midiaGaleria || [];
@@ -3279,11 +3324,21 @@ const App = (() => {
           <input type="file" id="mg-foto" hidden>
           <input type="file" id="mg-video" hidden>
           <input type="file" id="mg-audio" hidden>
-          <div class="row" style="gap:8px;margin-top:10px">
-            <button type="button" class="btn btn-ghost btn-sm" style="flex:1" id="mg-add-foto">🖼️ Foto</button>
-            <button type="button" class="btn btn-ghost btn-sm" style="flex:1" id="mg-add-video">🎬 Vídeo</button>
-            <button type="button" class="btn btn-ghost btn-sm" style="flex:1" id="mg-add-audio">🎵 Áudio</button>
+          <div class="mg-add">
+            <div class="mg-grp"><span>🖼️ Foto</span>
+              <button type="button" class="btn btn-ghost btn-sm" data-mg="foto:cam">📷 Câmera</button>
+              <button type="button" class="btn btn-ghost btn-sm" data-mg="foto:gal">🖼️ Galeria</button>
+            </div>
+            <div class="mg-grp"><span>🎬 Vídeo</span>
+              <button type="button" class="btn btn-ghost btn-sm" data-mg="video:cam">⏺️ Gravar</button>
+              <button type="button" class="btn btn-ghost btn-sm" data-mg="video:gal">📁 Escolher</button>
+            </div>
+            <div class="mg-grp"><span>🎵 Áudio</span>
+              <button type="button" class="btn btn-ghost btn-sm" data-mg="audio:cam">⏺️ Gravar</button>
+              <button type="button" class="btn btn-ghost btn-sm" data-mg="audio:gal">📁 Escolher</button>
+            </div>
           </div>
+          <p class="muted" style="font-size:.8rem;margin-top:8px">Vídeos: até 300 MB. Em vídeos longos o envio pode demorar — prefira clipes curtos.</p>
         </main>`;
       bindBack();
       const capLeg = () => root().querySelectorAll('[data-leg]').forEach((inp) => { const m = atual.midiaGaleria[Number(inp.dataset.leg)]; if (m) m.legenda = inp.value; });
@@ -3294,33 +3349,21 @@ const App = (() => {
         try { if (m && m.path) await Auth.client().storage.from('galeria-midia').remove([m.path]); } catch (e) {}
         atual.midiaGaleria.splice(i, 1); await persistir(); render();
       }));
-      const addMidia = async (file, tipo) => {
-        if (!file) return;
-        if (!navigator.onLine) return toast('Precisa de internet para anexar mídia');
-        if (file.size > 78643200) return toast('Arquivo muito grande (máx. 75 MB)');
-        capLeg(); toast('Enviando...');
-        try {
-          let corpo = file, ct = file.type;
-          if (tipo === 'foto') { const urls = await ImageUtil.comprimirVarios([file]); corpo = dataURLparaBlob(urls[0]); ct = 'image/jpeg'; }
-          const ext = tipo === 'foto' ? 'jpg' : ((file.name.split('.').pop() || 'bin').toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 5));
-          const path = `${empresaAlvoId() || 'vri'}/${atual.id}/${uid()}.${ext}`;
-          const { error } = await Auth.client().storage.from('galeria-midia').upload(path, corpo, { upsert: true, contentType: ct });
-          if (error) throw error;
-          const { data } = Auth.client().storage.from('galeria-midia').getPublicUrl(path);
-          atual.midiaGaleria.push({ id: uid(), tipo, url: data.publicUrl, path, nome: file.name, legenda: '' });
-          await persistir(); toast('Mídia anexada'); render();
-        } catch (e) { toast('Erro ao enviar: ' + ((e && e.message) || '')); }
-      };
-      // accept definido por JS (evita o literal que o verificador confunde com comentário).
-      document.getElementById('mg-foto').setAttribute('accept', 'image/' + '*');
-      document.getElementById('mg-video').setAttribute('accept', 'video/' + '*');
-      document.getElementById('mg-audio').setAttribute('accept', 'audio/' + '*');
-      document.getElementById('mg-add-foto').onclick = () => document.getElementById('mg-foto').click();
-      document.getElementById('mg-add-video').onclick = () => document.getElementById('mg-video').click();
-      document.getElementById('mg-add-audio').onclick = () => document.getElementById('mg-audio').click();
-      document.getElementById('mg-foto').onchange = (e) => { addMidia(e.target.files[0], 'foto'); e.target.value = ''; };
-      document.getElementById('mg-video').onchange = (e) => { addMidia(e.target.files[0], 'video'); e.target.value = ''; };
-      document.getElementById('mg-audio').onchange = (e) => { addMidia(e.target.files[0], 'audio'); e.target.value = ''; };
+      const aceites = { foto: 'image/' + '*', video: 'video/' + '*', audio: 'audio/' + '*' };
+      ['foto', 'video', 'audio'].forEach((tp) => {
+        document.getElementById('mg-' + tp).onchange = async (e) => {
+          const f = e.target.files[0]; e.target.value = '';
+          if (f) { capLeg(); await enviarMidia(f, tp); render(); }
+        };
+      });
+      root().querySelectorAll('[data-mg]').forEach((b) => (b.onclick = () => {
+        const [tp, modo] = b.dataset.mg.split(':');
+        const inp = document.getElementById('mg-' + tp);
+        inp.setAttribute('accept', aceites[tp]);
+        if (modo === 'cam') inp.setAttribute('capture', tp === 'audio' ? 'microphone' : 'environment');
+        else inp.removeAttribute('capture');
+        inp.click();
+      }));
     };
     render();
   }
