@@ -4,7 +4,7 @@
  * ========================================================================= */
 
 const App = (() => {
-  const APP_VERSION = 'v99'; // marcador de versão (aparece no rodapé da home)
+  const APP_VERSION = 'v100'; // marcador de versão (aparece no rodapé da home)
   const root = () => document.getElementById('app');
   let atual = null; // vistoria carregada em memória
   const _ultCloudCheck = {}; // último check da nuvem por vistoria (desempenho)
@@ -3274,6 +3274,12 @@ const App = (() => {
       set(p) { const v = Math.max(0, Math.min(100, Math.round(p * 100))); i.style.width = v + '%'; pct.textContent = v + '%'; },
       msg(t) { back.querySelector('.up-prog-lbl').textContent = t; },
       fim() { back.remove(); },
+      // Erro fica VISÍVEL até o usuário fechar (pra não passar batido).
+      erro(t) {
+        back.querySelector('.up-prog-box').innerHTML = `<div class="up-prog-lbl" style="color:#d6281e">Falha ao enviar</div>`
+          + `<div class="up-prog-err">${esc(t)}</div><button type="button" class="up-prog-cancel">OK</button>`;
+        back.querySelector('.up-prog-cancel').onclick = () => back.remove();
+      },
     };
   }
   // Upload ao Storage via XHR (mostra progresso). Devolve a URL pública.
@@ -3321,12 +3327,16 @@ const App = (() => {
       atual.midiaGaleria = atual.midiaGaleria || [];
       atual.midiaGaleria.push(media);
       await persistir();
+      // Sincroniza JÁ (sem esperar o debounce) para a referência da mídia não
+      // se perder se a vistoria for recarregada da nuvem logo em seguida.
+      try { await Sync.push(atual); } catch (e) {}
       prog.fim(); toast('Mídia anexada ✓');
       return media;
     } catch (e) {
-      _uploadXHR = null; prog.fim();
-      if (e && String(e.message) === 'cancelado') { toast('Envio cancelado'); return null; }
-      toast('Erro ao enviar: ' + ((e && e.message) || e)); return null;
+      _uploadXHR = null;
+      if (e && String(e.message) === 'cancelado') { prog.fim(); toast('Envio cancelado'); return null; }
+      prog.erro((e && e.message) || String(e)); // fica na tela até fechar
+      return null;
     }
   }
 

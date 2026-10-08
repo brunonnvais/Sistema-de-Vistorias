@@ -236,6 +236,7 @@ input:focus, textarea:focus { outline: none; border-color: var(--azul2); }
 .up-prog-bar i { display: block; height: 100%; width: 0; background: var(--azul2, #1C4F9A); transition: width .15s ease; }
 .up-prog-pct { font-size: 1.1rem; font-weight: 700; margin: 10px 0 14px; color: var(--azul2, #1C4F9A); }
 .up-prog-cancel { background: none; border: 1px solid var(--linha, #e2e8f0); border-radius: 9px; padding: 9px 16px; cursor: pointer; font-weight: 600; color: var(--texto, #1f2937); }
+.up-prog-err { font-size: .85rem; color: var(--texto, #1f2937); background: #fff1f0; border: 1px solid #ffccc7; border-radius: 8px; padding: 10px; margin: 6px 0 14px; word-break: break-word; }
 
 /* matriz no form */
 .matriz-sel { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 10px; }
