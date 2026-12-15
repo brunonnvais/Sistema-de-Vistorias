@@ -20,3 +20,7 @@ backup-vistoria-vs/
 tools/__pycache__/
 tools/backup.log
 tools/node_modules/
+
+# Servidor local de teste (nao publicar)
+tools/servidor-local.mjs
+js/supabase-config.local.js

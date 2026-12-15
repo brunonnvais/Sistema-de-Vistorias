@@ -17,8 +17,13 @@ const SUPABASE_AMBIENTES = {
     chave: 'sb_publishable_MaVzuXbd7ae-w1wXOhCSKw_P5ZrkiR8',
   },
   local: {
-    porta: 54321,
-    chave: 'sb_publishable_ACJWlzQHlZjBrEguHvfOxg_3BJgxAaH',
+    // Padrão: Supabase CLI local (porta 54321). Para um stack self-hosted
+    // (Docker com outra porta/chave), crie js/supabase-config.local.js com
+    //   window.SB_LOCAL = { porta: 8000, chave: '<anon key>' };
+    // Ele é carregado só em localhost/rede interna e fica FORA do git
+    // (ver .gitignore). Em produção nada disso é usado.
+    porta: (window.SB_LOCAL && window.SB_LOCAL.porta) || 54321,
+    chave: (window.SB_LOCAL && window.SB_LOCAL.chave) || 'sb_publishable_ACJWlzQHlZjBrEguHvfOxg_3BJgxAaH',
   },
 };
 

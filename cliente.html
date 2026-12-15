@@ -63,6 +63,7 @@
   </main>
 
   <script src="vendor/supabase.js"></script>
+  <script>/* so em localhost/rede interna: carrega ajuste local (fora do git) */(function(h){if(h==='localhost'||h==='127.0.0.1'||/^10\./.test(h)||/^192\.168\./.test(h)||/^172\.(1[6-9]|2\d|3[01])\./.test(h))document.write('<scr'+'ipt src="js/supabase-config.local.js"><\/scr'+'ipt>');})(location.hostname);</script>
   <script src="js/supabase-config.js"></script>
   <script src="js/cliente.js"></script>
 </body>
