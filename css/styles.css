@@ -185,7 +185,7 @@ input:focus, textarea:focus { outline: none; border-color: var(--azul2); }
 
 /* ------------------- grade com filtro por coluna (GridFiltravel) ------------------- */
 .gf-wrap { overflow-x: auto; -webkit-overflow-scrolling: touch; border: 1px solid var(--linha, #e2e8f0); border-radius: 10px; }
-.gf-table { border-collapse: collapse; width: 100%; font-size: .86rem; background: #fff; }
+.gf-table { border-collapse: collapse; width: max-content; min-width: 100%; font-size: .86rem; background: #fff; }
 .gf-th {
   position: sticky; top: 0; z-index: 2; background: var(--azul, #0f2850); color: #fff;
   text-align: left; white-space: nowrap; padding: 0; border-right: 1px solid rgba(255,255,255,.12);
@@ -214,6 +214,27 @@ input:focus, textarea:focus { outline: none; border-color: var(--azul2); }
 .gf-opt input { width: 18px; height: 18px; }
 .gf-pop-acoes { display: flex; justify-content: flex-end; gap: 10px; padding: 8px 4px 2px; border-top: 1px solid var(--linha, #e2e8f0); margin-top: 6px; }
 .gf-pop-acoes button { background: none; border: 0; color: var(--azul2, #1C4F9A); font-weight: 600; cursor: pointer; font-size: .85rem; }
+
+/* Toolbar da grade (editar visualizações / remover filtros) */
+.gf-toolbar { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 8px; }
+.gf-tb-btn { background: #fff; border: 1.5px solid var(--linha, #e2e8f0); border-radius: 8px; padding: 7px 12px; font-size: .82rem; font-weight: 600; color: #334155; cursor: pointer; }
+.gf-tb-btn:hover { background: #f1f5f9; }
+.gf-tb-btn.gf-tb-on { border-color: #d97706; color: #b45309; }
+/* Expandir/recolher paginação */
+.gf-expandir { background: none; border: 0; color: var(--azul2, #1C4F9A); font-weight: 700; cursor: pointer; font-size: .82rem; margin-left: 6px; }
+/* Ações por linha (baixar PDF etc.) */
+.gf-acoes-th { width: 40px; }
+.gf-acoes-td { text-align: center; }
+.gf-acao-btn { background: none; border: 0; font-size: 1.15rem; cursor: pointer; padding: 2px 4px; line-height: 1; }
+.gf-acao-btn:hover { transform: scale(1.15); }
+/* Painel de colunas (Editar visualizações) */
+.gf-cols-head { font-size: .78rem; color: #64748b; padding: 2px 4px 8px; }
+.gf-cols-lista { display: flex; flex-direction: column; gap: 1px; }
+.gf-col-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 2px 2px; }
+.gf-col-row .gf-opt { flex: 1; }
+.gf-col-move { display: flex; gap: 2px; }
+.gf-col-move button { background: #f1f5f9; border: 1px solid var(--linha, #e2e8f0); border-radius: 6px; width: 30px; height: 30px; cursor: pointer; font-size: .8rem; color: #334155; }
+.gf-col-move button:hover { background: #e2e8f0; }
 
 /* ------------------- mídia extra (anexos) + FAB de vídeo ------------------- */
 .mg-add { display: flex; flex-direction: column; gap: 8px; margin-top: 10px; }
@@ -336,6 +357,15 @@ input:focus, textarea:focus { outline: none; border-color: var(--azul2); }
   max-width: 90%; text-align: center;
 }
 #toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+
+/* Selo "✓ salvo" do auto-save (discreto, canto superior direito) */
+#salvo-tag {
+  position: fixed; top: 10px; right: 12px; transform: translateY(-8px);
+  background: #16a34a; color: #fff; padding: 3px 10px; border-radius: 12px;
+  font-size: .72rem; font-weight: 600; opacity: 0; pointer-events: none;
+  transition: .2s; z-index: 120; box-shadow: 0 2px 8px rgba(22,163,74,.3);
+}
+#salvo-tag.show { opacity: 1; transform: translateY(0); }
 
 /* --------------------------- LOGIN / USUÁRIO ---------------------------- */
 .login-wrap {
@@ -665,3 +695,36 @@ section.card { margin-bottom: 14px; }
 .painel-kpi.ok b { color: #16a34a; }
 .painel-kpi.prog b { color: #d97706; }
 @media (min-width: 640px) { .painel-kpis { grid-template-columns: repeat(4, 1fr); } }
+
+/* Indicador "Salvo ✓" (salvamento contínuo) */
+.vs-salvo { position: fixed; top: 10px; left: 50%; transform: translateX(-50%) translateY(-8px); background: #16a34a; color: #fff; font-size: .8rem; font-weight: 600; padding: 6px 12px; border-radius: 999px; box-shadow: 0 2px 8px rgba(0,0,0,.2); opacity: 0; pointer-events: none; transition: opacity .2s ease, transform .2s ease; z-index: 9999; }
+.vs-salvo.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+
+/* Fotos com legenda/observação por foto (OS — reunião 26/10) */
+.foto-cap { display: inline-flex; flex-direction: column; gap: 4px; width: 128px; max-width: 45vw; margin: 0 8px 8px 0; vertical-align: top; }
+.foto-cap .foto-thumb { margin: 0; }
+.foto-cap .foto-leg, .foto-cap .foto-st { width: 100%; font-size: .8rem; padding: 5px 6px; box-sizing: border-box; }
+.foto-cap .foto-legtxt { font-size: .78rem; line-height: 1.2; }
+
+/* OS: layout responsivo do painel (reunião 26/10). Celular compacto;
+   desktop mais largo COM margem de sobra, ampliando botões E tabela juntos. */
+.os-menus { grid-template-columns: repeat(3, 1fr); }
+.os-menus .hub-tile { font-weight: 600; }
+.os-grid-full { width: 100%; }
+@media (min-width: 900px) {
+  main.os-home.container { max-width: 1200px; }
+  main.os-home .admin-grid { grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); }
+  main.os-home .hub-tile { font-size: 1.4rem; padding: 14px 8px; }
+}
+
+/* OS: etapas do item e bloco de fluxo por fases */
+.os-etapas { list-style: none; padding: 0; margin: 4px 0 0; }
+.os-etapas li { font-size: .85rem; line-height: 1.4; }
+.os-etapas li.feito { text-decoration: line-through; opacity: .7; }
+.os-fluxo { margin-bottom: 10px; }
+
+/* ID (código) da vistoria — selo "ID: VSA0001" */
+.vist-id { display: inline-block; font-weight: 700; font-size: .74rem; color: #1C4F9A; background: #eef3fb; border: 1px solid #cfe0f5; border-radius: 6px; padding: 1px 7px; margin-right: 6px; letter-spacing: .02em; }
+
+/* Fotos clicáveis para ampliar (lightbox) em qualquer tela */
+.foto-thumb img, .fotos-row img, .foto-cap img, .grupo-foto img, .galeria-foto img, .foto-card-corpo img, img.ir-foto, .planta-prev img { cursor: zoom-in; }

@@ -38,14 +38,46 @@ const GridFiltravel = (() => {
   }
 
   function montar(container, opts) {
-    const cols = opts.cols || [];
+    const colsAll = opts.cols || [];
     const rows = opts.rows || [];
-    const estado = { filtros: {}, ord: null }; // filtros[key]={modo, texto, sel:Set}; ord={key,dir}
+    const storeKey = opts.id ? 'vs_grid_' + opts.id : null;   // persiste filtros/colunas
+    const pagina = opts.pagina || 0;                           // 0 = sem paginação
+    const acoes = opts.acoesLinha || [];                       // botões por linha (ex.: baixar PDF)
+    // filtros[key]={modo, texto, sel:Set}; ord={key,dir}; ocultas=Set; ordem=[keys]
+    const estado = { filtros: {}, ord: null, ocultas: new Set(), ordem: colsAll.map((c) => c.key), expandido: false };
     let popAberto = null;
+
+    // ---- persistência (por grade, no aparelho) ----
+    const carregar = () => {
+      if (!storeKey) return;
+      try {
+        const s = JSON.parse(localStorage.getItem(storeKey) || 'null'); if (!s) return;
+        if (s.ord) estado.ord = s.ord;
+        if (Array.isArray(s.ocultas)) estado.ocultas = new Set(s.ocultas);
+        if (Array.isArray(s.ordem)) {
+          const existentes = colsAll.map((c) => c.key);
+          estado.ordem = s.ordem.filter((k) => existentes.includes(k)).concat(existentes.filter((k) => !s.ordem.includes(k)));
+        }
+        if (s.filtros) Object.keys(s.filtros).forEach((k) => { const f = s.filtros[k]; estado.filtros[k] = { modo: f.modo, texto: f.texto || '', sel: new Set(f.sel || []) }; });
+        if (typeof s.expandido === 'boolean') estado.expandido = s.expandido;
+      } catch (e) {}
+    };
+    const salvar = () => {
+      if (!storeKey) return;
+      try {
+        const filtros = {};
+        Object.keys(estado.filtros).forEach((k) => { const f = estado.filtros[k]; filtros[k] = { modo: f.modo, texto: f.texto || '', sel: f.sel ? [...f.sel] : [] }; });
+        localStorage.setItem(storeKey, JSON.stringify({ ord: estado.ord, ocultas: [...estado.ocultas], ordem: estado.ordem, filtros, expandido: estado.expandido }));
+      } catch (e) {}
+    };
+    carregar();
+
+    const colsVis = () => estado.ordem.map((k) => colsAll.find((c) => c.key === k)).filter((c) => c && !estado.ocultas.has(c.key));
+    const temFiltro = () => Object.keys(estado.filtros).some((k) => { const f = estado.filtros[k]; return (f.modo === 'texto' && f.texto) || (f.modo === 'selecao' && f.sel && f.sel.size); }) || !!estado.ord;
 
     const filtrar = () => {
       let out = rows.slice();
-      cols.forEach((col) => {
+      colsAll.forEach((col) => {
         const f = estado.filtros[col.key];
         if (!f) return;
         if (f.modo === 'texto' && f.texto) {
@@ -56,7 +88,7 @@ const GridFiltravel = (() => {
         }
       });
       if (estado.ord) {
-        const col = cols.find((c) => c.key === estado.ord.key);
+        const col = colsAll.find((c) => c.key === estado.ord.key);
         if (col) {
           const dir = estado.ord.dir === 'desc' ? -1 : 1;
           out.sort((a, b) => {
@@ -71,8 +103,13 @@ const GridFiltravel = (() => {
     const fecharPop = () => { if (popAberto) { popAberto.remove(); popAberto = null; } };
 
     const render = () => {
+      const cols = colsVis();
       const dados = filtrar();
-      const thead = cols.map((col) => {
+      const lim = (pagina && !estado.expandido) ? pagina : dados.length;
+      const visiveis = dados.slice(0, lim);
+      const nCols = cols.length + (acoes.length ? 1 : 0);
+      const thAcao = acoes.length ? '<th class="gf-th gf-acoes-th"></th>' : '';
+      const thead = thAcao + cols.map((col) => {
         const f = estado.filtros[col.key];
         const ativo = f && ((f.modo === 'texto' && f.texto) || (f.modo === 'selecao' && f.sel && f.sel.size));
         const seta = estado.ord && estado.ord.key === col.key ? (estado.ord.dir === 'desc' ? ' ▼' : ' ▲') : '';
@@ -81,15 +118,24 @@ const GridFiltravel = (() => {
           <button type="button" class="gf-funil${ativo ? ' gf-ativo' : ''}" data-funil="${esc(col.key)}" aria-label="Filtrar ${esc(col.label)}">▼</button>
         </th>`;
       }).join('');
-      const corpo = dados.length ? dados.map((row, i) => {
+      const corpo = visiveis.length ? visiveis.map((row, i) => {
+        const tdAcao = acoes.length ? `<td class="gf-td gf-acoes-td">${acoes.map((a, ai) => `<button type="button" class="gf-acao-btn" data-acao="${ai}" title="${esc(a.titulo || '')}">${a.icone || '•'}</button>`).join('')}</td>` : '';
         const tds = cols.map((col) => `<td class="gf-td${col.align === 'center' ? ' gf-center' : ''}">${col.render ? col.render(row) : esc(valor(col, row))}</td>`).join('');
-        return `<tr class="gf-tr ${opts.rowClass ? esc(opts.rowClass(row)) : ''}" data-i="${i}">${tds}</tr>`;
-      }).join('') : `<tr><td class="gf-vazio" colspan="${cols.length}">${esc(opts.vazio || 'Nada encontrado com esses filtros.')}</td></tr>`;
+        return `<tr class="gf-tr ${opts.rowClass ? esc(opts.rowClass(row)) : ''}" data-i="${i}">${tdAcao}${tds}</tr>`;
+      }).join('') : `<tr><td class="gf-vazio" colspan="${nCols}">${esc(opts.vazio || 'Nada encontrado com esses filtros.')}</td></tr>`;
 
-      container.innerHTML = `<div class="gf-wrap"><table class="gf-table">
+      const expandir = (pagina && dados.length > pagina)
+        ? `<button type="button" class="gf-expandir" data-exp>${estado.expandido ? '▲ Recolher' : '▼ Expandir (ver todas as ' + dados.length + ')'}</button>` : '';
+
+      container.innerHTML = `
+        <div class="gf-toolbar">
+          <button type="button" class="gf-tb-btn" data-cols>🔧 Editar visualizações</button>
+          <button type="button" class="gf-tb-btn${temFiltro() ? ' gf-tb-on' : ''}" data-limpar title="Volta a grade ao começo: filtros, ordenação e colunas">✕ Remover filtros</button>
+        </div>
+        <div class="gf-wrap"><table class="gf-table">
         <thead><tr>${thead}</tr></thead>
         <tbody>${corpo}</tbody></table></div>
-        <div class="gf-rodape muted">${dados.length} de ${rows.length} registro(s)</div>`;
+        <div class="gf-rodape muted">${visiveis.length} de ${dados.length} mostrada(s) · ${rows.length} no total ${expandir}</div>`;
 
       // ordenar pelo cabeçalho
       container.querySelectorAll('[data-ord]').forEach((b) => (b.onclick = () => {
@@ -97,17 +143,71 @@ const GridFiltravel = (() => {
         if (!estado.ord || estado.ord.key !== k) estado.ord = { key: k, dir: 'asc' };
         else if (estado.ord.dir === 'asc') estado.ord = { key: k, dir: 'desc' };
         else estado.ord = null;
-        fecharPop(); render();
+        salvar(); fecharPop(); render();
       }));
       // funil → popover
       container.querySelectorAll('[data-funil]').forEach((b) => (b.onclick = (e) => {
         e.stopPropagation();
         const k = b.dataset.funil;
         if (popAberto && popAberto.dataset.k === k) { fecharPop(); return; }
-        abrirPop(b, cols.find((c) => c.key === k));
+        abrirPop(b, colsAll.find((c) => c.key === k));
+      }));
+      // toolbar
+      const bc = container.querySelector('[data-cols]'); if (bc) bc.onclick = (e) => { e.stopPropagation(); if (popAberto && popAberto.dataset.k === '__cols__') { fecharPop(); return; } abrirColunas(bc); };
+      const bl = container.querySelector('[data-limpar]'); if (bl) bl.onclick = () => {
+        // "Voltar ao começo": zera filtros, ordenação, colunas ocultas/reordenadas e paginação.
+        estado.filtros = {}; estado.ord = null; estado.ocultas = new Set(); estado.ordem = colsAll.map((c) => c.key); estado.expandido = false;
+        try { if (storeKey) localStorage.removeItem(storeKey); } catch (e) {}
+        fecharPop(); render();
+      };
+      const be = container.querySelector('[data-exp]'); if (be) be.onclick = () => { estado.expandido = !estado.expandido; salvar(); render(); };
+      // ações por linha (não abrem a linha)
+      container.querySelectorAll('.gf-acao-btn').forEach((b) => (b.onclick = (e) => {
+        e.stopPropagation();
+        const tr = b.closest('tr'); const row = visiveis[Number(tr.dataset.i)];
+        const a = acoes[Number(b.dataset.acao)]; if (a && a.onClick) a.onClick(row);
       }));
       // clique na linha
-      if (opts.onRow) container.querySelectorAll('.gf-tr').forEach((tr) => (tr.onclick = () => opts.onRow(dados[Number(tr.dataset.i)])));
+      if (opts.onRow) container.querySelectorAll('.gf-tr').forEach((tr) => (tr.onclick = () => opts.onRow(visiveis[Number(tr.dataset.i)])));
+    };
+
+    // Painel "Editar visualizações": mostra/oculta e reordena colunas (▲▼).
+    const abrirColunas = (anchor) => {
+      fecharPop();
+      const pop = document.createElement('div');
+      pop.className = 'gf-pop gf-cols-pop'; pop.dataset.k = '__cols__';
+      const linhas = estado.ordem.map((k) => {
+        const c = colsAll.find((x) => x.key === k); if (!c) return '';
+        const vis = !estado.ocultas.has(k);
+        return `<div class="gf-col-row" data-k="${esc(k)}">
+          <label class="gf-opt"><input type="checkbox" data-vis ${vis ? 'checked' : ''}><span>${esc(c.label)}</span></label>
+          <span class="gf-col-move"><button type="button" data-up title="Subir">▲</button><button type="button" data-down title="Descer">▼</button></span>
+        </div>`;
+      }).join('');
+      pop.innerHTML = `<div class="gf-cols-head">Marque as colunas que quer ver · ▲▼ para reordenar</div>
+        <div class="gf-cols-lista">${linhas}</div>
+        <div class="gf-pop-acoes"><button type="button" class="gf-cols-todas">Mostrar todas</button><button type="button" class="gf-pop-fechar">Fechar</button></div>`;
+      document.body.appendChild(pop);
+      const r = anchor.getBoundingClientRect();
+      pop.style.top = (window.scrollY + r.bottom + 4) + 'px';
+      pop.style.left = Math.max(8, Math.min(window.scrollX + r.left, window.scrollX + window.innerWidth - pop.offsetWidth - 8)) + 'px';
+      popAberto = pop;
+      const reabrir = () => { salvar(); render(); abrirColunas(container.querySelector('[data-cols]') || anchor); };
+      pop.querySelectorAll('[data-vis]').forEach((cb) => (cb.onchange = () => {
+        const k = cb.closest('.gf-col-row').dataset.k;
+        if (cb.checked) estado.ocultas.delete(k); else estado.ocultas.add(k);
+        salvar(); render();
+      }));
+      pop.querySelectorAll('[data-up]').forEach((b) => (b.onclick = () => {
+        const k = b.closest('.gf-col-row').dataset.k; const i = estado.ordem.indexOf(k);
+        if (i > 0) { estado.ordem.splice(i, 1); estado.ordem.splice(i - 1, 0, k); reabrir(); }
+      }));
+      pop.querySelectorAll('[data-down]').forEach((b) => (b.onclick = () => {
+        const k = b.closest('.gf-col-row').dataset.k; const i = estado.ordem.indexOf(k);
+        if (i < estado.ordem.length - 1) { estado.ordem.splice(i, 1); estado.ordem.splice(i + 1, 0, k); reabrir(); }
+      }));
+      pop.querySelector('.gf-cols-todas').onclick = () => { estado.ocultas.clear(); reabrir(); };
+      pop.querySelector('.gf-pop-fechar').onclick = () => fecharPop();
     };
 
     const abrirPop = (anchor, col) => {
@@ -137,12 +237,12 @@ const GridFiltravel = (() => {
       if (modo === 'texto') {
         const inp = pop.querySelector('.gf-pop-input');
         inp.focus();
-        inp.oninput = () => { f.texto = inp.value; render(); reposiciona(anchor); };
-        pop.querySelector('.gf-pop-limpar').onclick = () => { f.texto = ''; fecharPop(); render(); };
+        inp.oninput = () => { f.texto = inp.value; salvar(); render(); reposiciona(anchor); };
+        pop.querySelector('.gf-pop-limpar').onclick = () => { f.texto = ''; salvar(); fecharPop(); render(); };
       } else {
-        pop.querySelectorAll('input[type="checkbox"]').forEach((cb) => (cb.onchange = () => { if (cb.checked) f.sel.add(cb.value); else f.sel.delete(cb.value); render(); reposiciona(anchor); }));
-        pop.querySelector('.gf-pop-todos').onclick = () => { pop.querySelectorAll('input').forEach((cb) => { cb.checked = true; f.sel.add(cb.value); }); render(); reposiciona(anchor); };
-        pop.querySelector('.gf-pop-limpar').onclick = () => { f.sel.clear(); fecharPop(); render(); };
+        pop.querySelectorAll('input[type="checkbox"]').forEach((cb) => (cb.onchange = () => { if (cb.checked) f.sel.add(cb.value); else f.sel.delete(cb.value); salvar(); render(); reposiciona(anchor); }));
+        pop.querySelector('.gf-pop-todos').onclick = () => { pop.querySelectorAll('input').forEach((cb) => { cb.checked = true; f.sel.add(cb.value); }); salvar(); render(); reposiciona(anchor); };
+        pop.querySelector('.gf-pop-limpar').onclick = () => { f.sel.clear(); salvar(); fecharPop(); render(); };
       }
     };
     // Mantém o popover alinhado ao mesmo funil após um re-render.

@@ -46,8 +46,10 @@ const Sync = (() => {
     if (!Auth.atual()) return { ok: false };
     const linha = paraLinha(v);
     try {
-      const { error } = await sb().from('vistorias').upsert(linha, { onConflict: 'id' });
+      // Lê de volta o número/código (ID) gerado pelo servidor na 1ª vez.
+      const { data, error } = await sb().from('vistorias').upsert(linha, { onConflict: 'id' }).select('numero,codigo').single();
       if (error) throw error;
+      if (data) { v.numero = data.numero; v.codigo = data.codigo; }
       marcarOk(v.id);
       // Marca localmente o carimbo que acabamos de enviar, para o roteador NÃO
       // rebaixar de volta o próprio upload (evita baixar megabytes entre telas).
@@ -76,7 +78,7 @@ const Sync = (() => {
   // Metadados de todas as vistorias visíveis (RLS: dono vê as suas, admin vê todas).
   async function listarTodas(empresaId) {
     const cols =
-      'id,vistoriador_nome,cliente,empreendimento,tipo_vistoria,status,mes_ano_ref,periodo_inicio,periodo_fim,atualizado_em';
+      'id,codigo,numero,vistoriador_nome,cliente,empreendimento,tipo_vistoria,status,mes_ano_ref,periodo_inicio,periodo_fim,atualizado_em';
     let q = sb().from('vistorias').select(cols);
     if (empresaId) q = q.eq('empresa_id', empresaId); // plataforma: só a empresa selecionada
     const { data, error } = await q
@@ -91,7 +93,7 @@ const Sync = (() => {
     const u = Auth.atual();
     if (!u) return [];
     const cols =
-      'id,vistoriador_nome,cliente,empreendimento,tipo_vistoria,status,mes_ano_ref,periodo_inicio,periodo_fim,atualizado_em';
+      'id,codigo,numero,vistoriador_nome,cliente,empreendimento,tipo_vistoria,status,mes_ano_ref,periodo_inicio,periodo_fim,atualizado_em';
     const { data, error } = await sb()
       .from('vistorias')
       .select(cols)
@@ -125,7 +127,7 @@ const Sync = (() => {
   // fotos). A tela lista as corretivas em qualquer aparelho sem puxar megabytes.
   async function listarCorretivasEmpresa(empresaId) {
     let q = sb().from('vistorias')
-      .select('id,empreendimento,cliente,mes_ano_ref,status,origem:dados->>origemId')
+      .select('id,codigo,empreendimento,cliente,mes_ano_ref,status,origem:dados->>origemId')
       .eq('dados->>ehCorretiva', 'true');
     if (empresaId) q = q.eq('empresa_id', empresaId);
     const { data, error } = await q;
@@ -135,7 +137,7 @@ const Sync = (() => {
   // Só o carimbo de atualização (barato) — para decidir se vale rebaixar o
   // objeto completo (que pode ter megabytes de foto) ou usar a cópia local.
   async function obterMeta(id) {
-    const { data, error } = await sb().from('vistorias').select('atualizado_em').eq('id', id).single();
+    const { data, error } = await sb().from('vistorias').select('atualizado_em,codigo,numero').eq('id', id).single();
     if (error) throw error;
     return data || null;
   }

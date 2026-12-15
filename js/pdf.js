@@ -179,6 +179,7 @@ const PDFLaudo = (() => {
       doc.setTextColor(...COR.azul);
       doc.text('RELATÓRIO DE', M, 13);
       doc.text('INSPEÇÃO', M, 18.5);
+      if (v.codigo) { doc.setFontSize(8.5); doc.setTextColor(...COR.cinza); doc.text('ID: ' + v.codigo, A4.w / 2, 13, { align: 'center' }); }
       const lw = 24;
       desenharMarca(doc, A4.w - M - lw / 2, 8, lw);
     }
@@ -294,6 +295,12 @@ const PDFLaudo = (() => {
       doc.setFontSize(11);
       doc.setTextColor(...COR.cinza);
       textoCS(doc, 'VISTORIA DE ' + movLabelCapa, A4.w / 2, 182, 0.8);
+    }
+
+    // ID de identificação da vistoria (ex.: ID: VSA0001)
+    if (v.codigo) {
+      doc.setFont('helvetica', 'bold'); doc.setFontSize(11); doc.setTextColor(...COR.azul);
+      doc.text('ID: ' + v.codigo, A4.w / 2, 190, { align: 'center' });
     }
 
     // cliente / empreendimento (para saber de quem é o laudo)
@@ -694,7 +701,7 @@ const PDFLaudo = (() => {
     }
 
     const nome = (v.empreendimento || 'laudo').replace(/[^\w]+/g, '_').toLowerCase();
-    doc.save(`laudo_${nome}_${(v.mesAnoRef || '').replace('/', '-')}.pdf`);
+    doc.save(`${v.codigo || 'laudo_' + nome + '_' + (v.mesAnoRef || '').replace('/', '-')}.pdf`);
 
     /* ------------- divisória de seção fotográfica ------------- */
     function dividerFotografico(sistemaLabel) {
@@ -1331,7 +1338,7 @@ const PDFLaudo = (() => {
     }
 
     const nome = (v.empreendimento || 'corretiva').replace(/[^\w]+/g, '_').toLowerCase();
-    doc.save(`corretiva_${nome}_${(v.mesAnoRef || '').replace('/', '-')}.pdf`);
+    doc.save(`${v.codigo || 'corretiva_' + nome + '_' + (v.mesAnoRef || '').replace('/', '-')}.pdf`);
   }
 
   /* ===================== TERMO DE VISTORIA (IMÓVEL/VRI) =============
@@ -1402,7 +1409,7 @@ const PDFLaudo = (() => {
       const wvs = doc.getTextWidth('VS ');
       doc.setTextColor(...COR.ciano); doc.text('INSPECTA', lx + wvs, 10);
       doc.setFont('helvetica', 'normal'); doc.setFontSize(7); doc.setTextColor(...COR.cinzaMed);
-      doc.text('Laudo ' + (v.codigoImovel || v.endereco || ''), lx, 15);
+      doc.text((v.codigo ? 'ID: ' + v.codigo + ' · ' : '') + 'Laudo ' + (v.codigoImovel || v.endereco || ''), lx, 15);
       // Logo do locador (empresa) à direita, maior.
       if (IMG.logo && IMG.logo.data) { const lw = 24; try { desenharMarca(doc, A4.w - M - lw / 2, 5, lw); } catch (e) {} }
       doc.setDrawColor(...COR.cinzaClaro); doc.setLineWidth(0.3); doc.line(M, 20, A4.w - M, 20);
@@ -1568,6 +1575,11 @@ const PDFLaudo = (() => {
     doc.setFont('helvetica', 'bold'); doc.setFontSize(20); doc.setTextColor(...COR.preto);
     doc.splitTextToSize(tipoInfo.titulo, LARG).forEach((ln) => { doc.text(ln, A4.w / 2, y + 6, { align: 'center' }); y += 9; });
     y += 2;
+    // ID de identificação da vistoria (ex.: ID: VSA0001)
+    if (v.codigo) {
+      doc.setFont('helvetica', 'bold'); doc.setFontSize(12); doc.setTextColor(...COR.azul);
+      doc.text('ID: ' + v.codigo, A4.w / 2, y + 4, { align: 'center' }); y += 9;
+    }
     if (capaImg) {
       const { w, h } = imagemAjustada(capaImg, LARG, 108); // reunião 29/09: foto da capa maior
       garantir(h + 6);
@@ -2050,6 +2062,7 @@ const PDFLaudo = (() => {
     // (campos para DocuSign / assinatura física) fica em branco.
     novaPagina();
     secao((MOD && MOD.tituloAssinaturas) || 'ASSINATURAS IN LOCO', 14);
+    paragrafo('Os registros abaixo são apenas um VISTO de acompanhamento da vistoria (quem esteve presente) e NÃO substituem a assinatura do termo. A assinatura com validade é a eletrônica, feita na página seguinte (DocuSign/QualiSign).', 9.5, 5, COR.cinza);
     paragrafo((MOD && MOD.cienciaInLoco) || '', 10.5, 5.6);
     (function assinaturasInLoco() {
       const inloco = [
@@ -2105,51 +2118,53 @@ const PDFLaudo = (() => {
       doc.text(cidade + ', ' + dtxt + '.', M, y + 4); y += 14;
     })();
 
-    // Campos de assinatura: PARTES à esquerda (Representantes + Vistoriador),
-    // TESTEMUNHAS à direita. Reunião 29/09.
+    // Campos de assinatura FINAL (DocuSign/QualiSign): linhas EM BRANCO.
+    // Usa a LISTA de signatários (quantos forem) — cada um com Nome, Título e
+    // CPF/CNPJ. Mantém compatibilidade com o formato antigo se a lista não existir.
     const colW = (LARG - 12) / 2;
-    const partes = [
-      { ass: a.locadora, nome: (a.locadora && a.locadora.nome) || '', papel: 'Representante da Locadora' },
-      { ass: a.locataria, nome: (a.locataria && a.locataria.nome) || '', papel: 'Representante da Locatária' },
-      { ass: a.vistoriador, nome: (a.vistoriador && a.vistoriador.nome) || v.vistoriador || '', papel: 'Vistoriador' },
-    ];
-    const testemunhas = [
-      { ass: a.testemunha1, papel: 'Testemunha 1' },
-      { ass: a.testemunha2, papel: 'Testemunha 2' },
-    ];
-    const nLinhas = Math.max(partes.length, testemunhas.length);
-    doc.setFont('helvetica', 'bold'); doc.setFontSize(10); doc.setTextColor(...COR.preto);
-    garantir(10);
-    doc.text('PARTES:', M, y + 4);
-    doc.text('TESTEMUNHAS:', M + colW + 12, y + 4);
-    y += 10;
-
-    // Página de assinatura final: linhas EM BRANCO (assinatura no DocuSign /
-    // física). Os rabiscos in loco ficam na página "Assinaturas in loco".
-    // Parte: NOME em caixa alta e o papel abaixo (+ CPF se houver).
+    // Cada bloco = uma PARTE (empresa ou pessoa física):
+    //   NOME DA PARTE (negrito) / "Representante: X" (só se houver) / papel · CPF/CNPJ.
     const drawParte = (x, yy, p) => {
       const ass = p.ass || {};
       doc.setDrawColor(...COR.preto); doc.setLineWidth(0.4); doc.line(x, yy + 23, x + colW, yy + 23);
+      let ty = yy + 28;
       doc.setFont('helvetica', 'bold'); doc.setFontSize(9); doc.setTextColor(...COR.preto);
-      if (p.nome) doc.text(doc.splitTextToSize(String(p.nome).toUpperCase(), colW)[0], x, yy + 28);
-      doc.setFont('helvetica', 'normal'); doc.setFontSize(9);
-      doc.text(p.papel + (ass.documento ? '  ·  CPF: ' + ass.documento : ''), x, yy + 32.5);
+      doc.splitTextToSize(String(p.nome || '').toUpperCase(), colW).slice(0, 2).forEach((ln) => { doc.text(ln, x, ty); ty += 3.9; });
+      doc.setFont('helvetica', 'normal'); doc.setFontSize(8.5);
+      if (p.representante) { doc.text(doc.splitTextToSize('Representante: ' + p.representante, colW)[0], x, ty); ty += 3.9; }
+      const papelMai = (p.papel || '').toUpperCase();
+      const papelDoc = papelMai + (ass.documento ? (papelMai ? '  ·  ' : '') + 'CPF/CNPJ: ' + ass.documento : '');
+      if (papelDoc) doc.text(doc.splitTextToSize(papelDoc, colW)[0], x, ty);
     };
-    // Testemunha: "Nome:" e "CPF:" como no modelo.
-    const drawTestemunha = (x, yy, t) => {
-      const ass = t.ass || {};
-      doc.setDrawColor(...COR.preto); doc.setLineWidth(0.4); doc.line(x, yy + 23, x + colW, yy + 23);
-      doc.setFont('helvetica', 'bold'); doc.setFontSize(9); doc.setTextColor(...COR.preto);
-      doc.text(t.papel, x, yy + 27);
-      doc.setFont('helvetica', 'normal'); doc.setFontSize(9);
-      doc.text('Nome: ' + (ass.nome || ''), x, yy + 31);
-      doc.text('CPF: ' + (ass.documento || ''), x, yy + 35);
-    };
-    for (let i = 0; i < nLinhas; i++) {
-      garantir(40);
-      if (partes[i]) drawParte(M, y, partes[i]);
-      if (testemunhas[i]) drawTestemunha(M + colW + 12, y, testemunhas[i]);
-      y += 40;
+    // Normaliza cada signatário (qualquer versão salva) para { nome(parte), representante, papel, doc }.
+    const mapPapel = (t) => { t = t || ''; if (/representante da locat/i.test(t)) return 'Locatária'; if (/representante da locad/i.test(t)) return 'Locadora'; if (/representante da empresa/i.test(t)) return ''; return t; };
+    const sig = Array.isArray(v.signatarios) ? v.signatarios.filter((s) => s && (s.nome || s.parte || s.empresa || s.titulo || s.documento || s.representante)) : [];
+    let blocos;
+    if (sig.length) {
+      blocos = sig.map((s) => {
+        const parte = s.empresa ? s.empresa : (s.parte || s.nome || '');
+        const representante = s.representante || (s.empresa ? (s.nome || '') : '');
+        return { nome: parte, representante, papel: mapPapel(s.titulo) || 'Signatário', ass: { documento: s.documento || '' } };
+      });
+      blocos.push({ nome: (a.vistoriador && a.vistoriador.nome) || v.vistoriador || '', papel: 'Vistoriador', ass: { documento: (a.vistoriador && a.vistoriador.documento) || '' } });
+    } else {
+      blocos = [
+        { ass: a.locadora, nome: (a.locadora && a.locadora.nome) || '', papel: 'Representante da Locadora' },
+        { ass: a.locataria, nome: (a.locataria && a.locataria.nome) || '', papel: 'Representante da Locatária' },
+        { ass: a.vistoriador, nome: (a.vistoriador && a.vistoriador.nome) || v.vistoriador || '', papel: 'Vistoriador' },
+        { ass: a.testemunha1, nome: (a.testemunha1 && a.testemunha1.nome) || '', papel: 'Testemunha 1' },
+        { ass: a.testemunha2, nome: (a.testemunha2 && a.testemunha2.nome) || '', papel: 'Testemunha 2' },
+      ];
+    }
+    doc.setFont('helvetica', 'bold'); doc.setFontSize(10); doc.setTextColor(...COR.preto);
+    garantir(10);
+    doc.text('ASSINATURAS:', M, y + 4);
+    y += 10;
+    for (let i = 0; i < blocos.length; i += 2) {
+      garantir(48);
+      if (blocos[i]) drawParte(M, y, blocos[i]);
+      if (blocos[i + 1]) drawParte(M + colW + 12, y, blocos[i + 1]);
+      y += 48;
     }
 
     /* ---- rodapés ---- */
@@ -2166,7 +2181,8 @@ const PDFLaudo = (() => {
       doc.text(String(i), A4.w / 2, 292, { align: 'center' });
     }
     const nome = (v.codigoImovel || v.endereco || v.empreendimento || 'termo').replace(/[^\w]+/g, '_').toLowerCase().slice(0, 40);
-    doc.save(`laudo_${nome}.pdf`);
+    if (helpers && helpers.saida === 'blob') return doc.output('blob');
+    doc.save(`${v.codigo || 'laudo_' + nome}.pdf`);
   }
 
   /* =================================================================
@@ -2263,66 +2279,80 @@ const PDFLaudo = (() => {
 
     /* ---- classificação ---- */
     secao('Classificação e planejamento');
+    const capitaliza = (s) => { s = String(s || ''); return s ? s.charAt(0).toUpperCase() + s.slice(1) : s; };
+    const LBL = { urgente: 'Urgente', alta: 'Alta', media: 'Média', baixa: 'Baixa' };
+    const lbl = (v) => LBL[String(v || '').toLowerCase()] || capitaliza(v);
+    const mdoLabel = (v) => v === 'propria' ? 'Própria' : v === 'terceiros' ? 'Terceiros' : capitaliza(v);
     if (opts.tipoLabel) linha('Tipo de OS', opts.tipoLabel);
     linha('Responsabilidade', val(os.responsabilidade));
-    linha('Prioridade', val(opts.prioridadeLabel || os.prioridade));
+    linha('Prioridade', val(opts.prioridadeLabel || lbl(os.prioridade)));
+    if (os.complexidade) linha('Complexidade', lbl(os.complexidade));
     if ((os.especialidades || []).length) linha('Área do responsável', os.especialidades.join(', '));
+    if (os.ferramentas) linha('Ferramentas', os.ferramentas);
+    if (os.insumos) linha('Insumos', os.insumos);
+    if (os.maoDeObra) linha('Mão de obra', mdoLabel(os.maoDeObra));
     linha('Executor', val(opts.execNome || os.executorId));
     if (os.previsaoInicio || os.previsaoTermino) linha('Previsão', (fmt(os.previsaoInicio) || '—') + ' a ' + (fmt(os.previsaoTermino) || '—') + (opts.diasUteis != null ? '  (' + opts.diasUteis + ' dia(s) útil(eis))' : ''));
-    if (os.maoDeObra) linha('Mão de obra', os.maoDeObra);
+    if (os.inicioReal || os.terminoReal) linha('Realizado', (fmt(os.inicioReal) || '—') + ' a ' + (fmt(os.terminoReal) || '—'));
+    if (os.cvCgRq) linha('CV / CG / RQ', os.cvCgRq);
 
     if (os.observacoes) { secao('Observações'); paragrafo(os.observacoes); }
 
-    /* ---- serviços / itens ---- */
+    /* ---- itens + relatório fotográfico (seção única) ----
+     * A antiga seção "Serviços" foi removida: repetia título/observação que já
+     * aparecem aqui (pedido da reunião 24/11). Cada item aparece UMA vez, com
+     * observação, checklist, execução e as fotos antes×depois. */
     const itens = os.itens || [];
-    secao('Serviços (' + itens.length + ')');
-    if (!itens.length) paragrafo('Sem itens.');
-    itens.forEach((it) => {
-      const titulo = (it.codigo ? it.codigo + ' · ' : '') + [it.ambiente, it.item].filter(Boolean).join(' · ');
-      garantir(12);
-      doc.setFillColor(...COR.cinzaClaro); doc.rect(M, y, LARG, 7, 'F');
-      doc.setFont('helvetica', 'bold'); doc.setFontSize(9.5); doc.setTextColor(...COR.preto);
-      doc.text(doc.splitTextToSize(titulo, LARG - 44)[0], M + 2, y + 4.8);
-      doc.setTextColor(...COR.cinza);
-      doc.text(itemStatusLabel(it.statusItem), A4.w - M - 2, y + 4.8, { align: 'right' });
-      y += 8.5;
-      if (it.observacao) paragrafo(it.observacao);
-      if (it.notaExecucao) linha('Execução', it.notaExecucao);
-      // Checklist de tarefas do item.
-      if (Array.isArray(it.tarefas) && it.tarefas.length) {
-        const feitas = it.tarefas.filter((t) => t.feito).length;
-        doc.setFont('helvetica', 'bold'); doc.setFontSize(8.5); doc.setTextColor(...COR.preto);
-        garantir(5); doc.text('Checklist (' + feitas + '/' + it.tarefas.length + '):', M, y + 3); y += 5;
-        doc.setFont('helvetica', 'normal'); doc.setFontSize(8.5);
-        it.tarefas.forEach((t) => {
-          garantir(4.4);
-          doc.splitTextToSize((t.feito ? '[x] ' : '[ ] ') + (t.texto || ''), LARG - 4).forEach((ln, j) => { if (j) { garantir(4.4); } doc.setTextColor(...COR.preto); doc.text(ln, M + 3, y + 3); y += 4.4; });
-        });
-        y += 1;
-      }
-    });
-
-    /* ---- relatório fotográfico (antes × depois) ---- */
     const comFoto = [];
     for (const it of itens) {
-      const antes = []; for (const f of (it.fotosAntes || [])) { const r = await rast(f); if (r) antes.push(r); }
-      const depois = []; for (const f of (it.fotosDepois || [])) { const r = await rast(f); if (r) depois.push(r); }
-      if (antes.length || depois.length) comFoto.push({ it, antes, depois });
+      const antes = []; for (const f of (it.fotosAntes || [])) { const r = await rast(f); if (r) antes.push({ img: r, cap: (f && f.descricao) || '', st: f && f.statusFoto }); }
+      const depois = []; for (const f of (it.fotosDepois || [])) { const r = await rast(f); if (r) depois.push({ img: r, cap: (f && f.descricao) || '', st: f && f.statusFoto }); }
+      comFoto.push({ it, antes, depois });
     }
     if (comFoto.length) {
       novaPagina();
       doc.setFont('helvetica', 'bold'); doc.setFontSize(16); doc.setTextColor(...COR.azul);
-      doc.text('RELATÓRIO FOTOGRÁFICO', M, y + 6); y += 12;
+      doc.text('ITENS E RELATÓRIO FOTOGRÁFICO', M, y + 6); y += 12;
       const colW = (LARG - 6) / 2, fotoH = colW * 0.72;
       comFoto.forEach(({ it, antes, depois }) => {
         const titulo = (it.codigo ? it.codigo + ' · ' : '') + [it.ambiente, it.item].filter(Boolean).join(' · ');
-        garantir(8 + fotoH + 8);
+        garantir(8 + 14);
+        // Cabeçalho do item com status à direita.
+        doc.setFillColor(...COR.cinzaClaro); doc.rect(M, y, LARG, 7, 'F');
         doc.setFont('helvetica', 'bold'); doc.setFontSize(9.5); doc.setTextColor(...COR.preto);
-        doc.text(doc.splitTextToSize(titulo, LARG)[0], M, y + 4); y += 7;
+        doc.text(doc.splitTextToSize(titulo, LARG - 44)[0], M + 2, y + 4.8);
+        doc.setTextColor(...COR.cinza);
+        doc.text(itemStatusLabel(it.statusItem), A4.w - M - 2, y + 4.8, { align: 'right' });
+        y += 9;
+        // Observação do item, logo acima das fotos.
+        if (it.observacao) {
+          doc.setFont('helvetica', 'normal'); doc.setFontSize(8.5); doc.setTextColor(...COR.preto);
+          doc.splitTextToSize(String(it.observacao), LARG).forEach((ln) => { garantir(4.4); doc.text(ln, M, y + 3); y += 4.4; });
+          y += 1.5;
+        }
+        if (it.notaExecucao) linha('Execução', it.notaExecucao);
+        // Checklist de tarefas do item.
+        if (Array.isArray(it.tarefas) && it.tarefas.length) {
+          const feitas = it.tarefas.filter((t) => t.feito).length;
+          doc.setFont('helvetica', 'bold'); doc.setFontSize(8.5); doc.setTextColor(...COR.preto);
+          garantir(5); doc.text('Checklist (' + feitas + '/' + it.tarefas.length + '):', M, y + 3); y += 5;
+          doc.setFont('helvetica', 'normal'); doc.setFontSize(8.5);
+          it.tarefas.forEach((t) => {
+            garantir(4.4);
+            doc.splitTextToSize((t.feito ? '[x] ' : '[ ] ') + (t.texto || ''), LARG - 4).forEach((ln, j) => { if (j) { garantir(4.4); } doc.setTextColor(...COR.preto); doc.text(ln, M + 3, y + 3); y += 4.4; });
+          });
+          y += 1;
+        }
+        // Sem fotos: segue para o próximo item (item aparece só com o texto).
+        if (!antes.length && !depois.length) { y += 3; return; }
         const par = Math.max(antes.length, depois.length, 1);
         for (let i = 0; i < par; i++) {
-          garantir(fotoH + 8);
-          const cel = (img, rotulo, x) => {
+          // legenda ocupa até 2 linhas abaixo do rótulo
+          const capLinhas = (cel) => cel && (cel.cap || cel.st) ? Math.min(doc.splitTextToSize(((cel.st ? '[' + itemStatusLabel(cel.st) + '] ' : '') + (cel.cap || '')), colW - 2).length, 2) : 0;
+          const capH = Math.max(capLinhas(antes[i]), capLinhas(depois[i])) * 3.4;
+          garantir(fotoH + 6 + capH + 3);
+          const cel = (cc, rotulo, x) => {
+            const img = cc && cc.img;
             doc.setFillColor(...COR.cinzaClaro); doc.rect(x, y, colW, fotoH, 'F');
             if (img) {
               const rt = img.h ? img.w / img.h : 1.33; let w = colW, h = w / rt; if (h > fotoH) { h = fotoH; w = h * rt; }
@@ -2331,10 +2361,16 @@ const PDFLaudo = (() => {
             doc.setDrawColor(...COR.cinzaClaro); doc.setLineWidth(0.2); doc.rect(x, y, colW, fotoH, 'S');
             doc.setFont('helvetica', 'bold'); doc.setFontSize(7); doc.setTextColor(...COR.cinza);
             doc.text(rotulo, x + 1.5, y + fotoH + 4);
+            // legenda/observação da foto
+            if (cc && (cc.cap || cc.st)) {
+              doc.setFont('helvetica', 'normal'); doc.setFontSize(7); doc.setTextColor(...COR.preto);
+              const txt = (cc.st ? '[' + itemStatusLabel(cc.st) + '] ' : '') + (cc.cap || '');
+              doc.splitTextToSize(txt, colW - 2).slice(0, 2).forEach((ln, k) => doc.text(ln, x + 1.5, y + fotoH + 7.5 + k * 3.4));
+            }
           };
           cel(antes[i], 'ANTES', M);
           cel(depois[i], 'DEPOIS', M + colW + 6);
-          y += fotoH + 7;
+          y += fotoH + 6 + capH + 3;
         }
         y += 3;
       });
@@ -2352,27 +2388,8 @@ const PDFLaudo = (() => {
       });
     }
 
-    /* ---- assinaturas ---- */
-    garantir(52);
-    y += 6; secao('Assinaturas de conclusão');
-    y += 6;
-    const colA = (LARG - 12) / 2;
-    const ass = opts.assinaturas || {};
-    const rExec = (ass.executor && ass.executor.img) ? await rast(ass.executor.img) : null;
-    const rCli = (ass.cliente && ass.cliente.img) ? await rast(ass.cliente.img) : null;
-    const campoAss = (x, rotulo, a, rimg, nomePad) => {
-      if (rimg) { const w = colA * 0.66, h = w * 0.42; try { doc.addImage(rimg.data, rimg.fmt, x, y, w, h, undefined, 'FAST'); } catch (e) {} }
-      const ly = y + 16;
-      doc.setDrawColor(...COR.preto); doc.setLineWidth(0.4); doc.line(x, ly, x + colA, ly);
-      doc.setFont('helvetica', 'normal'); doc.setFontSize(9); doc.setTextColor(...COR.preto);
-      doc.text(rotulo, x, ly + 5);
-      const nome = (a && a.nome) || nomePad || '';
-      if (nome) doc.text(nome, x, ly + 10);
-      if (a && a.em) { doc.setFontSize(7); doc.setTextColor(...COR.cinza); doc.text(fmtDataHora(a.em), x, ly + 14); }
-    };
-    campoAss(M, 'Executor', ass.executor, rExec, opts.execNome || '');
-    campoAss(M + colA + 12, 'Cliente / ocupante', ass.cliente, rCli, '');
-    y += 34;
+    // (A assinatura de conclusão foi removida da OS — login/senha identifica quem fez
+    //  cada fase. Decisão da reunião 26/10/2026.)
 
     /* ---- rodapé ---- */
     const total = doc.getNumberOfPages();
@@ -2383,6 +2400,7 @@ const PDFLaudo = (() => {
       doc.text(String(i) + '/' + total, A4.w / 2, 292, { align: 'center' });
     }
     const nomeArq = String(os.codigo || 'os').replace(/[^\w]+/g, '_').toLowerCase().slice(0, 40);
+    if (opts && opts.saida === 'blob') return doc.output('blob');
     doc.save(`OS_${nomeArq}.pdf`);
   }
 

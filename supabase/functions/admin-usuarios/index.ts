@@ -110,6 +110,29 @@ Deno.serve(async (req) => {
       return json({ ok: true });
     }
 
+    // ---- trocar senha de um usuário ----
+    if (acao === 'senha') {
+      const gestorPuro = ehGestor && !(plataforma || papel === 'admin' || papel === 'dev');
+      if (!(plataforma || papel === 'admin' || papel === 'dev' || ehGestor)) return json({ error: 'Sem permissão' }, 403);
+      const alvo = body?.id;
+      const nova = body?.senha;
+      if (!alvo || !nova) return json({ error: 'id e senha obrigatórios' }, 400);
+      if (String(nova).length < 6) return json({ error: 'A senha deve ter ao menos 6 caracteres' }, 400);
+      const { data: alvoPerfil } = await admin.from('perfis').select('papel, empresa_id, departamento_id').eq('id', alvo).single();
+      if (!alvoPerfil) return json({ error: 'Usuário não encontrado' }, 404);
+      if (!plataforma) {
+        if (alvoPerfil.empresa_id !== empresaId) return json({ error: 'Usuário de outra empresa' }, 403);
+        // ninguém (exceto dev/plataforma) troca a senha de um dev
+        if (alvoPerfil.papel === 'dev') return json({ error: 'Não é permitido alterar a senha de um desenvolvedor pelo app' }, 403);
+        // admin não troca a senha de outro admin; gestor puro só do próprio departamento
+        if (papel === 'admin' && alvoPerfil.papel === 'admin' && alvo !== uid) return json({ error: 'Sem permissão para este usuário' }, 403);
+        if (gestorPuro && departamentoId && alvoPerfil.departamento_id !== departamentoId) return json({ error: 'Usuário de outro departamento' }, 403);
+      }
+      const { error } = await admin.auth.admin.updateUserById(alvo, { password: String(nova) });
+      if (error) return json({ error: error.message }, 400);
+      return json({ ok: true });
+    }
+
     return json({ error: 'ação inválida' }, 400);
   } catch (e) {
     return json({ error: (e as Error)?.message ?? String(e) }, 500);

@@ -55,11 +55,20 @@ const OSData = (() => {
     return arr;
   }
   async function excluirLocal(id) { await prom((await tx(STORE, 'readwrite')).delete(id)); }
+  // Exclusão definitiva (só admin, pela aba de OS inativas): apaga na nuvem e local.
+  async function excluir(id) {
+    const sb = cliente();
+    if (sb && navigator.onLine) { const { error } = await sb.from('ordens_servico').delete().eq('id', id); if (error) throw error; }
+    await excluirLocal(id);
+  }
 
   /* ----------------------------- outbox ------------------------------ */
+  // Id do usuário que está fazendo a ação AGORA (para o histórico/autoria não
+  // ficar atribuído a quem sincroniza depois, possivelmente outra conta).
+  function usuarioAtualId() { try { return (typeof Auth !== 'undefined' && Auth.atual() && Auth.atual().id) || null; } catch (e) { return null; } }
   async function enfileirar(tabela, id, dados) {
     const chave = tabela + ':' + id;
-    await prom((await tx(OUTBOX, 'readwrite')).put({ chave, tabela, id, dados, criadoEm: new Date().toISOString() }));
+    await prom((await tx(OUTBOX, 'readwrite')).put({ chave, tabela, id, dados, usuario_id: usuarioAtualId(), criadoEm: new Date().toISOString() }));
   }
   async function pendencias() { return (await prom((await tx(OUTBOX, 'readonly')).getAll())) || []; }
   async function temPendentes() { return (await pendencias()).length; }
@@ -80,7 +89,17 @@ const OSData = (() => {
       area_locada: os.areaLocada || null, locatario: os.locatario || null,
       observacoes: os.observacoes || null,
       abertura_status: os.aberturaStatus || 'em_andamento',
+      departamento_id: os.departamentoId || null,
+      direcionamento: os.direcionamento || null,
+      direcionamento_motivo: os.direcionamentoMotivo || null,
+      direcionado_por: os.direcionadoPor || null,
+      direcionado_em: os.direcionadoEm || null,
+      respondido_por: os.respondidoPor || null,
+      respondido_em: os.respondidoEm || null,
       aberta_em: os.abertaEm || new Date().toISOString(),
+      aberta_por: os.abertaPor || null,
+      cnpj_cliente: os.cnpjCliente || null,
+      pdf_cliente_url: os.pdfClienteUrl || null,
       tipo: os.tipo || 'corretiva',
       status: os.status || 'aberta',
       responsabilidade: os.responsabilidade || null,
@@ -93,6 +112,9 @@ const OSData = (() => {
       executor_id: os.executorId || null,
       previsao_inicio: os.previsaoInicio || null,
       previsao_termino: os.previsaoTermino || null,
+      cv_cg_rq: os.cvCgRq || null,
+      fase: os.fase || 1,
+      ativo: os.ativo === false ? false : true,
       assinaturas: os.assinaturas || {},
       recorrencia: os.recorrencia || {},
     };
@@ -134,10 +156,16 @@ const OSData = (() => {
       imovel: campos.imovel || '', endereco: campos.endereco || '',
       areaLocada: campos.areaLocada || '', locatario: campos.locatario || '',
       observacoes: campos.observacoes || '',
-      aberturaStatus: 'em_andamento', abertaEm: new Date().toISOString(),
+      aberturaStatus: campos.aberturaStatus || 'em_andamento', abertaEm: new Date().toISOString(),
+      // Quem abriu: grava já na criação (o servidor confirma com auth.uid()), para
+      // a OS recém-criada (ainda não sincronizada) já mostrar quem abriu na grade.
+      abertaPor: campos.abertaPor || (typeof Auth !== 'undefined' && Auth.atual() ? Auth.atual().id : null),
+      cnpjCliente: campos.cnpjCliente || null,
+      departamentoId: campos.departamentoId || null,
       tipo: campos.tipo || 'corretiva',
       // preenchidos pelo servidor na sincronização
       numero: null, codigo: null, status: 'aberta',
+      fase: 1, ativo: true, cvCgRq: campos.cvCgRq || null,
       // sugeridos quando a OS nasce de uma vistoria
       responsabilidade: campos.responsabilidade || null,
       prioridade: campos.prioridade || null,
@@ -179,8 +207,12 @@ const OSData = (() => {
     try {
       // Ordem importa: cabeçalho antes dos itens/sessões (FK os_id).
       const ordem = { ordens_servico: 0, os_itens: 1, os_sessoes: 2 };
-      const fila = (await pendencias()).sort((a, b) =>
-        (ordem[a.tabela] - ordem[b.tabela]) || a.criadoEm.localeCompare(b.criadoEm));
+      // Só envia a fila DO PRÓPRIO usuário logado: evita que outra conta no mesmo
+      // aparelho sincronize (e seja registrada como autora) ações de terceiros.
+      const meuId = usuarioAtualId();
+      const fila = (await pendencias())
+        .filter((p) => !p.usuario_id || !meuId || p.usuario_id === meuId)
+        .sort((a, b) => (ordem[a.tabela] - ordem[b.tabela]) || a.criadoEm.localeCompare(b.criadoEm));
       for (const p of fila) {
         try {
           const q = sb.from(p.tabela).upsert(p.dados, { onConflict: 'id' });
@@ -222,6 +254,20 @@ const OSData = (() => {
     return data || [];
   }
 
+  // Contagem leve de itens por OS (sem baixar fotos) — para a coluna "Itens"
+  // da Gestão. Devolve um mapa { os_id: quantidade }.
+  async function contarItens(empresaId) {
+    const sb = cliente();
+    if (!sb) return {};
+    let q = sb.from('os_itens').select('os_id');
+    if (empresaId) q = q.eq('empresa_id', empresaId);
+    const { data, error } = await q;
+    if (error) return {};
+    const m = {};
+    (data || []).forEach((r) => { m[r.os_id] = (m[r.os_id] || 0) + 1; });
+    return m;
+  }
+
   // Converte uma linha do banco (snake) para o agregado local (camel).
   function daLinha(r) {
     return {
@@ -230,11 +276,18 @@ const OSData = (() => {
       imovel: r.imovel, endereco: r.endereco, areaLocada: r.area_locada,
       locatario: r.locatario, observacoes: r.observacoes,
       aberturaStatus: r.abertura_status, abertaEm: r.aberta_em, abertaPor: r.aberta_por,
+      aberturaConcluidaEm: r.abertura_concluida_em,
+      departamentoId: r.departamento_id,
+      cnpjCliente: r.cnpj_cliente, pdfClienteUrl: r.pdf_cliente_url,
+      direcionamento: r.direcionamento, direcionamentoMotivo: r.direcionamento_motivo,
+      direcionadoPor: r.direcionado_por, direcionadoEm: r.direcionado_em,
+      respondidoPor: r.respondido_por, respondidoEm: r.respondido_em,
       tipo: r.tipo || 'corretiva',
       status: r.status, responsabilidade: r.responsabilidade, prioridade: r.prioridade,
       complexidade: r.complexidade, especialidades: r.especialidades || [],
       ferramentas: r.ferramentas, insumos: r.insumos, maoDeObra: r.mao_de_obra,
       executorId: r.executor_id, previsaoInicio: r.previsao_inicio, previsaoTermino: r.previsao_termino,
+      cvCgRq: r.cv_cg_rq, fase: r.fase || 1, ativo: r.ativo !== false,
       inicioReal: r.inicio_real, terminoReal: r.termino_real,
       fechadaPor: r.fechada_por, fechadaEm: r.fechada_em,
       assinaturas: r.assinaturas || {},
@@ -258,10 +311,21 @@ const OSData = (() => {
 
   // OS completa: usa o agregado local; se online e faltando itens, busca na
   // nuvem (cabeçalho + itens + sessões) e atualiza o cache local.
+  // ids de OS com alterações ainda não sincronizadas (cabeçalho, itens ou sessões).
+  async function idsPendentes() {
+    const s = new Set();
+    try { (await pendencias()).forEach((p) => { if (p.id) s.add(p.id); if (p.dados && p.dados.os_id) s.add(p.dados.os_id); }); } catch (e) {}
+    return s;
+  }
+
   async function obterCompleto(id) {
     let os = await obter(id);
     const sb = cliente();
-    if (sb && navigator.onLine) {
+    // Se há mudança local desta OS ainda não enviada, NÃO sobrescreve com a nuvem
+    // (senão a tela volta ao estado antigo depois de salvar — bug do QA).
+    let pend = false;
+    try { pend = (await idsPendentes()).has(id); } catch (e) {}
+    if (sb && navigator.onLine && !pend) {
       try {
         const { data: cab } = await sb.from('ordens_servico').select('*').eq('id', id).single();
         if (cab) {
@@ -300,6 +364,14 @@ const OSData = (() => {
     sincronizar().catch(() => {});
     return os;
   }
+  // Remove um item da OS (usado ao continuar/corrigir a abertura).
+  async function excluirItem(os, itemId) {
+    os.itens = (os.itens || []).filter((x) => x.id !== itemId);
+    await salvarLocal(os);
+    const sb = cliente();
+    if (sb && navigator.onLine) { try { await sb.from('os_itens').delete().eq('id', itemId); } catch (e) {} }
+    return os;
+  }
   // Registra uma sessão de campo (abertura ou execução) com GPS.
   async function adicionarSessao(os, sessao) {
     sessao.id = sessao.id || uuid();
@@ -311,9 +383,9 @@ const OSData = (() => {
   }
 
   return {
-    uuid, novaOS, novoItem, salvar, salvarLocal, obter, obterCompleto, listar, excluirLocal,
-    enfileirarOS, sincronizar, temPendentes, baixarNuvem,
-    atualizarCabecalho, atualizarItem, adicionarSessao,
+    uuid, novaOS, novoItem, salvar, salvarLocal, obter, obterCompleto, listar, excluirLocal, excluir,
+    enfileirarOS, sincronizar, temPendentes, idsPendentes, baixarNuvem, contarItens,
+    atualizarCabecalho, atualizarItem, excluirItem, adicionarSessao,
     linhaCabecalho, linhaItem, linhaSessao, daLinha,
   };
 })();

@@ -4,7 +4,7 @@
  * ========================================================================= */
 
 const App = (() => {
-  const APP_VERSION = 'v101'; // marcador de versão (aparece no rodapé da home)
+  const APP_VERSION = 'v147'; // marcador de versão (aparece no rodapé da home)
   const root = () => document.getElementById('app');
   let atual = null; // vistoria carregada em memória
   const _ultCloudCheck = {}; // último check da nuvem por vistoria (desempenho)
@@ -65,6 +65,8 @@ const App = (() => {
 
   // Fotos podem ser string (formato antigo) ou objeto { url, descricao, risco }.
   const fotoUrl = (f) => (typeof f === 'string' ? f : (f && f.url) || '');
+  // Miniatura para listas/galeria (leve, offline). Cai para a foto cheia se não houver.
+  const fotoThumb = (f) => (typeof f === 'string' ? f : ((f && f.thumb) || (f && f.url) || ''));
   const fotoRisco = (f) => (typeof f === 'string' ? null : (f && f.risco) || null);
   const fotoDesc = (f) => (typeof f === 'string' ? '' : (f && f.descricao) || '');
 
@@ -131,6 +133,23 @@ const App = (() => {
     t.classList.add('show');
     clearTimeout(t._timer);
     t._timer = setTimeout(() => t.classList.remove('show'), 2200);
+  }
+
+  // Indicador discreto "✓ salvo" (auto-save). Pisca um selo pequeno no canto
+  // superior direito a cada salvamento automático de campo. Pedido da reunião 24/11.
+  function flashSalvo(txt) {
+    let s = document.getElementById('salvo-tag');
+    if (!s) { s = document.createElement('div'); s.id = 'salvo-tag'; document.body.appendChild(s); }
+    s.textContent = txt || '✓ salvo';
+    s.classList.add('show');
+    clearTimeout(s._timer);
+    s._timer = setTimeout(() => s.classList.remove('show'), 1400);
+  }
+  // Agenda um salvamento com debounce por chave (evita gravar a cada tecla).
+  const _autoSaveTimers = {};
+  function autoSalvar(chave, fn, ms) {
+    clearTimeout(_autoSaveTimers[chave]);
+    _autoSaveTimers[chave] = setTimeout(async () => { try { await fn(); flashSalvo(); } catch (e) {} }, ms == null ? 500 : ms);
   }
 
   /* ----------------- modais animados (do sistema, não do navegador) ---- */
@@ -287,18 +306,77 @@ const App = (() => {
     _pushId = v.id;
     try { Sync.marcarPendente(v.id); } catch (e) {} // rede de segurança (reenvio automático)
     if (_pushTimer) clearTimeout(_pushTimer);
-    _pushTimer = setTimeout(() => {
+    _pushTimer = setTimeout(async () => {
       _pushTimer = null;
       const alvo = (atual && atual.id === _pushId) ? atual : null;
-      if (alvo) { try { Sync.push(alvo); } catch (e) {} }
-      else { try { Sync.sincronizarPendentes(); } catch (e) {} }
+      if (alvo) {
+        // Fotos novas vão leves pra nuvem: sobe a cheia pro Storage e deixa só
+        // URL + miniatura no registro (se online). Em erro, mantém base64.
+        try { if (navigator.onLine && await externalizarFotos(alvo)) await DB.salvar(alvo); } catch (e) {}
+        try { Sync.push(alvo); } catch (e) {}
+      } else { try { Sync.sincronizarPendentes(); } catch (e) {} }
     }, 3000);
   }
   async function persistir() {
     if (atual) {
       await DB.salvar(atual);
+      marcarSalvo();      // indicador visual "Salvo ✓"
       agendarPush(atual); // offline-first: UI não espera a nuvem
     }
+  }
+
+  // Indicador discreto de "salvo" (dá segurança visual a quem está vistoriando).
+  let _salvoTimer = null;
+  function marcarSalvo() {
+    let el = document.getElementById('vs-salvo');
+    if (!el) { el = document.createElement('div'); el.id = 'vs-salvo'; el.className = 'vs-salvo'; document.body.appendChild(el); }
+    el.textContent = navigator.onLine ? '✓ Salvo' : '✓ Salvo no aparelho';
+    el.classList.add('show');
+    clearTimeout(_salvoTimer);
+    _salvoTimer = setTimeout(() => el.classList.remove('show'), 1600);
+  }
+
+  // SALVAMENTO CONTÍNUO: grava o trabalho sempre que o app vai para segundo
+  // plano ou está prestes a ser encerrado (inclui quando o SO mata a aba por
+  // memória — causa comum de perda no celular). Best-effort, grava local e,
+  // se online, empurra pra nuvem.
+  let _autoSalvarReg = false;
+  function registrarAutoSalvar() {
+    if (_autoSalvarReg) return;
+    _autoSalvarReg = true;
+    const salvarRapido = () => {
+      try {
+        if (atual) {
+          DB.salvar(atual);
+          if (navigator.onLine) { try { Sync.push(atual); } catch (e) {} }
+        }
+      } catch (e) {}
+    };
+    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') salvarRapido(); });
+    window.addEventListener('pagehide', salvarRapido);
+  }
+
+  // Checa a nuvem SEM travar a navegação. Se vier versão mais nova, atualiza o
+  // cache local e re-renderiza. Protege trabalho local mais recente (v105).
+  async function verificarNuvemVistoria(id) {
+    try {
+      if (!atual || atual.id !== id) return;
+      const meta = await Sync.obterMeta(id);
+      const carimbo = meta && meta.atualizado_em;
+      if (!atual || atual.id !== id) return;
+      if (!carimbo || atual._cloudAt === carimbo) return;
+      const nuvem = await Sync.obter(id);
+      if (!nuvem || !atual || atual.id !== id) return;
+      const tLocal = atual.atualizadoEm ? Date.parse(atual.atualizadoEm) || 0 : 0;
+      const tNuvem = nuvem.atualizadoEm ? Date.parse(nuvem.atualizadoEm) || 0 : 0;
+      if (tNuvem >= tLocal) {
+        // Atualiza em memória/cache (silencioso): aparece na próxima navegação,
+        // sem re-renderizar por cima de quem pode estar editando.
+        nuvem._cloudAt = carimbo || null; atual = nuvem; await DB.salvar(nuvem);
+      } else {
+        try { Sync.marcarPendente(id); Sync.push(atual); } catch (e) {}
+      }
+    } catch (e) {}
   }
 
   // Garante que os locais padrão existam no banco local (1ª execução).
@@ -314,8 +392,12 @@ const App = (() => {
   }
 
   function nav(hash) {
-    if (location.hash === hash) router();
-    else location.hash = hash;
+    // location.hash sempre tem '#'; o argumento costuma vir sem. Normaliza para
+    // comparar certo — senão, navegar para a MESMA rota (ex.: voltar de uma tela
+    // aberta sem trocar o hash) não disparava render nenhum. (bug 25/11)
+    const alvo = (hash && hash.charAt(0) === '#') ? hash : '#' + (hash || '/');
+    if (location.hash === alvo || (location.hash === '' && alvo === '#/')) router();
+    else location.hash = alvo;
   }
 
   /* Pilha de navegação: o botão "voltar" (‹) volta para a TELA ANTERIOR de
@@ -350,8 +432,13 @@ const App = (() => {
     fabVideo(partes[0] === 'v' && !!partes[1] && modoImovel());
 
     if (partes.length === 0) return telaLauncher();
-    if (partes[0] === 'vistorias') return telaHome();
-    if (partes[0] === 'nova') return modoImovel() ? telaFormImovel() : telaFormVistoria();
+    // Somente-OS não acessa o módulo de vistorias (nem por link/rota).
+    const soOS = !temAcessoVistorias() && (Auth.pode('abrir_os') || Auth.pode('executar_os') || Auth.pode('gerir_os'));
+    if (['vistorias', 'nova', 'locais', 'local', 'config-termo', 'corretivas', 'demandas', 'painel', 'todas'].includes(partes[0]) && soOS) {
+      return nav('/os');
+    }
+    if (partes[0] === 'vistorias') { if (!temAcessoVistorias()) return telaLauncher(); return telaHome(); }
+    if (partes[0] === 'nova') { if (!Auth.pode('criar_vistorias')) return telaLauncher(); return modoImovel() ? telaFormImovel() : telaFormVistoria(); }
     if (partes[0] === 'config-termo') {
       if (!modoImovel() || !Auth.pode('gerenciar_usuarios')) return telaHome();
       return telaConfigTermo();
@@ -396,8 +483,24 @@ const App = (() => {
     if (partes[0] === 'os') {
       if (!(Auth.pode('abrir_os') || Auth.pode('executar_os') || Auth.pode('gerir_os'))) return telaHome();
       const sub = partes[1];
-      if (sub === 'nova') { if (!(Auth.pode('abrir_os') || Auth.pode('gerir_os'))) return telaHome(); return telaOSNova(); }
-      if (sub === 'especialidades') { if (!Auth.pode('gerir_os')) return telaHome(); return telaOSEspecialidades(); }
+      if (sub === 'nova') { if (!(Auth.pode('abrir_os') || Auth.pode('gerir_os'))) return nav('/os'); return telaOSNova(); }
+      if (sub === 'especialidades') { if (!Auth.pode('gerir_os')) return nav('/os'); return telaOSEspecialidades(); }
+      if (sub === 'ferramentas') { if (!Auth.pode('gerir_os')) return nav('/os'); return telaOSFerramentas(); }
+      if (sub === 'cadastros') { if (!(Auth.pode('gerir_os') || Auth.pode('gerenciar_usuarios'))) return nav('/os'); return telaOSCadastros(); }
+      if (sub === 'inativas') { if (!(Auth.pode('gerenciar_usuarios') || Auth.ehAdmin())) return nav('/os'); return telaOSInativas(); }
+      if (sub === 'painel') { return telaOSHome(); }
+      if (sub === 'executar') { if (!(podeOS('executar_os') || podeOS('gerir_os'))) return nav('/os'); return telaOSExecutar(); }
+      if (sub === 'direcionadas') { if (!(podeOS('gerir_os') || Auth.pode('gestor_departamento') || podeOS('abrir_os'))) return nav('/os'); return telaOSDirecionadas(); }
+      if (sub === 'usuarios') {
+        if (!Auth.pode('gerenciar_usuarios')) return nav('/os');
+        if (Auth.ehPlataforma() && !empresaAtiva) { toast('Escolha uma empresa para acessar'); return telaEmpresas(); }
+        return telaUsuarios({ osCtx: true });
+      }
+      if (sub === 'departamentos') {
+        if (!Auth.pode('gerenciar_usuarios')) return nav('/os');
+        if (Auth.ehPlataforma() && !empresaAtiva) { toast('Escolha uma empresa para acessar'); return telaEmpresas(); }
+        return telaDepartamentos({ osCtx: true });
+      }
       if (sub) return telaOSDetalhe(sub);
       return telaOSHome();
     }
@@ -412,24 +515,30 @@ const App = (() => {
       // memória (não relê os megabytes do banco nem bate na nuvem a cada tela).
       const mesmo = atual && atual.id === id;
       if (!mesmo) atual = await DB.obter(id);
-      // Atualiza a partir da NUVEM só ao ABRIR a vistoria (ou a cada 60s), e
-      // sem rebaixar o próprio upload (compara o carimbo). Sem isso, uma cópia
-      // antiga "gruda" (fotos/itens que chegaram de outro aparelho).
-      const agora = Date.now();
-      if (navigator.onLine && !Sync.estaPendente(id) && (!mesmo || agora - (_ultCloudCheck[id] || 0) > 60000)) {
+      // Aparelho novo / vistoria que só está na nuvem: baixa o objeto completo
+      // (ambientes, fotos) e guarda no aparelho. Sem isso dava "não encontrada".
+      if (!atual && navigator.onLine) {
         try {
-          const meta = await Sync.obterMeta(id);
-          const carimbo = meta && meta.atualizado_em;
-          if (!atual || (carimbo && atual._cloudAt !== carimbo)) {
-            const nuvem = await Sync.obter(id);
-            if (nuvem) { nuvem._cloudAt = carimbo || null; atual = nuvem; await DB.salvar(nuvem); }
-          }
-          _ultCloudCheck[id] = agora;
+          toast('Abrindo da nuvem...');
+          const nuvem = await Sync.obter(id);
+          if (nuvem) { atual = nuvem; try { await DB.salvar(nuvem); } catch (e) {} }
         } catch (e) {}
       }
       if (!atual) {
-        toast('Vistoria não encontrada');
+        toast(navigator.onLine ? 'Vistoria não encontrada' : 'Sem conexão — abra com internet na 1ª vez neste aparelho');
         return nav('/vistorias');
+      }
+      // Vistorias antigas (cache anterior à numeração) não têm o ID localmente:
+      // busca leve só o código (não baixa fotos) para o cabeçalho e o PDF.
+      if (navigator.onLine && atual && !atual.codigo) {
+        try { const m = await Sync.obterMeta(id); if (m && m.codigo && atual && atual.id === id) { atual.codigo = m.codigo; atual.numero = m.numero; } } catch (e) {}
+      }
+      // RESPONSIVIDADE: mostra JÁ o que está no aparelho; a checagem da nuvem roda
+      // em SEGUNDO PLANO (não trava o clique) e re-renderiza se vier algo mais novo.
+      const agora = Date.now();
+      if (navigator.onLine && !Sync.estaPendente(id) && (!mesmo || agora - (_ultCloudCheck[id] || 0) > 60000)) {
+        _ultCloudCheck[id] = agora;
+        verificarNuvemVistoria(id); // fire-and-forget
       }
       atual.subareasCustom = atual.subareasCustom || {};
       const sub = partes[2];
@@ -514,9 +623,13 @@ const App = (() => {
             <div class="login-opcoes">
               <button class="card login-op" data-area="vistorias">🏢<span>Sistema de Vistorias</span><small>Termos, laudos e relatórios</small></button>
               <button class="card login-op" data-area="os">🧰<span>Sistema de OS</span><small>Ordens de serviço</small></button>
+              <button class="card login-op" data-area="cliente">👤<span>Portal do Cliente</span><small>Acesso por CNPJ, sem senha</small></button>
             </div>
           </div><p class="rodape muted center">${esc(APP_VERSION)}</p></div>`;
-        root().querySelectorAll('[data-area]').forEach((b) => (b.onclick = () => { escolha.area = b.dataset.area; render(); }));
+        root().querySelectorAll('[data-area]').forEach((b) => (b.onclick = () => {
+          if (b.dataset.area === 'cliente') { location.href = 'cliente.html'; return; } // portal público (CNPJ, sem login)
+          escolha.area = b.dataset.area; render();
+        }));
         return;
       }
       if (precisaEmpresa) {
@@ -612,11 +725,19 @@ const App = (() => {
   /* Tela de entrada: a pessoa escolhe a área (Vistorias / Sistema de OS /
    * Painel). A OS segue conectada às vistorias (Gerar OS da vistoria,
    * vínculo vistoriaId); aqui só separamos a navegação. */
+  // Acesso ao módulo de Vistorias (qualquer permissão de vistoria). Usuário
+  // "somente OS" não tem nenhuma delas e, portanto, não abre o de vistorias.
+  function temAcessoVistorias() {
+    return Auth.pode('criar_vistorias') || Auth.pode('ver_departamento') || Auth.pode('ver_todos')
+      || Auth.pode('finalizar_exportar') || Auth.pode('aprovar');
+  }
+
   function telaLauncher() {
     const u = Auth.atual() || {};
     const papelLabel = u.papel === 'dev' ? 'Desenvolvedor' : u.papel === 'admin' ? 'Administrador' : 'Vistoriador';
     const emp = (Auth.ehPlataforma() && empresaAtiva) ? empresaAtiva.nome : (u.empresaNome || '');
     const temOS = Auth.pode('abrir_os') || Auth.pode('executar_os') || Auth.pode('gerir_os');
+    const temVistorias = temAcessoVistorias();
     const temPainel = Auth.pode('ver_todos') || Auth.pode('ver_departamento');
     const pend = Sync.temPendentes();
     root().innerHTML = `
@@ -634,7 +755,7 @@ const App = (() => {
            </div>` : ''}
         <h2 class="section-title">Escolha o sistema</h2>
         <div class="launcher-grid">
-          <button class="card launcher-tile" data-go="/vistorias">🏢<span>Vistorias</span><small>Termos, laudos e relatórios</small></button>
+          ${temVistorias ? `<button class="card launcher-tile" data-go="/vistorias">🏢<span>Vistorias</span><small>Termos, laudos e relatórios</small></button>` : ''}
           ${temOS ? `<button class="card launcher-tile" data-go="/os">🧰<span>Ordens de Serviço</span><small>Abrir, executar e acompanhar</small></button>` : ''}
           ${temPainel ? `<button class="card launcher-tile" data-go="/painel">📊<span>Painel do gestor</span><small>Visão geral e exportações</small></button>` : ''}
         </div>
@@ -738,9 +859,12 @@ const App = (() => {
     const locaisV = (await DB.listar()).filter((v) => !v.ehCorretiva);
     const byId = {};
     locaisV.forEach((v) => (byId[v.id] = v));
+    // Gestor enxerga as vistorias da EQUIPE (do seu departamento), não só as
+    // próprias — assim vê as que demandou, inclusive já em andamento.
+    const gestorVer = podeGerenciarDemanda() || Auth.pode('ver_departamento') || Auth.pode('ver_todos');
     try {
       if (navigator.onLine) {
-        const nuvem = await Sync.listarMinhas();
+        const nuvem = gestorVer ? await Sync.listarTodas(escopoEmpresaId()) : await Sync.listarMinhas();
         nuvem.forEach((n) => {
           if (!byId[n.id])
             byId[n.id] = {
@@ -749,8 +873,15 @@ const App = (() => {
               cliente: n.cliente,
               mesAnoRef: n.mes_ano_ref,
               status: n.status,
+              codigo: n.codigo,
+              vistoriadorNome: n.vistoriador_nome,
               _nuvem: true,
             };
+          else {
+            // Injeta o ID (código) e o executor nas locais cujo cache é anterior.
+            if (!byId[n.id].codigo && n.codigo) byId[n.id].codigo = n.codigo;
+            if (!byId[n.id].vistoriadorNome && n.vistoriador_nome) byId[n.id].vistoriadorNome = n.vistoriador_nome;
+          }
         });
       }
     } catch (e) {}
@@ -760,14 +891,16 @@ const App = (() => {
         const status = v.status || 'em_andamento';
         const [stLbl, stCls] = STATUS_VIS[status] || STATUS_VIS.em_andamento;
         const badge = `<span class="badge ${stCls}">${stLbl}</span>`;
-        const attrs = (texto) => `data-go="/v/${v.id}" data-filtro="${status}" data-busca="${esc(texto.toLowerCase())}"`;
+        const idBadge = v.codigo ? `<span class="vist-id">ID: ${esc(v.codigo)}</span>` : '';
+        const attrs = (texto) => `data-go="/v/${v.id}" data-filtro="${status}" data-busca="${esc(([v.codigo].concat([texto])).filter(Boolean).join(' ').toLowerCase())}"`;
         if (v._nuvem) {
           return `
-        <button class="card vist-card" ${attrs([v.empreendimento, v.cliente, v.mesAnoRef].filter(Boolean).join(' '))}>
+        <button class="card vist-card" ${attrs([v.empreendimento, v.cliente, v.mesAnoRef, v.vistoriadorNome].filter(Boolean).join(' '))}>
           <div class="vist-card-top">
             <strong>${esc(v.cliente || v.empreendimento || 'Sem nome')}</strong>${badge}
           </div>
-          <div class="muted">${[v.empreendimento, v.mesAnoRef ? 'Ref. ' + v.mesAnoRef : ''].filter(Boolean).map(esc).join(' · ')}</div>
+          <div class="muted">${idBadge}${[v.empreendimento, v.mesAnoRef ? 'Ref. ' + v.mesAnoRef : ''].filter(Boolean).map(esc).join(' · ')}</div>
+          ${gestorVer && v.vistoriadorNome ? `<div class="muted">👤 Executor: ${esc(v.vistoriadorNome)}</div>` : ''}
           <div class="vist-card-stats"><span>☁ na nuvem — toque para abrir</span></div>
         </button>`;
         }
@@ -778,7 +911,7 @@ const App = (() => {
           <div class="vist-card-top">
             <strong>${esc(titulo)}</strong>${badge}
           </div>
-          <div class="muted">${esc(v.locataria || v.cliente || '')} · ${esc(TERMO_LABEL_DE(v))}</div>
+          <div class="muted">${idBadge}${esc(v.locataria || v.cliente || '')} · ${esc(TERMO_LABEL_DE(v))}</div>
           <div class="vist-card-stats"><span>${(v.ambientes || []).length} ambientes</span><span>${(v.ambientes || []).reduce((n, a) => n + (a.itens || []).length, 0)} itens</span></div>
         </button>`;
         }
@@ -788,7 +921,7 @@ const App = (() => {
           <div class="vist-card-top">
             <strong>${esc(v.cliente || v.empreendimento || 'Sem nome')}</strong>${badge}
           </div>
-          <div class="muted">${[v.empreendimento, v.mesAnoRef ? 'Ref. ' + v.mesAnoRef : ''].filter(Boolean).map(esc).join(' · ')}</div>
+          <div class="muted">${idBadge}${[v.empreendimento, v.mesAnoRef ? 'Ref. ' + v.mesAnoRef : ''].filter(Boolean).map(esc).join(' · ')}</div>
           <div class="vist-card-stats">
             <span>${st.total} itens</span>
             <span class="dot dot-crit">${st.risco.Critico} críticos</span>
@@ -844,9 +977,10 @@ const App = (() => {
             return tiles.length ? `<div class="admin-grid">${tiles.join('')}</div>` : '';
           })()
         }
-        <h2 class="section-title">Minhas vistorias</h2>
+        <h2 class="section-title">${gestorVer ? 'Vistorias (minhas e da equipe)' : 'Minhas vistorias'}</h2>
         ${lista.length > 4 ? barraBusca('busca-home', 'Buscar por imóvel, cliente, código...', [{ label: 'Em andamento', valor: 'em_andamento' }, { label: 'Finalizado', valor: 'finalizada' }, { label: 'Assinado', valor: 'assinada' }, { label: 'Aprovado', valor: 'aprovada' }]) : ''}
         ${lista.length ? cards : '<p class="muted center">Nenhuma vistoria ainda. Crie a primeira.</p>'}
+        <button class="btn btn-outline btn-block" id="btn-sync-tudo" style="margin-top:10px">🔄 Sincronizar tudo (celular ↔ computador)</button>
         <div class="home-actions">
           <button class="btn btn-ghost" data-go="/locais">📍 Locais</button>
           <button class="btn btn-ghost" data-go="/config">⚙️ Configurações</button>
@@ -866,6 +1000,8 @@ const App = (() => {
         toast(r && r.restantes ? 'Ainda há pendências — verifique a conexão' : 'Tudo sincronizado ✓');
         telaHome();
       };
+    const bst = document.getElementById('btn-sync-tudo');
+    if (bst) bst.onclick = () => sincronizarTudo();
     document.getElementById('btn-sair').onclick = async () => {
       if (!(await confirmar('Deseja sair da sua conta?', { titulo: 'Sair', okLabel: 'Sair', perigo: true }))) return;
       await Auth.sair();
@@ -875,6 +1011,41 @@ const App = (() => {
     // Acesso OCULTO ao painel de empresas (só dono da plataforma): segurar a
     // marca "VS INSPECTA" por ~1s. Sem botão visível — seguro em apresentações.
     if (Auth.ehPlataforma()) ativarAcessoOcultoPlataforma();
+  }
+
+  // Sincronização completa sob demanda (nos dois sentidos, via nuvem):
+  // 1) ENVIA as vistorias pendentes deste aparelho; 2) BAIXA da nuvem as que
+  // estão mais novas ou que ainda não existem aqui (ex.: feitas no outro aparelho).
+  async function sincronizarTudo() {
+    if (!navigator.onLine) return toast('Sem conexão — conecte à internet para sincronizar');
+    const bst = document.getElementById('btn-sync-tudo');
+    const rotulo = bst ? bst.textContent : '';
+    if (bst) { bst.disabled = true; bst.textContent = '🔄 Sincronizando...'; }
+    let enviadas = 0, baixadas = 0;
+    try {
+      const antes = Sync.temPendentes();
+      const r = await Sync.sincronizarPendentes();
+      enviadas = Math.max(0, antes - ((r && r.restantes) || 0));
+    } catch (e) {}
+    try {
+      const verTodos = Auth.pode('ver_todos') || Auth.pode('ver_departamento');
+      const nuvem = (verTodos ? await Sync.listarTodas(escopoEmpresaId()) : await Sync.listarMinhas()) || [];
+      const locais = {}; try { (await DB.listar()).forEach((v) => (locais[v.id] = v)); } catch (e) {}
+      let i = 0;
+      for (const n of nuvem) {
+        i++;
+        const loc = locais[n.id];
+        const tN = Date.parse(n.atualizado_em || '') || 0;
+        const tL = loc ? (Date.parse(loc.atualizadoEm || '') || 0) : -1;
+        if (!loc || tN > tL) { // falta aqui ou a nuvem está mais nova
+          if (bst) bst.textContent = '🔄 Baixando ' + i + '/' + nuvem.length + '...';
+          try { const full = await Sync.obter(n.id); if (full) { full._cloudAt = n.atualizado_em; await DB.salvar(full); baixadas++; } } catch (e) {}
+        }
+      }
+    } catch (e) {}
+    if (bst) { bst.disabled = false; bst.textContent = rotulo || '🔄 Sincronizar tudo (celular ↔ computador)'; }
+    toast('Sincronizado ✓' + (enviadas ? ' · ' + enviadas + ' enviada(s)' : '') + (baixadas ? ' · ' + baixadas + ' baixada(s)' : (!enviadas ? ' · tudo em dia' : '')));
+    telaHome();
   }
 
   function ativarAcessoOcultoPlataforma() {
@@ -1195,7 +1366,7 @@ const App = (() => {
       ${barra(atual.empreendimento, '/vistorias')}
       <main class="container">
         <div class="hub-head">
-          <div class="muted">${esc(atual.cliente || '')} · Ref. ${esc(atual.mesAnoRef || '')}</div>
+          <div class="muted">${atual.codigo ? '<span class="vist-id">ID: ' + esc(atual.codigo) + '</span> ' : ''}${esc(atual.cliente || '')} · Ref. ${esc(atual.mesAnoRef || '')}</div>
           <span class="badge ${finalizada ? 'badge-ok' : 'badge-prog'}">
             ${finalizada ? 'Finalizada' : 'Em andamento'}</span>
         </div>
@@ -1229,6 +1400,7 @@ const App = (() => {
         </div>
 
         <div class="hub-actions">
+          ${finalizada && st.naoConforme && Auth.pode('demandar_corretiva') ? `<button class="btn btn-ok" id="btn-demandar-corr">📤 Demandar corretiva</button>` : ''}
           ${Auth.pode('finalizar_exportar') ? `<button class="btn btn-ghost" id="btn-excel">📊 Cronograma (Excel)</button>` : ''}
           ${Auth.pode('finalizar_exportar') ? `<button class="btn btn-ghost" id="btn-finalizar">${finalizada ? 'Reabrir vistoria' : 'Finalizar vistoria'}</button>` : ''}
           ${finalizada && Auth.pode('aprovar') ? `<button class="btn btn-ok" id="btn-aprovar">${jaAprovei ? 'Retirar aprovação' : 'Aprovar documento'}</button>` : ''}
@@ -1255,6 +1427,8 @@ const App = (() => {
     if (tilePdf) tilePdf.onclick = () => gerarPDF();
     const tileGos = document.getElementById('tile-gerar-os');
     if (tileGos) tileGos.onclick = () => gerarOSDaVistoria(atual);
+    const btnDemCorr = document.getElementById('btn-demandar-corr');
+    if (btnDemCorr) btnDemCorr.onclick = () => demandarCorretiva(atual);
     const btnExcel = document.getElementById('btn-excel');
     if (btnExcel) btnExcel.onclick = () => exportarExcel(atual);
     const btnFinalizar = document.getElementById('btn-finalizar');
@@ -1303,10 +1477,25 @@ const App = (() => {
     let corrNuvem = [];
     try { if (navigator.onLine) corrNuvem = await Sync.listarCorretivasEmpresa(escopoEmpresaId()); } catch (e) {}
 
+    // Demandas de corretiva (direcionadas a um depto; gestor encaminha a um executor; aceite/recusa).
+    let demCorr = [];
+    let perfisC = [];
+    try {
+      if (navigator.onLine) {
+        const { data } = await Auth.client().from('demandas').select('*').eq('tipo', 'corretiva').order('criado_em', { ascending: false });
+        demCorr = data || [];
+        if (demCorr.length) {
+          let qp = Auth.client().from('perfis').select('id,nome,email,departamento_id').order('nome');
+          const esc2 = escopoEmpresaId(); if (esc2) qp = qp.eq('empresa_id', esc2);
+          const { data: pp } = await qp; perfisC = pp || [];
+        }
+      }
+    } catch (e) {}
+
     // Corretivas = nuvem (leve) + locais, deduplicadas por id.
     const corrById = {};
-    corrNuvem.forEach((c) => { corrById[c.id] = { id: c.id, empreendimento: c.empreendimento, cliente: c.cliente, mesAnoRef: c.mes_ano_ref, status: c.status, origem: c.origem || null, local: null }; });
-    todas.filter((v) => v.ehCorretiva).forEach((v) => { corrById[v.id] = { id: v.id, empreendimento: v.empreendimento, cliente: v.cliente, mesAnoRef: v.mesAnoRef, status: v.status, origem: v.origemId || null, local: v }; });
+    corrNuvem.forEach((c) => { corrById[c.id] = { id: c.id, codigo: c.codigo || null, empreendimento: c.empreendimento, cliente: c.cliente, mesAnoRef: c.mes_ano_ref, status: c.status, origem: c.origem || null, local: null }; });
+    todas.filter((v) => v.ehCorretiva).forEach((v) => { corrById[v.id] = { id: v.id, codigo: v.codigo || (corrById[v.id] && corrById[v.id].codigo) || null, empreendimento: v.empreendimento, cliente: v.cliente, mesAnoRef: v.mesAnoRef, status: v.status, origem: v.origemId || null, local: v }; });
     // Dedupe por origem: uma corretiva por vistoria de origem — some a cópia
     // vazia criada por engano com "Fazer corretiva". Prefere a da NUVEM
     // (autoritativa, com as fotos) quando há duas para a mesma origem.
@@ -1321,7 +1510,7 @@ const App = (() => {
     const corretivas = [...Object.values(porOrigem), ...semOrigem]
       .sort((a, b) => (b.mesAnoRef || '').localeCompare(a.mesAnoRef || ''));
 
-    const cardsCorr = corretivas.map((c) => {
+    const cardCorr = (c) => {
       let prog = '';
       if (c.local && Array.isArray(c.local.itens)) {
         const tot = c.local.itens.length;
@@ -1332,12 +1521,17 @@ const App = (() => {
       return `
       <div class="card user-row">
         <div class="ur-info"><b>${esc(c.empreendimento || 'Corretiva')}</b>
-          <div class="muted">${esc(c.cliente || '')}${c.mesAnoRef ? ' · Ref. ' + esc(c.mesAnoRef) : ''}</div>
+          <div class="muted">${c.codigo ? '<span class="vist-id">ID: ' + esc(c.codigo) + '</span> ' : ''}${esc(c.cliente || '')}${c.mesAnoRef ? ' · Ref. ' + esc(c.mesAnoRef) : ''}</div>
           ${prog}
         </div>
         <div class="ur-acoes">${badge} <button class="btn btn-primary btn-sm" data-abrir="${esc(c.id)}">Abrir ›</button></div>
       </div>`;
-    }).join('');
+    };
+    const filtrarCorr = (termo) => {
+      const t = (termo || '').trim().toLowerCase();
+      if (!t) return corretivas;
+      return corretivas.filter((c) => [c.codigo, c.empreendimento, c.cliente, c.mesAnoRef].filter(Boolean).join(' ').toLowerCase().includes(t));
+    };
 
     // Fazer nova: vistorias finalizadas com NC (locais) que ainda não têm corretiva.
     const origensComCorr = new Set(corretivas.map((c) => c.origem).filter(Boolean));
@@ -1355,13 +1549,82 @@ const App = (() => {
       </div>`;
     }).join('');
 
+    // Demandas de corretiva — cadeia: quem demanda → gestor do depto → executor.
+    const meuC = Auth.atual() || {};
+    const fmtDt = (s) => (s ? fmtData(s) : '');
+    const areaLabel = (d) => (d.sistema ? ((typeof SISTEMAS !== 'undefined' && SISTEMAS[d.sistema] && SISTEMAS[d.sistema].label) || d.sistema) : 'Todas as áreas');
+    const nomeC = (id) => { const p = perfisC.find((x) => x.id === id); return p ? (p.nome || p.email || '') : ''; };
+    // Triagem do gestor: pendentes do depto, ainda SEM executor (e que não fui eu que demandei).
+    const triagem = demCorr.filter((d) => d.status === 'pendente' && !d.atribuido_a && d.criado_por !== meuC.id);
+    // Para EU executar: pendentes atribuídas a mim.
+    const paraExecutar = demCorr.filter((d) => d.status === 'pendente' && d.atribuido_a === meuC.id);
+    // Encaminhadas por mim / do meu depto, aguardando o executor (só leitura).
+    const aguardando = demCorr.filter((d) => d.status === 'pendente' && d.atribuido_a && d.atribuido_a !== meuC.id && d.criado_por !== meuC.id);
+    const minhasEnviadas = demCorr.filter((d) => d.criado_por === meuC.id);
+
+    const linhaMeta = (d) => `🗂️ ${esc(areaLabel(d))}${d.cliente ? ' · ' + esc(d.cliente) : ''}${d.localizacao ? ' · ' + esc(d.localizacao) : ''}${d.prazo ? ' · prazo ' + fmtDt(d.prazo) : ''}`;
+    // Card da triagem (gestor): encaminhar a um executor, aceitar (fazer eu) ou recusar.
+    const cardTriagem = (d) => `
+      <div class="card">
+        <div class="vist-card-top"><strong>${esc(d.empreendimento || d.cliente || 'Corretiva')}</strong><span class="tag" style="--c:#2563eb">Pendente</span></div>
+        <div class="muted">${linhaMeta(d)}</div>
+        ${d.observacao ? `<div class="muted" style="margin-top:4px">${esc(d.observacao)}</div>` : ''}
+        <div class="ur-acoes" style="margin-top:8px">
+          <button class="btn btn-primary btn-sm" data-encam="${d.id}">Encaminhar a executor</button>
+          <button class="btn btn-ok btn-sm" data-aceita="${d.id}">Aceitar (fazer eu)</button>
+          <button class="btn btn-danger-ghost btn-sm" data-recusa="${d.id}">Recusar</button>
+        </div>
+      </div>`;
+    // Card do executor: aceitar (cria a corretiva) ou recusar.
+    const cardExecutar = (d) => `
+      <div class="card">
+        <div class="vist-card-top"><strong>${esc(d.empreendimento || d.cliente || 'Corretiva')}</strong><span class="tag" style="--c:#d97706">Para você</span></div>
+        <div class="muted">${linhaMeta(d)}</div>
+        ${d.observacao ? `<div class="muted" style="margin-top:4px">${esc(d.observacao)}</div>` : ''}
+        <div class="ur-acoes" style="margin-top:8px">
+          <button class="btn btn-ok btn-sm" data-aceita="${d.id}">Aceitar e fazer</button>
+          <button class="btn btn-danger-ghost btn-sm" data-recusa="${d.id}">Recusar</button>
+        </div>
+      </div>`;
+    const cardAguardando = (d) => `
+      <div class="card">
+        <div class="vist-card-top"><strong>${esc(d.empreendimento || d.cliente || 'Corretiva')}</strong><span class="tag" style="--c:#6b7280">Aguardando executor</span></div>
+        <div class="muted">${linhaMeta(d)}${d.atribuido_a ? ' · 👷 ' + esc(nomeC(d.atribuido_a)) : ''}</div>
+      </div>`;
+    const stTag = (d) => (d.status === 'aceita' ? '<span class="tag" style="--c:#16a34a">Aceita</span>' : d.status === 'recusada' ? '<span class="tag" style="--c:#dc2626">Recusada</span>' : d.atribuido_a ? '<span class="tag" style="--c:#d97706">Com executor</span>' : '<span class="tag" style="--c:#2563eb">Pendente</span>');
+    const cardEnviada = (d) => `
+      <div class="card">
+        <div class="vist-card-top"><strong>${esc(d.empreendimento || d.cliente || 'Corretiva')}</strong>${stTag(d)}</div>
+        <div class="muted">${linhaMeta(d)}${d.atribuido_a ? ' · 👷 ' + esc(nomeC(d.atribuido_a)) : ''}</div>
+        ${d.status === 'recusada' && d.motivo ? `<div class="muted" style="margin-top:4px;color:#dc2626">✖ Motivo: ${esc(d.motivo)}</div>` : ''}
+        ${d.status === 'aceita' && d.vistoria_id ? `<div class="ur-acoes" style="margin-top:8px"><button class="btn btn-ghost btn-sm" data-abrir="${esc(d.vistoria_id)}">Abrir corretiva</button></div>` : ''}
+      </div>`;
+
     root().querySelector('main').innerHTML = `
+      ${triagem.length ? `<h3 class="section-title">📥 Direcionadas a você (${triagem.length})</h3>${triagem.map(cardTriagem).join('')}` : ''}
+      ${paraExecutar.length ? `<h3 class="section-title">👷 Para você fazer (${paraExecutar.length})</h3>${paraExecutar.map(cardExecutar).join('')}` : ''}
+      ${aguardando.length ? `<h3 class="section-title">⏳ Aguardando executor (${aguardando.length})</h3>${aguardando.map(cardAguardando).join('')}` : ''}
+      ${minhasEnviadas.length ? `<h3 class="section-title">📤 Corretivas que você demandou (${minhasEnviadas.length})</h3>${minhasEnviadas.map(cardEnviada).join('')}` : ''}
       <p class="muted">Registre o que foi corrigido (antes × depois) nas não conformidades.</p>
       <h3 class="section-title">Corretivas (${corretivas.length})</h3>
-      ${corretivas.length ? cardsCorr : '<p class="muted center">Nenhuma corretiva ainda.</p>'}
+      ${corretivas.length ? `<div class="busca-wrap"><input id="corr-busca" class="busca-input" type="search" placeholder="Buscar por ID, empreendimento ou cliente..." autocomplete="off"></div>` : ''}
+      <div id="corr-lista">${corretivas.length ? corretivas.map(cardCorr).join('') : '<p class="muted center">Nenhuma corretiva ainda.</p>'}</div>
       ${origens.length ? `<h3 class="section-title">Fazer nova corretiva</h3>${cardsNova}` : ''}`;
+    const buscaCorr = document.getElementById('corr-busca');
+    const listaCorr = document.getElementById('corr-lista');
+    const ligarAbrir = () => root().querySelectorAll('#corr-lista [data-abrir]').forEach((b) => (b.onclick = () => nav('/v/' + b.dataset.abrir)));
+    if (buscaCorr && listaCorr) {
+      buscaCorr.oninput = () => {
+        const r = filtrarCorr(buscaCorr.value);
+        listaCorr.innerHTML = r.length ? r.map(cardCorr).join('') : '<p class="muted center">Nenhuma corretiva encontrada.</p>';
+        ligarAbrir();
+      };
+    }
     root().querySelectorAll('[data-nova]').forEach((b) => (b.onclick = () => fazerCorretiva(b.dataset.nova)));
     root().querySelectorAll('[data-abrir]').forEach((b) => (b.onclick = () => nav('/v/' + b.dataset.abrir)));
+    root().querySelectorAll('[data-aceita]').forEach((b) => (b.onclick = () => aceitarDemandaCorretiva(demCorr.find((d) => d.id === b.dataset.aceita))));
+    root().querySelectorAll('[data-recusa]').forEach((b) => (b.onclick = () => recusarDemandaCorretiva(demCorr.find((d) => d.id === b.dataset.recusa))));
+    root().querySelectorAll('[data-encam]').forEach((b) => (b.onclick = () => encaminharDemandaCorretiva(demCorr.find((d) => d.id === b.dataset.encam), perfisC)));
   }
 
   async function fazerCorretiva(origemId) {
@@ -1412,6 +1675,171 @@ const App = (() => {
     try { Sync.push(nova); } catch (e) {}
     toast('Corretiva criada');
     nav('/v/' + nova.id);
+  }
+
+  // Monta o objeto de corretiva a partir de uma vistoria de origem (só as NC).
+  // extra.vistoriador define o responsável; extra.demandaId amarra à demanda.
+  function montarCorretiva(origem, extra = {}) {
+    const hoje = new Date().toISOString().slice(0, 10);
+    const itens = (origem.itens || [])
+      .filter((i) => i.situacao !== 'Conforme' && (!extra.sistema || i.sistema === extra.sistema))
+      .map((it) => ({
+        id: uid(), origemItemId: it.id, sistema: it.sistema, area: it.area, subarea: it.subarea, grauRisco: it.grauRisco,
+        gruposAntes: gruposDeItem(it).map((g) => ({ ...g, statusDepois: null, fotosDepois: [], notaDepois: '' })),
+      }));
+    const sufArea = (extra.sistema && typeof SISTEMAS !== 'undefined' && SISTEMAS[extra.sistema]) ? ' · ' + SISTEMAS[extra.sistema].label : '';
+    const nova = {
+      id: uid(), ehCorretiva: true, origemId: origem.id,
+      empresaId: origem.empresaId || empresaAlvoId(),
+      empreendimento: (origem.empreendimento || '') + sufArea, cliente: origem.cliente, localId: origem.localId,
+      localizacao: origem.localizacao, tipoImovel: origem.tipoImovel, tipoVistoria: origem.tipoVistoria, movimento: origem.movimento,
+      vistoriador: extra.vistoriador || (Auth.atual() && Auth.atual().nome) || origem.vistoriador || '',
+      periodoInicio: hoje, mesAnoRef: mesAnoDe(hoje), status: 'em_andamento', itens,
+      consideracoesFinais: '', assinaturas: { responsavel: null, locador: null, vistoriador: null },
+      subareasCustom: origem.subareasCustom || {}, criadoEm: new Date().toISOString(),
+    };
+    if (extra.demandaId) nova.demandaCorretivaId = extra.demandaId;
+    if (extra.sistema) nova.sistemaCorretiva = extra.sistema;
+    return nova;
+  }
+
+  // Da vistoria finalizada com NC: direciona a corretiva a um departamento
+  // (pedido pendente que o gestor do depto aceita ou recusa). Flag 'demandar_corretiva'.
+  async function demandarCorretiva(v) {
+    if (!v || !v.id) return;
+    let deptos = [];
+    try {
+      let q = Auth.client().from('departamentos').select('id,nome').order('nome');
+      const emp = escopoEmpresaId(); if (emp) q = q.eq('empresa_id', emp);
+      const { data } = await q; deptos = data || [];
+    } catch (e) {}
+    if (!deptos.length) return alerta('Nenhum departamento cadastrado para direcionar.', { titulo: 'Demandar corretiva' });
+    // Áreas (sistemas) que têm não conformidade nesta vistoria.
+    const ordem = (typeof ORDEM_SISTEMAS !== 'undefined' && ORDEM_SISTEMAS) || [];
+    const labelSis = (s) => (typeof SISTEMAS !== 'undefined' && SISTEMAS[s] && SISTEMAS[s].label) || s;
+    const sistemasNC = [...new Set((v.itens || []).filter((i) => i.situacao !== 'Conforme').map((i) => i.sistema).filter(Boolean))]
+      .sort((a, b) => (ordem.indexOf(a) + 1 || 99) - (ordem.indexOf(b) + 1 || 99));
+    const back = _abrirModal(`
+      <h3 class="modal-titulo">Demandar corretiva</h3>
+      <p class="modal-msg">Escolha a área a corrigir (vão só as não conformidades dela) e o departamento que recebe. O gestor aceita ou recusa.</p>
+      <label class="field"><span>Área a corrigir</span>
+        <select id="dc-area">
+          <option value="">Todas as áreas (${(v.itens || []).filter((i) => i.situacao !== 'Conforme').length} NC)</option>
+          ${sistemasNC.map((s) => {
+            const n = (v.itens || []).filter((i) => i.situacao !== 'Conforme' && i.sistema === s).length;
+            return `<option value="${esc(s)}">${esc(labelSis(s))} (${n} NC)</option>`;
+          }).join('')}
+        </select>
+      </label>
+      <label class="field"><span>Departamento</span>
+        <select id="dc-dept">${deptos.map((d) => `<option value="${d.id}">${esc(d.nome)}</option>`).join('')}</select>
+      </label>
+      <label class="field"><span>Prazo (opcional)</span><input type="date" id="dc-prazo"></label>
+      <label class="field"><span>Observação (opcional)</span><textarea id="dc-obs" rows="2" placeholder="O que priorizar, contexto..."></textarea></label>
+      <p class="login-erro" id="dc-erro"></p>
+      <div class="modal-acoes">
+        <button class="btn btn-ghost" data-m="cancel">Cancelar</button>
+        <button class="btn btn-primary" data-m="ok">Demandar</button>
+      </div>`);
+    back.querySelector('[data-m="cancel"]').onclick = () => _fecharModal(back);
+    back.querySelector('[data-m="ok"]').onclick = async () => {
+      const meu = Auth.atual() || {};
+      const btn = back.querySelector('[data-m="ok"]'); btn.disabled = true;
+      const reg = {
+        empresa_id: escopoEmpresaId() || meu.empresaId || null,
+        departamento_id: back.querySelector('#dc-dept').value || null,
+        criado_por: meu.id, atribuido_a: null,
+        tipo: 'corretiva', origem_vistoria_id: v.id,
+        sistema: back.querySelector('#dc-area').value || null,
+        empreendimento: v.empreendimento || null, cliente: v.cliente || null, localizacao: v.localizacao || null,
+        prazo: back.querySelector('#dc-prazo').value || null,
+        observacao: back.querySelector('#dc-obs').value.trim() || null,
+        status: 'pendente',
+      };
+      try {
+        const { error } = await Auth.client().from('demandas').insert(reg);
+        if (error) throw error;
+        _fecharModal(back);
+        toast('Corretiva demandada ao departamento');
+      } catch (e) {
+        btn.disabled = false;
+        back.querySelector('#dc-erro').textContent = 'Erro ao demandar (sem permissão?): ' + ((e && e.message) || '');
+      }
+    };
+  }
+
+  // Gestor do depto ACEITA: cria a corretiva (busca a origem local ou na nuvem) e abre.
+  async function aceitarDemandaCorretiva(d) {
+    if (!d || !d.origem_vistoria_id) return;
+    const meu = Auth.atual() || {};
+    let origem = null;
+    try { origem = await DB.obter(d.origem_vistoria_id); } catch (e) {}
+    if (!origem && navigator.onLine) { try { origem = await Sync.obter(d.origem_vistoria_id); } catch (e) {} }
+    if (!origem) return toast('Não foi possível carregar a vistoria de origem.');
+    const nova = montarCorretiva(origem, { vistoriador: meu.nome || meu.email || origem.vistoriador || '', demandaId: d.id, sistema: d.sistema || null });
+    await DB.salvar(nova);
+    try { Sync.push(nova); } catch (e) {}
+    try {
+      await Auth.client().from('demandas')
+        .update({ status: 'aceita', vistoria_id: nova.id, respondido_por: meu.id, respondido_em: new Date().toISOString() })
+        .eq('id', d.id);
+    } catch (e) {}
+    atual = nova;
+    toast('Corretiva aceita e criada');
+    nav('/v/' + nova.id);
+  }
+
+  // Gestor ENCAMINHA a corretiva a um executor (pessoa) do departamento.
+  // Mantém status 'pendente', agora com atribuido_a = executor (ele aceita/recusa).
+  async function encaminharDemandaCorretiva(d, perfis) {
+    if (!d) return;
+    let lista = (perfis || []).filter((p) => !d.departamento_id || p.departamento_id === d.departamento_id);
+    if (!lista.length) lista = perfis || []; // sem ninguém no depto: mostra a empresa toda
+    if (!lista.length) return toast('Nenhum usuário disponível para encaminhar.');
+    const back = _abrirModal(`
+      <h3 class="modal-titulo">Encaminhar a executor</h3>
+      <p class="modal-msg">Escolha quem vai fazer a corretiva. A pessoa recebe como tarefa dela.</p>
+      <label class="field"><span>Executor</span>
+        <select id="ec-pessoa">${lista.map((p) => `<option value="${p.id}">${esc(p.nome || p.email)}</option>`).join('')}</select>
+      </label>
+      <p class="login-erro" id="ec-erro"></p>
+      <div class="modal-acoes">
+        <button class="btn btn-ghost" data-m="cancel">Cancelar</button>
+        <button class="btn btn-primary" data-m="ok">Encaminhar</button>
+      </div>`);
+    back.querySelector('[data-m="cancel"]').onclick = () => _fecharModal(back);
+    back.querySelector('[data-m="ok"]').onclick = async () => {
+      const pessoa = back.querySelector('#ec-pessoa').value;
+      const btn = back.querySelector('[data-m="ok"]'); btn.disabled = true;
+      try {
+        const { error } = await Auth.client().from('demandas')
+          .update({ atribuido_a: pessoa, respondido_por: (Auth.atual() || {}).id, respondido_em: new Date().toISOString() })
+          .eq('id', d.id);
+        if (error) throw error;
+        _fecharModal(back);
+        toast('Encaminhada ao executor');
+        telaCorretivas();
+      } catch (e) {
+        btn.disabled = false;
+        back.querySelector('#ec-erro').textContent = 'Erro ao encaminhar (sem permissão?): ' + ((e && e.message) || '');
+      }
+    };
+  }
+
+  // Gestor do depto RECUSA com motivo (volta para quem demandou).
+  async function recusarDemandaCorretiva(d) {
+    if (!d) return;
+    const motivo = await pedirTexto('Motivo da recusa (volta para quem demandou):', { titulo: 'Recusar corretiva', placeholder: 'Ex.: não é do nosso escopo' });
+    if (motivo === null) return;
+    const meu = Auth.atual() || {};
+    try {
+      const { error } = await Auth.client().from('demandas')
+        .update({ status: 'recusada', motivo: motivo || null, respondido_por: meu.id, respondido_em: new Date().toISOString() })
+        .eq('id', d.id);
+      if (error) throw error;
+      toast('Corretiva recusada');
+      telaCorretivas();
+    } catch (e) { toast('Erro ao recusar'); }
   }
 
   function telaCorretivaHub() {
@@ -1487,10 +1915,10 @@ const App = (() => {
       .map((g, gi) => {
         const cor = g.risco ? GRAUS_RISCO[g.risco].cor : '';
         const antesThumbs =
-          g.fotos.map((u) => `<div class="foto-thumb"><img src="${u}">${g.risco ? `<span class="foto-risco" style="background:${cor}"></span>` : ''}</div>`).join('') ||
+          g.fotos.map((u) => `<div class="foto-thumb"><img loading="lazy" decoding="async" src="${fotoThumb(u)}">${g.risco ? `<span class="foto-risco" style="background:${cor}"></span>` : ''}</div>`).join('') ||
           '<span class="muted">—</span>';
         const depoisThumbs =
-          (g.fotosDepois || []).map((u, fi) => `<div class="foto-thumb"><img src="${u}"><button class="foto-del" data-deldep="${gi}:${fi}">✕</button></div>`).join('') ||
+          (g.fotosDepois || []).map((u, fi) => `<div class="foto-thumb"><img loading="lazy" decoding="async" src="${fotoThumb(u)}"><button class="foto-del" data-deldep="${gi}:${fi}">✕</button></div>`).join('') ||
           '<span class="muted">Sem foto do depois.</span>';
         const chips = ['corrigido', 'parcial', 'nao']
           .map((s) => `<button class="chip ${g.statusDepois === s ? 'sel' : ''}" data-status="${gi}:${s}" style="--c:${CORR_COR[s]}">${CORR_LABEL[s]}</button>`)
@@ -2537,12 +2965,12 @@ const App = (() => {
     const opcoesSis = sistemasDaVistoria(atual);
     const linhas = (amb.itens || [])
       .map((it) => {
-        const foto = (it.fotos && it.fotos[0] && it.fotos[0].url) || '';
+        const foto = fotoThumb(it.fotos && it.fotos[0]) || '';
         const nc = it.conformidade === 'NaoConforme';
         const nf = (it.fotos || []).length;
         return `
       <div class="sub-row" data-go="/v/${atual.id}/amb/${ambId}/item/${it.id}">
-        ${foto ? `<img class="ir-foto" src="${foto}">` : '<div class="ir-foto vazio">—</div>'}
+        ${foto ? `<img class="ir-foto" loading="lazy" decoding="async" src="${foto}">` : '<div class="ir-foto vazio">—</div>'}
         <div class="ir-info"><div class="ir-sub">${esc(num.mapa[it.id] || '')} ${esc(it.nome)}</div>
           <div class="muted">${nc ? '✕ Não conforme' + (it.responsavel ? ' · ' + esc(it.responsavel) : '') : '✓ Conforme'}${nf ? ' · ' + nf + ' foto(s)' : ''}</div></div>
         ${it.classificacao ? `<span class="tag" style="--c:${corClassificacao(atual, it.classificacao)}">${esc(rotuloClassificacao(atual, it.classificacao))}</span>` : ''}
@@ -2635,7 +3063,7 @@ const App = (() => {
         return `
         <div class="foto-card ${ab ? 'aberta' : ''}">
           <div class="foto-card-top" data-abrir="${f.id}">
-            <img src="${f.url}">
+            <img loading="lazy" decoding="async" src="${fotoThumb(f)}">
             <div class="foto-card-info">
               <b>Foto ${i + 1}</b>
               <div class="muted">${fnc ? '✕ Não conforme' + ((f.responsavel || it.responsavel) ? ' · ' + esc(f.responsavel || it.responsavel) : '') : '✓ Conforme'}${f.classificacao ? ' · ' + esc(rotuloClassificacao(atual, f.classificacao)) : ''}</div>
@@ -2666,7 +3094,7 @@ const App = (() => {
         </section>
 
         ${it.fotoRef ? `<section class="bloco comparativo-antes"><h3>Antes (${it.fotoRef.origem === 'intermediaria' ? 'vistoria intermediária' : 'vistoria inicial'})${it.revisitar ? ' · <b class="obrig">revisitar</b>' : ''}</h3>
-          <div class="fotos-row"><div class="foto-thumb"><img src="${it.fotoRef.url}"></div></div>
+          <div class="fotos-row"><div class="foto-thumb"><img loading="lazy" decoding="async" src="${fotoThumb(it.fotoRef)}"></div></div>
           <p class="muted">Tire a mesma foto agora (mesmo enquadramento) e registre em "Fotos" abaixo.</p></section>`
         : (atual.comparaVistoriaId && existente ? `<section class="bloco comparativo-antes"><h3>Item novo (não constava na inicial)</h3>
           <p class="muted">Registrado apenas na vistoria final.</p></section>` : '')}
@@ -2830,7 +3258,7 @@ const App = (() => {
             <input class="chave-desc" data-ch-desc="${i}" value="${esc(c.descricao || '')}" placeholder="Ex.: Chave do portão de entrada">
             <button type="button" class="chave-del" data-ch-del="${i}">✕</button>
           </div>
-          <div class="fotos-row">${(c.fotos || []).map((f, fi) => `<div class="foto-thumb"><img src="${f.url}"><button type="button" class="foto-edit" data-ch-fedit="${i}:${fi}">✏️</button><button type="button" class="foto-del" data-ch-fdel="${i}:${fi}">✕</button></div>`).join('')}</div>
+          <div class="fotos-row">${(c.fotos || []).map((f, fi) => `<div class="foto-thumb"><img loading="lazy" decoding="async" src="${fotoThumb(f)}"><button type="button" class="foto-edit" data-ch-fedit="${i}:${fi}">✏️</button><button type="button" class="foto-del" data-ch-fdel="${i}:${fi}">✕</button></div>`).join('')}</div>
           <input type="file" id="ch-${i}-foto-inp" accept="image/*" multiple hidden>
           <div class="row" style="gap:8px">
             <button type="button" class="btn btn-foto btn-sm" style="flex:1" data-ch-foto="cam:${i}">📷 Foto (opcional)</button>
@@ -2866,7 +3294,7 @@ const App = (() => {
           ${priv ? '<p class="muted" style="margin:-6px 0 12px">Medidor privativo: sem concessionária e sem código de cliente.</p>' : ''}
           ${campos}
           <span class="field-label">Foto do medidor (número e leitura)</span>
-          <div class="fotos-row">${(m.fotos || []).map((f, fi) => `<div class="foto-thumb"><img src="${f.url}"><button type="button" class="foto-edit" data-md-fedit="${i}:${fi}">✏️</button><button type="button" class="foto-del" data-md-fdel="${i}:${fi}">✕</button></div>`).join('') || '<span class="muted">Sem foto — recomendado registrar a leitura.</span>'}</div>
+          <div class="fotos-row">${(m.fotos || []).map((f, fi) => `<div class="foto-thumb"><img loading="lazy" decoding="async" src="${fotoThumb(f)}"><button type="button" class="foto-edit" data-md-fedit="${i}:${fi}">✏️</button><button type="button" class="foto-del" data-md-fdel="${i}:${fi}">✕</button></div>`).join('') || '<span class="muted">Sem foto — recomendado registrar a leitura.</span>'}</div>
           <input type="file" id="md-${i}-foto-inp" accept="image/*" multiple hidden>
           <div class="row" style="gap:8px">
             <button type="button" class="btn btn-foto btn-sm" style="flex:1" data-md-foto="cam:${i}">📷 Câmera</button>
@@ -3016,8 +3444,34 @@ const App = (() => {
     atual.assinaturas = atual.assinaturas || {};
     const a = atual.assinaturas;
     const blocos = [['locadora', 'Representante da Locadora'], ['locataria', 'Representante da Locatária'], ['vistoriador', 'Vistoriador'], ['testemunha1', 'Testemunha 1'], ['testemunha2', 'Testemunha 2']];
+    // Signatários do termo (assinatura FINAL/DocuSign) — lista com quantos forem.
+    // Modelo (pedido do Paulo): cada bloco é a PARTE que assina (empresa OU pessoa
+    // física), com um campo OPCIONAL de representante. No documento sai:
+    //   NOME DA PARTE / "Representante: X" (só se houver) / Papel no contrato.
+    // Assim PJ (com 1+ representantes) e PF (assina direto) usam o mesmo formato.
+    const SIG_TITULOS = ['Locatária', 'Locadora', 'Locatário', 'Locador', 'Proprietário(a)', 'Fiador(a)', 'Testemunha', 'Interveniente', 'Outro'];
+    // Converte papéis antigos ("Representante da Locatária" etc.) para o papel da PARTE.
+    const mapPapel = (t) => { t = t || ''; if (/representante da locat/i.test(t)) return 'Locatária'; if (/representante da locad/i.test(t)) return 'Locadora'; if (/representante da empresa/i.test(t)) return ''; return t; };
+    // Normaliza um signatário salvo (qualquer versão) para o modelo atual.
+    const migrarSig = (s) => { s = s || {}; return s.empresa
+      ? { nome: s.empresa, representante: s.representante || s.nome || '', documento: s.documento || '', titulo: mapPapel(s.titulo) }
+      : { nome: s.nome || s.parte || '', representante: s.representante || '', documento: s.documento || '', titulo: mapPapel(s.titulo) }; };
+    let sigs0 = (Array.isArray(atual.signatarios) && atual.signatarios.length) ? atual.signatarios.map(migrarSig) : [];
+    if (!sigs0.length) {
+      if (atual.locadora) sigs0.push({ nome: atual.locadora, representante: (atual.repLocadorObj && atual.repLocadorObj.nome) || '', documento: (atual.repLocadorObj && atual.repLocadorObj.doc) || '', titulo: 'Locadora' });
+      if (atual.locataria) sigs0.push({ nome: atual.locataria, representante: (atual.repLocatarioObj && atual.repLocatarioObj.nome) || '', documento: (atual.repLocatarioObj && atual.repLocatarioObj.doc) || '', titulo: 'Locatária' });
+    }
+    const linhaSig = (s) => { s = s || {}; return `<div class="sig-row card" style="padding:10px;margin-bottom:8px">
+      <input class="modal-input sig-nome" placeholder="Nome da parte (empresa OU pessoa que assina)" value="${esc(s.nome || '')}">
+      <input class="modal-input sig-rep" placeholder="Representante (quem assina pela empresa) — deixe vazio se for pessoa física" value="${esc(s.representante || '')}" style="margin-top:6px">
+      <input class="modal-input sig-doc" data-doc="1" inputmode="numeric" maxlength="18" placeholder="CPF / CNPJ" value="${esc(s.documento || '')}" style="margin-top:6px">
+      <select class="sig-titulo" style="margin-top:6px;width:100%">${(s.titulo && !SIG_TITULOS.includes(s.titulo) ? [s.titulo].concat(SIG_TITULOS) : SIG_TITULOS).map((t) => `<option ${s.titulo === t ? 'selected' : ''}>${esc(t)}</option>`).join('')}</select>
+      <button type="button" class="btn btn-danger-ghost btn-sm sig-del" style="margin-top:6px">Remover</button>
+    </div>`; };
     root().innerHTML = `${barra('Assinaturas', `/v/${atual.id}`)}
       <main class="container">
+        <div class="os-destaque" style="background:#fff7e6;border:1px solid #f0c674;margin-bottom:10px">⚠️ A assinatura <b>in loco</b> é só um <b>visto</b> de quem acompanhou a vistoria — <b>não</b> vale como assinatura do termo. A que vale é a <b>final</b> (DocuSign/QualiSign), montada pelos <b>signatários</b> no fim desta tela.</div>
+        <h2 class="section-title">1) Visto in loco (acompanhamento)</h2>
         <p class="ciencia">${esc((typeof MODELO_VRI !== 'undefined' && MODELO_VRI.cienciaInLoco) || 'As partes declaram estar cientes e assinam o presente Termo de Vistoria.')}</p>
         ${blocos.map(([k, t]) => {
           const s = a[k] || {};
@@ -3039,10 +3493,18 @@ const App = (() => {
           </div>
           ${s.imagemAssinatura ? `<div class="sign-prev"><span class="muted">Salva:</span><img src="${s.imagemAssinatura}"></div>` : ''}`;
         }).join('')}
-        <button class="btn btn-primary btn-block btn-lg" id="as-salvar">Salvar assinaturas</button>
+        <h2 class="section-title">2) Signatários do termo (assinatura final — DocuSign/QualiSign)</h2>
+        <p class="muted">Cada bloco é uma <b>parte</b> que assina. Se for <b>empresa</b>, ponha a razão social no nome e o <b>representante</b> no campo próprio (crie um bloco por representante — ex.: Joel e Rodrigo pela Estrutural). Se for <b>pessoa física</b>, preencha só o nome e deixe o representante vazio. No documento sai: <b>NOME DA PARTE</b> · <i>Representante: … (se houver)</i> · <b>papel</b>.</p>
+        <div id="sig-list">${sigs0.map(linhaSig).join('')}</div>
+        <button type="button" class="btn btn-ghost btn-block" id="sig-add">+ Adicionar signatário</button>
+        <button class="btn btn-primary btn-block btn-lg" id="as-salvar" style="margin-top:12px">Salvar assinaturas</button>
       </main>`;
     bindBack();
     ligarMascaraDoc(root()); // máscara CPF/CNPJ
+    // Signatários: adicionar/remover sem re-renderizar (preserva os rabiscos).
+    const sigList = document.getElementById('sig-list');
+    document.getElementById('sig-add').onclick = () => { sigList.insertAdjacentHTML('beforeend', linhaSig({})); ligarMascaraDoc(sigList); };
+    sigList.addEventListener('click', (e) => { const b = e.target.closest('.sig-del'); if (b) b.closest('.sig-row').remove(); });
     const pads = {};
     blocos.forEach(([k]) => { pads[k] = SignaturePad(document.getElementById('cv-' + k)); });
     root().querySelectorAll('[data-desfazer]').forEach((b) => (b.onclick = () => pads[b.dataset.desfazer].desfazer()));
@@ -3065,6 +3527,13 @@ const App = (() => {
         const prev = a[k] || {};
         a[k] = { nome: g('as-' + k + '-nome'), documento: g('as-' + k + '-doc'), imagemAssinatura: pads[k].getDataURL() || prev.imagemAssinatura || null, dataHora: agora };
       });
+      // Signatários da assinatura final (DocuSign) — lista completa.
+      atual.signatarios = Array.from(document.querySelectorAll('#sig-list .sig-row')).map((row) => ({
+        nome: (row.querySelector('.sig-nome').value || '').trim(),
+        representante: (row.querySelector('.sig-rep').value || '').trim(),
+        documento: (row.querySelector('.sig-doc').value || '').trim(),
+        titulo: row.querySelector('.sig-titulo').value,
+      })).filter((s) => s.nome || s.documento || s.representante);
       await persistir();
       toast('Assinaturas salvas');
       nav('/v/' + atual.id);
@@ -3211,20 +3680,20 @@ const App = (() => {
     // Fachada (foto de capa) entra na galeria.
     if (atual.fotoCapa) fotos.push({ url: atual.fotoCapa, cod: '', amb: 'Fachada', item: '', desc: '', carimbo: '' });
     (atual.ambientes || []).forEach((amb) => (amb.itens || []).forEach((it) => {
-      (it.fotos || []).forEach((f) => fotos.push({ url: f.url, cod: num.mapa[it.id] || '', amb: amb.nome, item: it.nome, desc: f.descricao || '', carimbo: carimboFoto(f) }));
+      (it.fotos || []).forEach((f) => fotos.push({ url: f.url, thumb: f.thumb, cod: num.mapa[it.id] || '', amb: amb.nome, item: it.nome, desc: f.descricao || '', carimbo: carimboFoto(f) }));
     }));
     // Fotos das chaves e dos medidores (relógios) também entram na galeria.
     (atual.resumo && atual.resumo.chaves || []).forEach((c) => (c.fotos || []).forEach((f) => {
-      fotos.push({ url: f.url, cod: '', amb: 'Chave', item: c.descricao || '', desc: '', carimbo: '' });
+      fotos.push({ url: f.url, thumb: f.thumb, cod: '', amb: 'Chave', item: c.descricao || '', desc: '', carimbo: '' });
     }));
     const rotMed = (t) => (MEDIDOR_TIPOS.find((x) => x[0] === t) || [, 'Medidor'])[1];
     (atual.resumo && atual.resumo.medidores || []).forEach((m) => (m.fotos || []).forEach((f) => {
-      fotos.push({ url: f.url, cod: '', amb: 'Medidor de ' + rotMed(m.tipo), item: m.numero ? 'Nº ' + m.numero : '', desc: '', carimbo: carimboFoto(f) });
+      fotos.push({ url: f.url, thumb: f.thumb, cod: '', amb: 'Medidor de ' + rotMed(m.tipo), item: m.numero ? 'Nº ' + m.numero : '', desc: '', carimbo: carimboFoto(f) });
     }));
     const marca = marcaDaguaSVG();
     const cards = fotos.map((f, i) => `
       <figure class="galeria-item">
-        <div class="galeria-foto" data-galabrir="${i}"><img src="${f.url}" alt=""><span class="galeria-marca" style="background-image:url('${marca}')"></span></div>
+        <div class="galeria-foto" data-galabrir="${i}"><img loading="lazy" decoding="async" src="${fotoThumb(f)}" alt=""><span class="galeria-marca" style="background-image:url('${marca}')"></span></div>
         <figcaption>${esc([f.cod, f.amb, f.item].filter(Boolean).join(' · '))}${f.desc ? '<br><span class="muted">' + esc(f.desc) + '</span>' : ''}${f.carimbo ? '<br><span class="muted foto-carimbo">' + esc(f.carimbo) + '</span>' : ''}</figcaption>
       </figure>`).join('');
     root().innerHTML = `${barra('Galeria de fotos', `/v/${atual.id}`)}
@@ -3247,6 +3716,23 @@ const App = (() => {
     document.body.appendChild(back);
   }
 
+  // Clique em QUALQUER foto (em qualquer tela) abre ampliada no lightbox.
+  // Registrado uma única vez (delegação). Ignora logo e o próprio lightbox.
+  function registrarFotoAmpliar() {
+    document.addEventListener('click', (e) => {
+      const img = e.target && e.target.tagName === 'IMG' ? e.target : null;
+      if (!img || !img.getAttribute('src')) return;
+      if (img.closest('.lightbox-back')) return;                 // já é o lightbox
+      if (img.classList.contains('emp-logo') || img.classList.contains('logo')) return;
+      // só dentro de contêineres de foto (thumbs, galeria, corretiva, planta, assinatura)
+      if (!img.closest('.foto-thumb, .fotos-row, .foto-cap, .grupo-foto, .galeria-foto, .foto-card-corpo, .planta-prev, .sign-prev') && !img.classList.contains('ir-foto')) return;
+      e.preventDefault();
+      const cap = img.closest('.foto-cap');
+      const leg = cap && cap.querySelector('.foto-leg') ? cap.querySelector('.foto-leg').value : (cap && cap.querySelector('.foto-legtxt') ? cap.querySelector('.foto-legtxt').textContent : (img.alt || ''));
+      abrirFotoCheia(img.src, leg || '');
+    }, true);
+  }
+
   // dataURL -> Blob (p/ enviar foto comprimida ao Storage).
   function dataURLparaBlob(dataURL) {
     const [h, b] = dataURL.split(',');
@@ -3254,6 +3740,75 @@ const App = (() => {
     const bin = atob(b); const u = new Uint8Array(bin.length);
     for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i);
     return new Blob([u], { type: mime });
+  }
+
+  // ---- Fotos da vistoria no Storage (bucket vistoria-fotos) -------------------
+  // Tira o base64 pesado de dentro do registro: a foto cheia vai pro Storage
+  // (URL cacheável) e fica no registro só a URL + uma miniatura inline.
+  const FOTOS_BUCKET = 'vistoria-fotos';
+  async function subirStorage(bucket, key, blob, ct) {
+    let token = SUPABASE_ANON_KEY;
+    try { const s = await Auth.client().auth.getSession(); token = (s && s.data && s.data.session && s.data.session.access_token) || token; } catch (e) {}
+    const r = await fetch(SUPABASE_URL + '/storage/v1/object/' + bucket + '/' + key, {
+      method: 'POST',
+      headers: { authorization: 'Bearer ' + token, apikey: SUPABASE_ANON_KEY, 'x-upsert': 'true', 'cache-control': '3600', 'content-type': ct || 'application/octet-stream' },
+      body: blob,
+    });
+    if (!r.ok) { let m = 'HTTP ' + r.status; try { const j = await r.json(); m = j.message || j.error || m; } catch (e) {} throw new Error(m); }
+    return SUPABASE_URL + '/storage/v1/object/public/' + bucket + '/' + key;
+  }
+
+  // Externaliza as fotos base64 de uma vistoria (idempotente; pula o que já é URL).
+  // Só mexe em arrays de FOTOS; assinaturas (PNG, noutros campos) não são tocadas.
+  // Se um upload falhar, mantém o base64 (tenta de novo depois).
+  async function externalizarFotos(v) {
+    if (!v || !navigator.onLine) return false;
+    const emp = v.empresaId || 'x';
+    let mudou = false;
+    const processarFoto = async (f) => {
+      const ehObj = f && typeof f === 'object';
+      const url = ehObj ? f.url : f;
+      if (typeof url !== 'string' || !url.startsWith('data:image')) return f;
+      const fid = (ehObj && f.id) || uid();
+      try {
+        const blob = dataURLparaBlob(url);
+        const key = emp + '/' + v.id + '/' + fid + '.jpg';
+        const pub = await subirStorage(FOTOS_BUCKET, key, blob, 'image/jpeg');
+        mudou = true;
+        if (!ehObj) return pub; // preserva o formato string (ex.: gruposAntes da corretiva)
+        let th = f.thumb; if (!th) { try { th = await ImageUtil.thumb(url); } catch (e) { th = null; } }
+        return { ...f, id: fid, url: pub, thumb: th || undefined };
+      } catch (e) { return f; }
+    };
+    const processarArr = async (arr) => { if (!Array.isArray(arr)) return; for (let i = 0; i < arr.length; i++) arr[i] = await processarFoto(arr[i]); };
+    for (const amb of v.ambientes || []) for (const it of amb.itens || []) await processarArr(it.fotos);
+    const res = v.resumo || {};
+    for (const c of res.chaves || []) await processarArr(c.fotos);
+    for (const m of res.medidores || []) await processarArr(m.fotos);
+    for (const g of v.gruposAntes || []) await processarArr(g.fotos);
+    for (const g of v.gruposDepois || []) await processarArr(g.fotos);
+    return mudou;
+  }
+
+  // Para o PDF: CÓPIA da vistoria com as fotos do Storage (URL) baixadas de volta
+  // para base64 (o jsPDF embute bytes, não URLs). Online necessário p/ fotos novas.
+  async function resolverFotosCheias(v) {
+    const cache = {};
+    const baixar = async (u) => {
+      if (cache[u]) return cache[u];
+      const r = await fetch(u); const b = await r.blob();
+      const d = await new Promise((res, rej) => { const fr = new FileReader(); fr.onload = () => res(fr.result); fr.onerror = rej; fr.readAsDataURL(b); });
+      cache[u] = d; return d;
+    };
+    const walk = async (node) => {
+      if (Array.isArray(node)) { for (let i = 0; i < node.length; i++) node[i] = await walk(node[i]); return node; }
+      if (node && typeof node === 'object') { for (const k of Object.keys(node)) node[k] = await walk(node[k]); return node; }
+      if (typeof node === 'string' && /^https?:\/\/[^ ]*\/vistoria-fotos\//.test(node)) { try { return await baixar(node); } catch (e) { return node; } }
+      return node;
+    };
+    const copia = JSON.parse(JSON.stringify(v));
+    await walk(copia);
+    return copia;
   }
 
   // Limite por arquivo. O plano GRATUITO do Supabase barra acima de ~50 MB
@@ -3483,6 +4038,16 @@ const App = (() => {
     } catch (e) { return null; }
   }
 
+  // Baixa um Blob como arquivo (sem depender do doc.save interno do jsPDF).
+  function baixarBlob(blob, nome) {
+    try {
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a'); a.href = url; a.download = nome || 'arquivo.pdf';
+      document.body.appendChild(a); a.click();
+      setTimeout(() => { try { URL.revokeObjectURL(url); a.remove(); } catch (e) {} }, 1500);
+    } catch (e) {}
+  }
+
   async function gerarPDFImovel() {
     if (typeof PDFLaudo.gerarImovel !== 'function') {
       return toast('PDF do Termo de Vistoria: em preparação (próxima etapa).');
@@ -3492,11 +4057,24 @@ const App = (() => {
       // Link da galeria: usa a origem atual do app (adapta a onde estiver hospedado).
       const galeriaUrl = (typeof location !== 'undefined' && location.origin ? location.origin + location.pathname : '') + '#/v/' + atual.id + '/galeria';
       const galeriaWebUrl = await garantirGaleriaWeb(); // link público p/ signatários (pode ser null)
-      await PDFLaudo.gerarImovel(atual, {
+      // Baixa as fotos do Storage de volta p/ base64 (o jsPDF embute bytes).
+      const paraPdf = await resolverFotosCheias(atual);
+      const opts = {
         ...brandingEmpresa(), numerarImovel, estatisticasImovel, unidadesImovel,
         infoTipo: infoTipo(atual), escala: escalaDe(atual), textoFinal: textoFinalDe(atual),
         sistemas: sistemasDaVistoria(atual), galeriaUrl, galeriaWebUrl,
-      });
+      };
+      // Gera uma vez como arquivo (blob): baixa pro usuário e, se a galeria foi
+      // publicada, guarda o PDF no Storage p/ o cliente baixar pelo portal (CNPJ).
+      const blob = await PDFLaudo.gerarImovel(paraPdf, { ...opts, saida: 'blob' });
+      baixarBlob(blob, (atual.codigo || 'laudo') + '.pdf');
+      if (galeriaWebUrl && atual.galeriaToken && navigator.onLine) {
+        try {
+          const key = 'laudos/' + (empresaAlvoId() || 'x') + '/' + atual.id + '.pdf';
+          const pdfUrl = await subirStorage(FOTOS_BUCKET, key, blob, 'application/pdf');
+          await Auth.client().from('galerias').update({ pdf_url: pdfUrl }).eq('id', atual.galeriaToken);
+        } catch (e) { /* sem PDF no portal desta vez; o download já saiu */ }
+      }
     } catch (e) {
       console.error(e);
       toast('Erro ao gerar PDF: ' + ((e && e.message) || ''));
@@ -3514,17 +4092,28 @@ const App = (() => {
   const osStatusLabel = (st) => (OS_STATUS[st] || ['—', '#9aa5b1'])[0];
   const osStatusCor = (st) => (OS_STATUS[st] || ['—', '#9aa5b1'])[1];
   const podeOS = (a) => Auth.pode(a);
+  // Espelha a regra do servidor (os_pode_ver): evita que OS em cache de outra
+  // conta/usuário apareçam ou abram no mesmo aparelho. Empresa já é filtrada antes.
+  function podeVerOS(o) {
+    if (!o) return false;
+    if ((Auth.ehPlataforma && Auth.ehPlataforma()) || podeOS('gerir_os')) return true;
+    const me = (Auth.atual() || {}).id;
+    if (o.abertaPor === me || o.executorId === me) return true;
+    if (o.aberturaStatus === 'em_andamento' && podeOS('abrir_os')) return true;
+    return false;
+  }
 
   // Documento (PDF) da Ordem de Serviço — para o prestador receber a ordem e
   // para o gestor arquivar o fechamento. Rótulos por empresa (osRotulos).
-  async function gerarPDFOrdemServico(os) {
-    if (!PDFLaudo || typeof PDFLaudo.gerarOS !== 'function') return toast('PDF da OS: em preparação.');
+  async function gerarPDFOrdemServico(os, extra) {
+    if (!PDFLaudo || typeof PDFLaudo.gerarOS !== 'function') { toast('PDF da OS: em preparação.'); return null; }
     toast('Gerando PDF...');
     try {
       await osPerfis();
       const rot = osRotulos();
       const abertura = (os.sessoes || []).find((s) => s.fase === 'abertura');
-      await PDFLaudo.gerarOS(os, {
+      return await PDFLaudo.gerarOS(os, {
+        ...(extra || {}),
         ...brandingEmpresa(),
         rotulos: { imovel: rot.imovel, area: rot.area, ocupante: rot.locatario },
         statusLabel: osStatusLabel(os.status), statusCor: osStatusCor(os.status),
@@ -3534,7 +4123,7 @@ const App = (() => {
         execNome: os.executorId ? osNome(os.executorId) : '',
         assinaturas: os.assinaturas || {},
         diasUteis: diasUteis(os.previsaoInicio, os.previsaoTermino),
-        abertoPor: abertura ? osNome(abertura.usuarioId) : '',
+        abertoPor: (() => { const ab = os.abertaPor || (abertura && abertura.usuarioId); return ab ? osNome(ab) : ''; })(),
         aberturaData: (abertura && abertura.inicio) || os.criadoEm,
         nomePorId: (id) => osNome(id),
       });
@@ -3676,6 +4265,28 @@ const App = (() => {
   const OS_TIPO = [['corretiva', 'Corretiva'], ['preventiva', 'Preventiva'], ['emergencial', 'Emergencial']];
   const osTipoLabel = (t) => (OS_TIPO.find((x) => x[0] === t) || [, 'Corretiva'])[1];
   const OS_RECURSO = [['na', 'N/A'], ['disponivel', 'Disponível'], ['nao_disponivel', 'Não disponível']];
+  // Mão de obra: própria (equipe VS) ou terceiros (contratado). Pedido na reunião 26/10.
+  const OS_MDO = [['propria', 'Própria'], ['terceiros', 'Terceiros']];
+  // Endereço padrão das OS do predial (VSA/Anhanguera) — a sede é sempre a mesma,
+  // então já vem preenchido ao abrir OS (pedido do Bruno, 18/11/2026). Editável.
+  const OS_ENDERECO_PADRAO_VSA = 'Rod. Anhanguera, s/n, Km 26, Jd. Jaraguá — São Paulo/SP, CEP 05275-000';
+  const osMdoLabel = (v) => (OS_MDO.find((x) => x[0] === v) || OS_RECURSO.find((x) => x[0] === v) || [, v || '—'])[1];
+  // Fase do fluxo (planilha rev.2): 1 abertura · 2 gestão · 3 execução · 4 finalização.
+  // Exibição derivada do estado (enquanto o avanço explícito por botão não entra).
+  const OS_FASES = ['', 'Abertura', 'Gestão', 'Execução', 'Finalização'];
+  // Fase = maior entre a derivada do estado e a fase gravada (avanço explícito
+  // pelo botão "enviar para próxima fase"). A fase só anda para frente.
+  const osFaseNum = (o) => {
+    let d = 1;
+    if (o) {
+      if (o.status === 'concluida') d = 4;
+      else if (['em_execucao', 'parcialmente_concluida'].includes(o.status)) d = 3;
+      else if (o.aberturaStatus === 'em_andamento') d = 1;
+      else d = 2;
+    }
+    return Math.max(d, Number(o && o.fase) || 1);
+  };
+  const osFaseLabel = (o) => { const n = osFaseNum(o); return n + ' · ' + (OS_FASES[n] || ''); };
   const OS_STATUS_OPCOES = [
     ['aberta', 'Aberta'], ['em_execucao', 'Em execução'], ['pendente', 'Pendente'],
     ['aguardando_material', 'Aguardando material'], ['aguardando_insumo', 'Aguardando insumo'],
@@ -3693,6 +4304,8 @@ const App = (() => {
     : { imovel: 'Local / unidade', area: 'Área / ambiente', locatario: 'Ocupante', locPh: 'Ocupante (se houver)', imPh: 'Ex.: Galpão 3, Bloco A', arPh: 'Ex.: Doca 2, Recepção' });
   // Especialidades: cadastro semeado em supabase/os.sql (editável numa etapa futura).
   const OS_ESPECIALIDADES = ['Pedreiro', 'Encanador', 'Eletricista', 'Calheiro', 'Carpinteiro', 'Azulejista', 'Esquadrias', 'Civil', 'Elétrica', 'Hidráulica', 'Geral / Generalista'];
+  // Ferramentas: cadastro (os_ferramentas). Lista padrão p/ fallback offline.
+  const OS_FERRAMENTAS = ['Furadeira', 'Martelete / Rompedor', 'Serra mármore', 'Escada', 'Andaime', 'Betoneira', 'Lixadeira', 'Jogo de chaves', 'Alicate / ferramentas manuais', 'Multímetro', 'Esmerilhadeira'];
   const osItemStatusLabel = (st) => (OS_ITEM_STATUS.find((x) => x[0] === st) || [, '—'])[1];
 
   // SLA/prazo da OS: verde no prazo, âmbar vencendo (≤3d), vermelho vencida.
@@ -3719,27 +4332,61 @@ const App = (() => {
     if (campo === 'status') return 'Status: ' + osStatusLabel(h.de) + ' → ' + osStatusLabel(h.para);
     if (campo === 'executor') return 'Executor: ' + (h.para ? osNome(h.para) : '—');
     if (campo === 'abertura') return h.para === 'concluida' ? 'Abertura concluída' : 'Abertura reaberta';
+    if (campo === 'fase') { const n = Number(h.para) || 0; return 'Enviada para a Fase ' + n + (OS_FASES[n] ? ' (' + OS_FASES[n] + ')' : ''); }
     if (campo.indexOf('item ') === 0) return campo.charAt(0).toUpperCase() + campo.slice(1) + ': ' + osItemStatusLabel(h.de) + ' → ' + osItemStatusLabel(h.para);
     return campo;
   }
 
   // Cache de nomes de usuário (executor/responsável) por id, para o painel.
   // Caches de OS por empresa; limpos ao entrar/sair de empresa (dev plataforma).
-  function resetCacheOS() { _osPerfis = null; _osEsp = null; }
+  function resetCacheOS() { _osPerfis = null; _osEsp = null; _osFer = null; _osDepts = null; }
   let _osPerfis = null;
+  let _osPerfisLista = [];
   async function osPerfis() {
     if (_osPerfis) return _osPerfis;
-    _osPerfis = {};
+    _osPerfis = {}; _osPerfisLista = [];
+    // Função SECURITY DEFINER: resolve nomes de todos os colegas (inclusive de
+    // quem abriu/executa), sem depender da política restritiva de perfis.
     try {
-      let q = Auth.client().from('perfis').select('id,nome,email');
-      const emp = escopoEmpresaId();
-      if (emp) q = q.eq('empresa_id', emp);
-      const { data } = await q;
-      (data || []).forEach((u) => { _osPerfis[u.id] = u.nome || u.email; });
+      const { data } = await Auth.client().rpc('os_nomes_empresa');
+      (data || []).forEach((u) => { _osPerfis[u.id] = u.nome; _osPerfisLista.push({ id: u.id, nome: u.nome, ativo: u.ativo !== false }); });
     } catch (e) {}
+    // Fallback (função ausente): select direto, limitado pela RLS.
+    if (!_osPerfisLista.length) {
+      try {
+        let q = Auth.client().from('perfis').select('id,nome,email,ativo');
+        const emp = escopoEmpresaId(); if (emp) q = q.eq('empresa_id', emp);
+        const { data } = await q;
+        (data || []).forEach((u) => { _osPerfis[u.id] = u.nome || u.email; _osPerfisLista.push({ id: u.id, nome: u.nome || u.email, ativo: u.ativo !== false }); });
+      } catch (e) {}
+    }
     return _osPerfis;
   }
   const osNome = (id) => (_osPerfis && _osPerfis[id]) || '—';
+  // Opções de executor: só usuários ativos (admin e gestor veem a mesma lista).
+  const osExecutores = () => _osPerfisLista.filter((u) => u.ativo).map((u) => [u.id, u.nome]);
+  // Departamentos da empresa (para rotear a OS — fluxo VSA). Cache em memória.
+  let _osDepts = null;
+  async function osDepartamentos(forcar) {
+    if (_osDepts && !forcar) return _osDepts;
+    _osDepts = [];
+    try {
+      let q = Auth.client().from('departamentos').select('id,nome').order('nome');
+      const emp = escopoEmpresaId(); if (emp) q = q.eq('empresa_id', emp);
+      const { data } = await q; _osDepts = data || [];
+    } catch (e) {}
+    return _osDepts;
+  }
+  const osDeptNome = (id) => { const d = (_osDepts || []).find((x) => x.id === id); return d ? d.nome : '—'; };
+  // Opções de departamento que o usuário logado pode escolher. Quem é de um
+  // departamento (não-admin/plataforma) só enxerga o próprio — não roteia p/ outras áreas.
+  function deptsSelecionaveis(todos) {
+    const meu = Auth.atual() || {};
+    if (meu.departamentoId && !Auth.ehAdmin() && !Auth.ehPlataforma()) {
+      return (todos || []).filter((d) => d.id === meu.departamentoId);
+    }
+    return todos || [];
+  }
   const diasUteis = (ini, fim) => {
     if (!ini || !fim) return null;
     let d = new Date(ini + 'T00:00:00'); const f = new Date(fim + 'T00:00:00');
@@ -3768,8 +4415,25 @@ const App = (() => {
   }
   const osEspNomes = async () => (await osEspecialidades()).filter((e) => e.ativo).map((e) => e.nome);
 
+  // Ferramentas por empresa (cadastro os_ferramentas). Mesmo padrão das especialidades.
+  let _osFer = null;
+  function _ferCacheKey() { return 'vs_os_fer_' + (empresaAlvoId() || 'x'); }
+  async function osFerramentas(forcar) {
+    if (_osFer && !forcar) return _osFer;
+    try { const c = JSON.parse(localStorage.getItem(_ferCacheKey()) || 'null'); if (c) _osFer = c; } catch (e) {}
+    try {
+      let q = Auth.client().from('os_ferramentas').select('id,nome,ativo').order('nome');
+      const emp = escopoEmpresaId(); if (emp) q = q.eq('empresa_id', emp);
+      const { data, error } = await q;
+      if (!error && data) { _osFer = data; try { localStorage.setItem(_ferCacheKey(), JSON.stringify(data)); } catch (e) {} }
+    } catch (e) {}
+    if (!_osFer) _osFer = OS_FERRAMENTAS.map((n) => ({ id: null, nome: n, ativo: true }));
+    return _osFer;
+  }
+  const osFerrNomes = async () => (await osFerramentas()).filter((e) => e.ativo).map((e) => e.nome);
+
   async function telaOSEspecialidades() {
-    root().innerHTML = `${barra('Especialidades', '/os')}<main class="container"><p class="muted center">Carregando...</p></main>`;
+    root().innerHTML = `${barra('Especialidades', '/os/cadastros')}<main class="container"><p class="muted center">Carregando...</p></main>`;
     bindBack();
     const lista = await osEspecialidades(true);
     const linha = (e) => `
@@ -3779,7 +4443,7 @@ const App = (() => {
           ${e.id ? `<button class="btn btn-ghost btn-sm" data-esp-tog="${e.id}" data-ativo="${e.ativo ? 1 : 0}">${e.ativo ? 'Desativar' : 'Ativar'}</button>` : '<span class="muted">padrão</span>'}
         </div>
       </div>`;
-    root().innerHTML = `${barra('Especialidades', '/os')}
+    root().innerHTML = `${barra('Especialidades', '/os/cadastros')}
       <main class="container">
         <p class="muted">As especialidades aparecem na classificação da OS. Valem só para esta empresa.</p>
         <button class="btn btn-primary btn-block btn-lg" id="esp-nova">+ Nova especialidade</button>
@@ -3806,35 +4470,115 @@ const App = (() => {
     });
   }
 
+  // Cadastro de ferramentas (mesmo padrão das especialidades).
+  async function telaOSFerramentas() {
+    root().innerHTML = `${barra('Ferramentas', '/os/cadastros')}<main class="container"><p class="muted center">Carregando...</p></main>`;
+    bindBack();
+    const lista = await osFerramentas(true);
+    const linha = (e) => `
+      <div class="card user-row">
+        <div class="ur-info"><b>${esc(e.nome)}</b>${e.ativo ? '' : '<div class="muted">inativa</div>'}</div>
+        <div class="ur-acoes">
+          ${e.id ? `<button class="btn btn-ghost btn-sm" data-fer-tog="${e.id}" data-ativo="${e.ativo ? 1 : 0}">${e.ativo ? 'Desativar' : 'Ativar'}</button>` : '<span class="muted">padrão</span>'}
+        </div>
+      </div>`;
+    root().innerHTML = `${barra('Ferramentas', '/os/cadastros')}
+      <main class="container">
+        <p class="muted">As ferramentas aparecem na classificação da OS (o gestor escolhe quais levar). Valem só para esta empresa.</p>
+        <button class="btn btn-primary btn-block btn-lg" id="fer-nova">+ Nova ferramenta</button>
+        ${lista.length ? lista.map(linha).join('') : '<p class="muted center">Nenhuma cadastrada.</p>'}
+      </main>`;
+    bindBack();
+    document.getElementById('fer-nova').onclick = async () => {
+      const nome = await pedirTexto('Nome da ferramenta:', { titulo: 'Nova ferramenta', placeholder: 'Ex.: Rompedor' });
+      if (!nome) return;
+      try {
+        const { error } = await Auth.client().from('os_ferramentas').insert({ empresa_id: empresaAlvoId(), nome: nome.trim() });
+        if (error) throw error;
+        toast('Ferramenta adicionada'); telaOSFerramentas();
+      } catch (e) { toast('Não foi possível salvar (offline ou já existe?)'); }
+    };
+    root().querySelectorAll('[data-fer-tog]').forEach((b) => {
+      b.onclick = async () => {
+        try {
+          const { error } = await Auth.client().from('os_ferramentas').update({ ativo: b.dataset.ativo !== '1' }).eq('id', b.dataset.ferTog);
+          if (error) throw error;
+          telaOSFerramentas();
+        } catch (e) { toast('Não foi possível alterar'); }
+      };
+    });
+  }
+
+  // Hub de Cadastros do sistema: reúne todos os cadastros (especialidades,
+  // ferramentas, departamentos e, futuramente, imóveis/áreas via ImobGest).
+  function telaOSCadastros() {
+    const gestor = podeOS('gerir_os');
+    const adminU = Auth.pode('gerenciar_usuarios');
+    root().innerHTML = `${barra('Cadastros', '/os')}
+      <main class="container os-home">
+        <p class="muted">Tudo que o sistema usa para autopreencher e padronizar as OS. Adicione aqui conforme a necessidade.</p>
+        <div class="admin-grid">
+          ${gestor ? '<button class="card hub-tile" data-go="/os/especialidades">⚙️<span>Especialidades</span></button>' : ''}
+          ${gestor ? '<button class="card hub-tile" data-go="/os/ferramentas">🧰<span>Ferramentas</span></button>' : ''}
+          ${adminU ? '<button class="card hub-tile" data-go="/os/departamentos">🏢<span>Departamentos</span></button>' : ''}
+          <button class="card hub-tile" disabled title="Em breve — integração com o ImobGest" style="opacity:.55;cursor:default">🏠<span>Imóveis (em breve)</span></button>
+          <button class="card hub-tile" disabled title="Em breve" style="opacity:.55;cursor:default">📐<span>Áreas (em breve)</span></button>
+        </div>
+      </main>`;
+    bindBack(); bindGo();
+  }
+
   async function telaOSHome() {
     root().innerHTML = `${barra('Ordens de Serviço', '/')}<main class="container"><p class="muted center">Carregando...</p></main>`;
     bindBack();
-    try { await OSData.sincronizar(); } catch (e) {}
+    OSData.sincronizar().catch(() => {}); // não trava a tela (sincroniza em 2º plano)
     const emp = empresaAlvoId();
     const meu = Auth.atual() || {};
     const gestor = podeOS('gerir_os');
+    const ehVSA = !modoImovel();            // fluxo por departamento é só na VSA (predial)
     await osPerfis();
+    if (ehVSA) await osDepartamentos();
 
     // Junta o que está no aparelho com o que está na nuvem (sem duplicar por id).
     const porId = {};
     try { (await OSData.listar()).forEach((o) => { if (!emp || o.empresaId === emp) porId[o.id] = o; }); } catch (e) {}
     try {
+      const pend = await OSData.idsPendentes();
       if (navigator.onLine) (await OSData.baixarNuvem(emp)).forEach((r) => {
         const o = OSData.daLinha(r);
+        if (pend.has(o.id)) return; // mantém o local até sincronizar
         if (!porId[o.id] || porId[o.id].numero) porId[o.id] = { ...porId[o.id], ...o };
       });
     } catch (e) {}
-    let lista = Object.values(porId);
-    // Executor sem gerir: só as OS atribuídas a ele.
-    if (!gestor && podeOS('executar_os') && !podeOS('abrir_os')) lista = lista.filter((o) => o.executorId === meu.id);
+    // Só as OS que o usuário realmente pode ver (evita vazamento do cache local
+    // entre contas no mesmo aparelho) e que não estejam inativas.
+    // Pendentes de aceite e recusadas ficam na aba "OS direcionadas" (não poluem a grade de tratamento).
+    let lista = Object.values(porId).filter((o) => o.ativo !== false && podeVerOS(o) && o.direcionamento !== 'pendente' && o.direcionamento !== 'recusada');
+    // VSA: o gestor de departamento vê na grade dele só as OS da sua área.
+    if (ehVSA && Auth.pode('gestor_departamento') && !Auth.ehAdmin() && !Auth.ehPlataforma() && meu.departamentoId) {
+      lista = lista.filter((o) => o.departamentoId === meu.departamentoId);
+    }
     lista.sort((a, b) => (b.numero || 0) - (a.numero || 0));
+    // OS direcionadas ao meu departamento, aguardando aceite (badge do tile).
+    const recebPend = Object.values(porId).filter((o) => o.ativo !== false && o.direcionamento === 'pendente' && podeResponderDirec(o)).length;
+    // Respostas NOVAS às OS que EU direcionei (aceita/recusada ainda não vistas) → aviso.
+    const seenTs = direcSeenTs();
+    const direcNovas = Object.values(porId).filter((o) => o.direcionadoPor === meu.id && (o.direcionamento === 'aceita' || o.direcionamento === 'recusada') && o.respondidoEm && (o.respondidoEm || '') > seenTs);
+    const direcTemRecusa = direcNovas.some((o) => o.direcionamento === 'recusada');
 
-    // Destaques (reunião): urgente/alta, e início em ≤3 dias ou já vencido com OS ainda aberta.
+    // Contagem de itens por OS (coluna "Itens") — leve, sem baixar fotos.
+    let cntItens = {};
+    try { if (navigator.onLine) cntItens = await OSData.contarItens(emp); } catch (e) {}
+    const qtdeItens = (o) => cntItens[o.id] != null ? cntItens[o.id] : ((o.itens || []).length || 0);
+
+    // Destaques (reunião): urgente/alta, e início em ≤3 dias ou prazo já vencido com OS ainda não concluída.
     const hoje = new Date().toISOString().slice(0, 10);
     const em3 = new Date(Date.now() + 3 * 86400000).toISOString().slice(0, 10);
+    const concluida = (o) => ['concluida', 'parcialmente_concluida'].includes(o.status);
     const alerta = (o) => o.status !== 'concluida' && (
       ['urgente', 'alta'].includes(o.prioridade) ||
-      (o.previsaoInicio && o.previsaoInicio <= em3) && !['concluida', 'parcialmente_concluida'].includes(o.status));
+      (o.previsaoInicio && o.previsaoInicio <= em3 && !concluida(o)) ||
+      (o.previsaoTermino && o.previsaoTermino < hoje && !concluida(o)));
     const abertas = lista.filter((o) => o.status !== 'concluida');
     const relevantes = abertas.filter(alerta);
 
@@ -3863,37 +4607,253 @@ const App = (() => {
     };
 
     root().innerHTML = `${barra('Ordens de Serviço', '/')}
-      <main class="container">
-        ${podeOS('abrir_os') || gestor ? '<button class="btn btn-primary btn-block btn-lg" data-go="/os/nova">+ Abrir OS</button>' : ''}
-        ${gestor ? '<button class="btn btn-ghost btn-block" data-go="/os/especialidades">⚙️ Especialidades</button>' : ''}
+      <main class="container os-home">
+        <div class="admin-grid os-menus" style="margin-bottom:8px">
+          ${podeOS('abrir_os') || gestor ? '<button class="card hub-tile" data-go="/os/nova">➕<span>Abrir OS</span></button>' : ''}
+          ${gestor ? '<button class="card hub-tile" data-go="/os/painel">📊<span>Painel</span></button>' : ''}
+          ${podeOS('executar_os') ? '<button class="card hub-tile" data-go="/os/executar">🔧<span>Executar OS</span></button>' : ''}
+          ${ehVSA && (gestor || Auth.pode('gestor_departamento') || podeOS('abrir_os')) ? `<button class="card hub-tile" data-go="/os/direcionadas">📥<span>Direcionadas${recebPend ? ' <b style="color:#d97706">(' + recebPend + ')</b>' : ''}</span></button>` : ''}
+        </div>
+        ${gestor || Auth.pode('gerenciar_usuarios') ? `<div class="admin-grid" style="margin:4px 0 8px">
+          ${gestor || Auth.pode('gerenciar_usuarios') ? '<button class="card hub-tile" data-go="/os/cadastros">🗂️<span>Cadastros</span></button>' : ''}
+          ${Auth.pode('gerenciar_usuarios') ? `<button class="card hub-tile" data-go="/os/usuarios">👥<span>Usuários</span></button>
+          <button class="card hub-tile" data-go="/os/inativas">🚫<span>OS inativas</span></button>` : ''}
+        </div>` : ''}
+        ${direcNovas.length ? `<div class="os-destaque" data-go="/os/direcionadas" style="cursor:pointer;background:${direcTemRecusa ? '#fdecea' : '#eaf7ee'};border:1px solid ${direcTemRecusa ? '#f1b9b9' : '#9bd3ad'};color:${direcTemRecusa ? '#b4232a' : '#166534'}">📣 ${direcNovas.length} resposta(s) às suas OS direcionadas${direcTemRecusa ? ' — <b>há recusa</b>' : ''}. Toque para ver.</div>` : ''}
         ${gestor && relevantes.length ? `<div class="os-destaque"><b>⚠ ${relevantes.length} OS pedem atenção</b><span class="muted"> (urgente/alta ou início próximo)</span></div>` : ''}
         <div class="resumo-mini">
-          <div><b>${abertas.length}</b><span>abertas</span></div>
+          <div><b>${lista.filter((o) => o.status !== 'concluida' && o.status !== 'em_execucao').length}</b><span>abertas</span></div>
           <div><b>${lista.filter((o) => o.status === 'em_execucao').length}</b><span>em execução</span></div>
           <div><b>${lista.filter((o) => o.status === 'concluida').length}</b><span>concluídas</span></div>
         </div>
-        <h2 class="section-title">${gestor ? 'Todas as OS' : (podeOS('abrir_os') ? 'OS' : 'Minhas OS')} (${lista.length})</h2>
-        <div id="os-grid"></div>
+        <h2 class="section-title">${gestor ? 'Painel de gestão — todas as OS' : (podeOS('abrir_os') ? 'OS' : 'Minhas OS')} (${lista.length})</h2>
+        <p class="muted" style="font-size:.78rem;margin:-4px 0 6px">↔ Arraste a tabela para o lado para ver todas as colunas.</p>
+        <div class="os-grid-full"><div id="os-grid"></div></div>
       </main>`;
     bindGo();
     bindBack();
+    // Rótulos e cálculos das colunas da Gestão (Fase 2 da planilha).
     const prioLabel = (o) => o.prioridade ? (OS_PRIORIDADE.find((x) => x[0] === o.prioridade) || [, o.prioridade])[1] : '—';
+    const complexLabel = (o) => o.complexidade ? (OS_COMPLEXIDADE.find((x) => x[0] === o.complexidade) || [, o.complexidade])[1] : '—';
+    const recursoLabel = (v) => v ? (OS_RECURSO.find((x) => x[0] === v) || [, v])[1] : '—';
+    const dataPart = (iso) => (iso ? String(iso).slice(0, 10) : '');
+    const emExec = (o) => ['em_execucao', 'parcialmente_concluida', 'concluida'].includes(o.status);
+    // Previsão é substituída pela realidade quando a OS entra em execução/conclui.
+    const inicioEf = (o) => (emExec(o) && o.inicioReal) ? dataPart(o.inicioReal) : (o.previsaoInicio || '');
+    const terminoEf = (o) => (concluida(o) && o.terminoReal) ? dataPart(o.terminoReal) : (o.previsaoTermino || '');
+    const inicioReal = (o) => emExec(o) && o.inicioReal;
+    const terminoRealUsado = (o) => concluida(o) && o.terminoReal;
+    const cellData = (iso, real) => iso ? (real ? `<b>${esc(fmtData(iso))}</b>` : esc(fmtData(iso))) : '—';
+    const logTempo = (o) => (o.abertaEm && o.aberturaConcluidaEm)
+      ? Math.round(((new Date(o.aberturaConcluidaEm) - new Date(o.abertaEm)) / 3600000) * 10) / 10 : null;
+
     GridFiltravel.montar(document.getElementById('os-grid'), {
+      id: 'os-painel-' + (gestor ? 'gestor' : 'user') + (ehVSA ? '-vsa' : '-vri'),
+      pagina: 5,
       rows: lista,
       onRow: (o) => nav('/os/' + o.id),
       rowClass: (o) => (alerta(o) ? 'os-alerta' : ''),
       vazio: 'Nenhuma OS com esses filtros.',
+      acoesLinha: [{ icone: '📄', titulo: 'Baixar PDF sem abrir a OS', onClick: async (o) => {
+        try { const full = await OSData.obterCompleto(o.id); await gerarPDFOrdemServico(full); } catch (e) { toast('Erro ao gerar PDF'); }
+      } }],
       cols: [
-        { key: 'codigo', label: 'Código', tipo: 'texto', get: (o) => o.codigo || '(rascunho)' },
+        { key: 'codigo', label: 'OS Nº', tipo: 'texto', get: (o) => o.codigo || '(rascunho)' },
         { key: 'imovel', label: 'Imóvel', tipo: 'texto', get: (o) => o.imovel || o.endereco || '—' },
+        { key: 'area', label: 'Área locada/comum', tipo: 'texto', get: (o) => o.areaLocada || '—' },
+        ...(ehVSA ? [{ key: 'departamento', label: 'Departamento', tipo: 'selecao', get: (o) => (o.departamentoId ? osDeptNome(o.departamentoId) : '—') }] : []),
+        { key: 'abriu', label: 'Quem abriu', tipo: 'selecao', get: (o) => osNome(o.abertaPor || ((o.sessoes || []).find((s) => s.fase === 'abertura') || {}).usuarioId) },
+        { key: 'abertura', label: 'Data abertura', tipo: 'data', get: (o) => dataPart(o.abertaEm), render: (o) => esc(o.abertaEm ? fmtData(o.abertaEm) : '—') },
+        { key: 'tempo', label: 'Tempo (h)', tipo: 'num', align: 'center', get: logTempo, render: (o) => { const t = logTempo(o); return t == null ? '—' : String(t); } },
+        { key: 'geo', label: 'Lat/Long = Endereço?', tipo: 'selecao', align: 'center', get: () => '—' },
+        { key: 'itens', label: 'Itens', tipo: 'num', align: 'center', get: qtdeItens },
         { key: 'status', label: 'Status', tipo: 'selecao', get: (o) => osStatusLabel(o.status),
           render: (o) => `<span class="tag" style="--c:${osStatusCor(o.status)}">${esc(osStatusLabel(o.status))}</span>` },
-        { key: 'executor', label: 'Executor', tipo: 'selecao', get: (o) => (o.executorId ? osNome(o.executorId) : '—') },
-        { key: 'prioridade', label: 'Prioridade', tipo: 'selecao', get: prioLabel, align: 'center' },
-        { key: 'inicio', label: 'Início', tipo: 'data', get: (o) => o.previsaoInicio || '', render: (o) => esc(o.previsaoInicio ? fmtData(o.previsaoInicio) : '—') },
+        { key: 'fase', label: 'Fase', tipo: 'selecao', align: 'center', get: (o) => osFaseLabel(o) },
+        // Classificação do gestor: só aparece para quem gere (executor não vê).
+        ...(gestor ? [
+        { key: 'responsabilidade', label: 'Responsabilidade', tipo: 'selecao', get: (o) => o.responsabilidade || '—' },
+        { key: 'prioridade', label: 'Prioridade', tipo: 'selecao', align: 'center', get: prioLabel },
+        { key: 'complexidade', label: 'Complexidade', tipo: 'selecao', align: 'center', get: complexLabel },
         { key: 'especialidades', label: 'Especialidades', tipo: 'texto', get: (o) => (o.especialidades || []).join(', ') },
+        { key: 'ferramentas', label: 'Ferramentas', tipo: 'texto', get: (o) => o.ferramentas || '—' },
+        { key: 'insumos', label: 'Insumos', tipo: 'texto', get: (o) => o.insumos || '—' },
+        { key: 'mdo', label: 'MDO', tipo: 'selecao', align: 'center', get: (o) => osMdoLabel(o.maoDeObra) },
+        ] : []),
+        { key: 'executor', label: 'Previsão quem executará', tipo: 'selecao', get: (o) => (o.executorId ? osNome(o.executorId) : '—') },
+        { key: 'prevIni', label: 'Previsão início', tipo: 'data', get: (o) => (o.previsaoInicio || ''), render: (o) => esc(o.previsaoInicio ? fmtData(o.previsaoInicio) : '—') },
+        { key: 'prevFim', label: 'Previsão término', tipo: 'data', get: (o) => (o.previsaoTermino || ''), render: (o) => esc(o.previsaoTermino ? fmtData(o.previsaoTermino) : '—') },
+        { key: 'prevDias', label: 'Previsão dias úteis', tipo: 'num', align: 'center', get: (o) => diasUteis(o.previsaoInicio || null, o.previsaoTermino || null) },
+        { key: 'dataIni', label: 'Data início', tipo: 'data', get: (o) => dataPart(o.inicioReal), render: (o) => esc(o.inicioReal ? fmtData(o.inicioReal) : '—') },
+        { key: 'dataFim', label: 'Data fim', tipo: 'data', get: (o) => dataPart(o.terminoReal), render: (o) => esc(o.terminoReal ? fmtData(o.terminoReal) : '—') },
+        { key: 'diasExec', label: 'Dias exec.', tipo: 'num', align: 'center', get: (o) => diasUteis(dataPart(o.inicioReal) || null, dataPart(o.terminoReal) || null) },
+        ...(gestor ? [{ key: 'cvcgrq', label: 'CV/CG/RQ', tipo: 'texto', get: (o) => o.cvCgRq || '—' }] : []),
       ],
     });
+  }
+
+  // Menu "Executar OS": só as OS liberadas para o usuário logado executar.
+  async function telaOSExecutar() {
+    root().innerHTML = `${barra('Executar OS', '/os')}<main class="container"><p class="muted center">Carregando...</p></main>`;
+    bindBack();
+    OSData.sincronizar().catch(() => {});
+    await osPerfis();
+    const emp = empresaAlvoId();
+    const meu = Auth.atual() || {};
+    const porId = {};
+    try { (await OSData.listar()).forEach((o) => { if (!emp || o.empresaId === emp) porId[o.id] = o; }); } catch (e) {}
+    try { const pend = await OSData.idsPendentes(); if (navigator.onLine) (await OSData.baixarNuvem(emp)).forEach((r) => { const o = OSData.daLinha(r); if (pend.has(o.id)) return; if (!porId[o.id] || porId[o.id].numero) porId[o.id] = { ...porId[o.id], ...o }; }); } catch (e) {}
+    // Liberadas para execução e ainda não concluídas. O executor vê só as dele e
+    // só enquanto estão na Fase 3 (ao enviar p/ o gestor, Fase 4, saem da lista).
+    const gestor = podeOS('gerir_os');
+    let lista = Object.values(porId).filter((o) => o.ativo !== false && o.status !== 'concluida' && podeVerOS(o) && (gestor ? osFaseNum(o) >= 3 : osFaseNum(o) === 3));
+    if (!gestor) lista = lista.filter((o) => o.executorId === meu.id);
+    lista.sort((a, b) => (b.numero || 0) - (a.numero || 0));
+    const card = (o) => {
+      const sla = osSLA(o);
+      const linha2 = [o.areaLocada, o.locatario, o.executorId ? '👷 ' + osNome(o.executorId) : '', o.previsaoInicio ? 'início ' + fmtData(o.previsaoInicio) : ''].filter(Boolean).join(' · ');
+      return `<div class="card user-row os-card ${alertaSimple(o) ? 'os-alerta' : ''}" data-go="/os/${o.id}">
+        <div class="ur-info"><b>${esc(o.codigo || '(rascunho)')} · ${esc(o.imovel || o.endereco || 'Sem imóvel')}</b>
+          <div class="muted">${esc(linha2)}</div>
+          ${sla ? `<span class="sla-tag" style="--c:${sla.cor}">${esc(sla.texto)}</span>` : ''}</div>
+        <span class="tag" style="--c:${osStatusCor(o.status)}">${esc(osStatusLabel(o.status))}</span>
+      </div>`;
+    };
+    root().innerHTML = `${barra('Executar OS', '/os')}
+      <main class="container">
+        <p class="muted">OS liberadas para você executar. Toque para registrar a execução (fotos do depois, status e observações).</p>
+        <h2 class="section-title">A executar (${lista.length})</h2>
+        ${lista.map(card).join('') || '<p class="muted center">Nenhuma OS liberada para você no momento.</p>'}
+      </main>`;
+    bindGo(); bindBack();
+  }
+  // SLA simples usado em telas sem a closure de destaques.
+  function alertaSimple(o) {
+    if (o.status === 'concluida') return false;
+    const hoje = new Date().toISOString().slice(0, 10);
+    const em3 = new Date(Date.now() + 3 * 86400000).toISOString().slice(0, 10);
+    return ['urgente', 'alta'].includes(o.prioridade) || (o.previsaoTermino && o.previsaoTermino < hoje) || (o.previsaoInicio && o.previsaoInicio <= em3);
+  }
+
+  // Quem pode ACEITAR/RECUSAR uma OS direcionada a um departamento.
+  // REGRA: quem DIRECIONOU não responde — quem recebe (a área de destino) é que
+  // aceita/recusa. Qualquer pessoa do departamento de destino que trabalhe com OS
+  // pode pegar a OS (não precisa ser o gestor).
+  function podeResponderDirec(o) {
+    const meu = Auth.atual() || {};
+    if (o.direcionadoPor && o.direcionadoPor === meu.id) return false; // enviei → só acompanho
+    if (Auth.ehPlataforma() || Auth.ehAdmin()) return true;
+    const doDept = !!meu.departamentoId && o.departamentoId === meu.departamentoId;
+    return doDept && (podeOS('gerir_os') || podeOS('executar_os') || Auth.pode('gestor_departamento'));
+  }
+  const DIREC_LABEL = { pendente: ['Aguardando aceite', '#d97706'], aceita: ['Aceita', '#16a34a'], recusada: ['Recusada', '#dc2626'] };
+  // "Visto" das respostas de direcionamento (por usuário, neste aparelho) — para
+  // avisar o solicitante quando a OS que ele direcionou foi aceita/recusada.
+  const _direcSeenKey = () => 'vs_direc_seen_' + ((Auth.atual() || {}).id || 'x');
+  const direcSeenTs = () => { try { return localStorage.getItem(_direcSeenKey()) || ''; } catch (e) { return ''; } };
+  const marcarDirecVisto = (ts) => { try { if (ts && ts > direcSeenTs()) localStorage.setItem(_direcSeenKey(), ts); } catch (e) {} };
+
+  // Aba "OS direcionadas": caixa de entrada do departamento (aceitar/recusar) e
+  // acompanhamento das que EU enviei (com o motivo da recusa).
+  async function telaOSDirecionadas() {
+    root().innerHTML = `${barra('OS direcionadas', '/os')}<main class="container"><p class="muted center">Carregando...</p></main>`;
+    bindBack();
+    OSData.sincronizar().catch(() => {});
+    await osPerfis(); await osDepartamentos();
+    const emp = empresaAlvoId();
+    const meu = Auth.atual() || {};
+    const admin = Auth.ehAdmin() || Auth.ehPlataforma();
+    const porId = {};
+    try { (await OSData.listar()).forEach((o) => { if (!emp || o.empresaId === emp) porId[o.id] = o; }); } catch (e) {}
+    try { const pend = await OSData.idsPendentes(); if (navigator.onLine) (await OSData.baixarNuvem(emp)).forEach((r) => { const o = OSData.daLinha(r); if (pend.has(o.id)) return; if (!porId[o.id] || porId[o.id].numero) porId[o.id] = { ...porId[o.id], ...o }; }); } catch (e) {}
+    const todas = Object.values(porId).filter((o) => o.ativo !== false);
+    const recebidas = todas.filter((o) => o.direcionamento === 'pendente' && podeResponderDirec(o)).sort((a, b) => (b.numero || 0) - (a.numero || 0));
+    const enviadas = todas.filter((o) => o.direcionadoPor === meu.id && o.direcionamento).sort((a, b) => (b.numero || 0) - (a.numero || 0));
+    // Marca as respostas como vistas (tira o aviso da home de OS).
+    marcarDirecVisto(enviadas.reduce((m, o) => (o.respondidoEm && o.respondidoEm > m) ? o.respondidoEm : m, ''));
+
+    const linhaRec = (o) => `
+      <div class="card">
+        <div class="vist-card-top"><strong>${esc(o.codigo || '(rascunho)')} · ${esc(o.imovel || o.endereco || 'Sem local')}</strong>
+          <span class="tag" style="--c:#d97706">📥 Para ${esc(osDeptNome(o.departamentoId))}</span></div>
+        <div class="muted">${esc([o.areaLocada, o.locatario, 'Enviada por ' + osNome(o.direcionadoPor)].filter(Boolean).join(' · '))}</div>
+        ${o.observacoes ? `<div class="muted" style="margin-top:4px">${esc(o.observacoes)}</div>` : ''}
+        <div class="row" style="gap:8px;margin-top:8px">
+          <button class="btn btn-ghost btn-sm" data-abrir="${o.id}">Ver detalhes</button>
+          <button class="btn btn-ok btn-sm" data-aceitar="${o.id}">✓ Aceitar</button>
+          <button class="btn btn-danger-ghost btn-sm" data-recusar="${o.id}">✕ Recusar</button>
+        </div>
+      </div>`;
+    const linhaEnv = (o) => { const st = DIREC_LABEL[o.direcionamento] || ['—', '#6b7280']; return `
+      <div class="card user-row os-card" data-abrir="${o.id}">
+        <div class="ur-info">
+          <b>${esc(o.codigo || '(rascunho)')} · ${esc(o.imovel || o.endereco || 'Sem local')}</b>
+          <div class="muted">Para 🏢 ${esc(osDeptNome(o.departamentoId))}${o.respondidoPor ? ' · resp. ' + esc(osNome(o.respondidoPor)) : ''}</div>
+          ${o.direcionamento === 'recusada' && o.direcionamentoMotivo ? `<div class="os-destaque" style="background:#fdecea;border:1px solid #f1b9b9;color:#b4232a;margin-top:6px"><b>Motivo da recusa:</b> ${esc(o.direcionamentoMotivo)}</div>` : ''}
+        </div>
+        <span class="tag" style="--c:${st[1]}">${esc(st[0])}</span>
+      </div>`; };
+
+    root().innerHTML = `${barra('OS direcionadas', '/os')}
+      <main class="container">
+        <h2 class="section-title">📥 Recebidas — a responder (${recebidas.length})</h2>
+        <p class="muted">OS direcionadas ao seu departamento. Aceite (vai para a grade de tratamento) ou recuse com justificativa.</p>
+        ${recebidas.map(linhaRec).join('') || '<p class="muted center">Nenhuma OS aguardando sua resposta.</p>'}
+        <h2 class="section-title" style="margin-top:16px">📤 Enviadas por mim (${enviadas.length})</h2>
+        ${enviadas.map(linhaEnv).join('') || '<p class="muted center">Você não direcionou nenhuma OS.</p>'}
+      </main>`;
+    bindBack();
+    root().querySelectorAll('[data-abrir]').forEach((b) => { b.onclick = (e) => { e.stopPropagation(); nav('/os/' + b.dataset.abrir); }; });
+    root().querySelectorAll('[data-aceitar]').forEach((b) => { b.onclick = async (e) => {
+      e.stopPropagation();
+      const o = porId[b.dataset.aceitar]; if (!o) return;
+      await OSData.atualizarCabecalho(o, { direcionamento: 'aceita', respondidoPor: meu.id, respondidoEm: new Date().toISOString(), executorId: o.executorId || meu.id });
+      toast('OS aceita — foi para a grade'); telaOSDirecionadas();
+    }; });
+    root().querySelectorAll('[data-recusar]').forEach((b) => { b.onclick = async (e) => {
+      e.stopPropagation();
+      const o = porId[b.dataset.recusar]; if (!o) return;
+      const motivo = await pedirTexto('Por que está recusando esta OS? O solicitante verá a justificativa.', { titulo: 'Recusar OS', placeholder: 'Motivo da recusa' });
+      if (!motivo) return;
+      await OSData.atualizarCabecalho(o, { direcionamento: 'recusada', direcionamentoMotivo: motivo, respondidoPor: meu.id, respondidoEm: new Date().toISOString() });
+      toast('OS recusada — o solicitante verá o motivo'); telaOSDirecionadas();
+    }; });
+  }
+
+  // Aba de OS inativas (só administrador): reativar ou excluir definitivamente.
+  async function telaOSInativas() {
+    const admin = Auth.pode('gerenciar_usuarios') || Auth.ehAdmin();
+    if (!admin) { toast('Acesso restrito ao administrador'); return nav('/os'); }
+    root().innerHTML = `${barra('OS inativas', '/os')}<main class="container"><p class="muted center">Carregando...</p></main>`;
+    bindBack();
+    await osPerfis();
+    const emp = empresaAlvoId();
+    const porId = {};
+    try { (await OSData.listar()).forEach((o) => { if (!emp || o.empresaId === emp) porId[o.id] = o; }); } catch (e) {}
+    try { const pend = await OSData.idsPendentes(); if (navigator.onLine) (await OSData.baixarNuvem(emp)).forEach((r) => { const o = OSData.daLinha(r); if (pend.has(o.id)) return; porId[o.id] = { ...porId[o.id], ...o }; }); } catch (e) {}
+    const lista = Object.values(porId).filter((o) => o.ativo === false).sort((a, b) => (b.numero || 0) - (a.numero || 0));
+    root().innerHTML = `${barra('OS inativas', '/os')}
+      <main class="container">
+        <p class="muted">OS inativadas. Reative para voltar à grade, ou exclua definitivamente (não dá para desfazer).</p>
+        <h2 class="section-title">Inativas (${lista.length})</h2>
+        ${lista.map((o) => `
+          <div class="card user-row">
+            <div class="ur-info"><b>${esc(o.codigo || '(rascunho)')} · ${esc(o.imovel || o.endereco || 'Sem imóvel')}</b>
+              <div class="muted">${esc([o.areaLocada, o.locatario, osStatusLabel(o.status)].filter(Boolean).join(' · '))}</div></div>
+            <button class="btn btn-ghost btn-sm" data-reativar="${o.id}">↩ Reativar</button>
+            <button class="btn btn-danger-ghost btn-sm" data-excluir="${o.id}">🗑 Excluir</button>
+          </div>`).join('') || '<p class="muted center">Nenhuma OS inativa.</p>'}
+      </main>`;
+    bindBack();
+    root().querySelectorAll('[data-reativar]').forEach((b) => { b.onclick = async () => {
+      const o = porId[b.dataset.reativar]; if (!o) return;
+      await OSData.atualizarCabecalho(o, { ativo: true }); toast('OS reativada'); telaOSInativas();
+    }; });
+    root().querySelectorAll('[data-excluir]').forEach((b) => { b.onclick = async () => {
+      if (!(await confirmar('Excluir esta OS DEFINITIVAMENTE? Não dá para desfazer.', { titulo: 'Excluir definitivamente', okLabel: 'Excluir', perigo: true }))) return;
+      try { await OSData.excluir(b.dataset.excluir); toast('OS excluída'); } catch (e) { toast('Sem permissão ou sem conexão'); }
+      telaOSInativas();
+    }; });
   }
 
   async function telaOSDetalhe(id) {
@@ -3902,13 +4862,28 @@ const App = (() => {
     await osPerfis();
     const os = await OSData.obterCompleto(id);
     if (!os) { toast('OS não encontrada'); return nav('/os'); }
+    if (!podeVerOS(os)) { toast('Você não tem acesso a esta OS'); return nav('/os'); }
     const meu = Auth.atual() || {};
     const gestor = podeOS('gerir_os');
     const souExecutor = podeOS('executar_os') && os.executorId === meu.id;
     const emAbertura = os.aberturaStatus === 'em_andamento';
+    const ehVSA = !modoImovel();                       // fluxo por departamento + assinatura no fim
+    if (ehVSA) await osDepartamentos();
+    const deptsCad = (ehVSA && gestor) ? deptsSelecionaveis(_osDepts || []) : [];
+    const tratamentoConcluido = ['parcialmente_concluida', 'concluida'].includes(os.status);
+    const concluida = os.status === 'concluida'; // concluída = somente leitura (abre nova p/ refazer)
+    // Quem ABRIU a OS (ou admin) pode editar os dados/itens dela a qualquer
+    // momento, até ser concluída (reunião 24/11). O executor NÃO edita o que veio
+    // de quem abriu. Na Fase 1 (rascunho) o gestor/qualquer abridor também continua.
+    const souAbridor = !!meu.id && os.abertaPor === meu.id;
+    const podeEditarAbertura = !concluida && (emAbertura ? (gestor || podeOS('abrir_os')) : (souAbridor || Auth.ehAdmin()));
     const espCadastro = gestor ? await osEspNomes() : [];
     // inclui especialidades já atribuídas que porventura não estejam mais no cadastro
     const espOpcoes = [...new Set(espCadastro.concat(os.especialidades || []))];
+    // Ferramentas: cadastro (chips multi-seleção). Guardadas como texto "A, B, C".
+    const ferCadastro = gestor ? await osFerrNomes() : [];
+    const ferSel = String(os.ferramentas || '').split(',').map((s) => s.trim()).filter(Boolean);
+    const ferOpcoes = [...new Set(ferCadastro.concat(ferSel))];
 
     const stTxt = emAbertura ? 'Abertura em andamento' : osStatusLabel(os.status);
     const du = diasUteis(os.previsaoInicio, os.previsaoTermino);
@@ -3923,33 +4898,42 @@ const App = (() => {
         <div class="vist-card-top"><strong>${esc(it.codigo ? it.codigo + ' · ' : '')}${esc(it.ambiente)} · ${esc(it.item)}</strong>
           <span class="tag" style="--c:${cor}">${esc(osItemStatusLabel(it.statusItem))}</span></div>
         ${it.observacao ? `<div class="muted">${esc(it.observacao)}</div>` : ''}
-        ${(it.tarefas || []).length ? `<div class="muted" style="margin-top:6px">☑ ${it.tarefas.filter((t) => t.feito).length}/${it.tarefas.length} tarefas</div>` : ''}
+        ${(it.tarefas || []).length ? `<div class="muted" style="margin-top:6px">Etapas (${it.tarefas.filter((t) => t.feito).length}/${it.tarefas.length}):<ul class="os-etapas">${it.tarefas.map((t) => `<li class="${t.feito ? 'feito' : ''}">${t.feito ? '☑' : '☐'} ${esc(t.texto)}</li>`).join('')}</ul></div>` : ''}
         ${fotosA ? `<div class="muted" style="margin-top:6px">Antes:</div><div class="fotos-row">${fotosA}</div>` : ''}
         ${fotosD ? `<div class="muted" style="margin-top:6px">Depois:</div><div class="fotos-row">${fotosD}</div>` : ''}
         ${it.notaExecucao ? `<div class="muted" style="margin-top:6px">Execução: ${esc(it.notaExecucao)}</div>` : ''}
-        ${souExecutor && !emAbertura ? `<button class="btn btn-ghost btn-sm btn-block" data-exec-item="${it.id}" style="margin-top:8px">Registrar execução</button>` : ''}
+        ${(souExecutor || gestor) && !emAbertura && !concluida ? `<button class="btn btn-ghost btn-sm btn-block" data-exec-item="${it.id}" style="margin-top:8px">${souExecutor ? 'Registrar execução' : 'Ajustar item (gestor)'}</button>` : ''}
+        ${podeEditarAbertura ? `<div class="row" style="gap:8px;margin-top:8px"><button class="btn btn-ghost btn-sm" data-item-edit="${it.id}">✎ Editar</button><button class="btn btn-danger-ghost btn-sm" data-item-del="${it.id}">✕ Remover</button></div>` : ''}
       </div>`;
     };
 
     // Bloco de classificação do gestor (Fase 2).
-    const opsExec = Object.entries(_osPerfis || {}).map(([id2, nome]) => [id2, nome]);
+    const opsExec = osExecutores();
     const blocoGestor = !gestor ? '' : `
-      <section class="bloco"><h3>Classificação (gestor)</h3>
+      <section class="bloco"${concluida ? ' style="opacity:.7;pointer-events:none"' : ''}><h3>Classificação (gestor)</h3>
+        ${concluida ? '' : '<p class="muted" style="font-size:.8rem;margin-top:-4px">Salva automaticamente ao preencher cada campo.</p>'}
         ${campoSel('g-tipo', 'Tipo de OS', os.tipo || 'corretiva', OS_TIPO)}
         ${campoSel('g-resp', 'Responsabilidade', os.responsabilidade || '', [['', '—']].concat(osRespOpcoes()))}
         ${campoSel('g-prio', 'Prioridade', os.prioridade || '', [['', '—']].concat(OS_PRIORIDADE))}
-        <span class="field-label">Área do responsável</span>
+        ${campoSel('g-comp', 'Complexidade', os.complexidade || '', [['', '—']].concat(OS_COMPLEXIDADE))}
+        <span class="field-label">Área do responsável (especialidades)</span>
         <div class="chips" id="g-esp">${espOpcoes.map((e) => `<button type="button" class="chip ${(os.especialidades || []).includes(e) ? 'sel' : ''}" data-esp="${esc(e)}" style="--c:#1C4F9A">${esc(e)}</button>`).join('')}</div>
         <button type="button" class="btn btn-ghost btn-sm" data-go="/os/especialidades">Editar áreas</button>
-        ${campoSel('g-mdo', 'Mão de obra', os.maoDeObra || '', [['', '—']].concat(OS_RECURSO))}
-        ${campoSel('g-exec', 'Executor', os.executorId || '', [['', '—']].concat(opsExec))}
+        <span class="field-label">Ferramentas (selecione as necessárias)</span>
+        <div class="chips" id="g-fer">${ferOpcoes.map((e) => `<button type="button" class="chip ${ferSel.includes(e) ? 'sel' : ''}" data-fer="${esc(e)}" style="--c:#1C4F9A">${esc(e)}</button>`).join('')}</div>
+        <button type="button" class="btn btn-ghost btn-sm" data-go="/os/ferramentas">Editar ferramentas</button>
+        ${campoArea('g-ins', 'Insumos (texto livre)', os.insumos || '', 2, 'Ex.: 3 sacos de cimento; 40 sacos de areia; 2 latas de tinta')}
+        ${campoSel('g-mdo', 'Mão de obra', os.maoDeObra || '', [['', '—']].concat(OS_MDO))}
+        ${ehVSA ? campoSel('g-dept', 'Departamento (área)', os.departamentoId || '', [['', '—']].concat(deptsCad.map((d) => [d.id, d.nome]))) : ''}
+        ${os.departamentoId ? `<p class="muted">Direcionada ao departamento <b>${esc(osDeptNome(os.departamentoId))}</b> — quem aceitar na área trata a OS (sem escolher executor aqui).</p>` : campoSel('g-exec', 'Executor', os.executorId || '', [['', '—']].concat(opsExec))}
         <div class="row">
           ${campo('g-pini', 'Previsão início', os.previsaoInicio || '', 'date')}
           ${campo('g-pfim', 'Previsão término', os.previsaoTermino || '', 'date')}
         </div>
         ${du != null ? `<p class="muted">Prazo: ${du} dia(s) útil(eis)</p>` : ''}
+        ${osFaseNum(os) === 4 ? campo('g-cvcgrq', 'CV / CG / RQ (compras — última etapa)', os.cvCgRq || '', 'text', 'Ex.: CV 1234; RQ 567') : (os.cvCgRq ? `<p class="muted">CV / CG / RQ: ${esc(os.cvCgRq)} <span style="font-size:.8rem">(editável na Finalização — Fase 4)</span></p>` : '')}
         ${campoSel('g-status', 'Status da OS', os.status || 'aberta', OS_STATUS_OPCOES)}
-        <button class="btn btn-ok btn-block" id="g-salvar">Salvar classificação</button>
+        ${concluida ? '' : '<button class="btn btn-ghost btn-block btn-sm" id="g-salvar">✓ Salvo automaticamente</button>'}
       </section>`;
 
     root().innerHTML = `${barra(os.codigo || 'OS', '/os')}
@@ -3957,11 +4941,39 @@ const App = (() => {
         <div class="hub-head"><div class="muted">${esc(os.imovel || os.endereco || '')}${os.areaLocada ? ' · ' + esc(os.areaLocada) : ''}</div>
           <span class="badge" style="background:${osStatusCor(os.status)};color:#fff">${esc(stTxt)}</span></div>
         ${(() => { const s = osSLA(os); return s ? `<span class="sla-tag" style="--c:${s.cor};margin-bottom:8px;display:inline-block">${esc(s.texto)}</span>` : ''; })()}
+        ${concluida ? '<div class="os-destaque" style="background:#eaf7ee;border:1px solid #9bd3ad;color:#166534;margin-bottom:10px">✅ OS concluída — <b>somente leitura</b>. Para refazer algo, abra uma nova OS.</div>' : ''}
         <p class="muted">Tipo: ${esc(osTipoLabel(os.tipo))}</p>
+        ${os.endereco ? `<p class="muted">Endereço: ${esc(os.endereco)}</p>` : ''}
         ${os.locatario ? `<p class="muted">Locatário: ${esc(os.locatario)}</p>` : ''}
         ${os.vistoriaId && (Auth.pode('ver_todos') || Auth.pode('ver_departamento') || Auth.pode('criar_vistorias')) ? `<button class="btn btn-ghost btn-sm" data-go="/v/${esc(os.vistoriaId)}">🔗 Ver vistoria de origem</button>` : ''}
         ${os.observacoes ? `<p>${esc(os.observacoes)}</p>` : ''}
+        ${podeEditarAbertura ? (() => { const rot = osRotulos(); return `
+        <details class="bloco" id="os-edit-abertura"><summary style="cursor:pointer;font-weight:600">✏️ Editar dados da OS</summary>
+          <p class="muted" style="font-size:.8rem;margin-top:4px">Salva automaticamente. Só quem abriu a OS edita.</p>
+          ${campo('oe-imovel', rot.imovel, os.imovel || '', 'text')}
+          ${campo('oe-endereco', 'Endereço', os.endereco || '', 'text')}
+          ${campo('oe-area', rot.area, os.areaLocada || '', 'text')}
+          ${modoImovel() ? campo('oe-locatario', rot.locatario, os.locatario || '', 'text') : ''}
+          ${campo('oe-cnpj', 'CNPJ do cliente (p/ o portal por CNPJ)', os.cnpjCliente || '', 'text', '00.000.000/0000-00', 'data-doc="1" inputmode="numeric" maxlength="18"')}
+          ${campoArea('oe-obs', 'Observações', os.observacoes || '', 2, '')}
+        </details>`; })() : ''}
+        ${ehVSA && os.departamentoId ? (() => {
+          const nomeDept = osDeptNome(os.departamentoId);
+          if (os.direcionamento === 'pendente') return `<div class="os-destaque" style="background:#fff7e6;border:1px solid #f0c674;color:#8a5a00;margin-bottom:10px">📥 Direcionada para <b>${esc(nomeDept)}</b> — aguardando aceite.${podeResponderDirec(os) ? `<div class="row" style="gap:8px;margin-top:8px"><button class="btn btn-ok btn-sm" id="dir-aceitar">✓ Aceitar</button><button class="btn btn-danger-ghost btn-sm" id="dir-recusar">✕ Recusar</button></div>` : ''}</div>`;
+          if (os.direcionamento === 'recusada') return `<div class="os-destaque" style="background:#fdecea;border:1px solid #f1b9b9;color:#b4232a;margin-bottom:10px">✕ <b>${esc(nomeDept)}</b> recusou esta OS.${os.direcionamentoMotivo ? ' <b>Motivo:</b> ' + esc(os.direcionamentoMotivo) : ''}</div>`;
+          return `<p class="muted">Departamento: ${esc(nomeDept)}${os.direcionamento === 'aceita' ? ' · ✅ aceita' : ''}</p>`;
+        })() : ''}
         ${os.executorId ? `<p class="muted">Executor: ${esc(osNome(os.executorId))}${os.prioridade ? ' · Prioridade ' + (OS_PRIORIDADE.find((x) => x[0] === os.prioridade) || [, os.prioridade])[1] : ''}</p>` : ''}
+
+        ${(() => {
+          const f = osFaseNum(os);
+          const btns = [];
+          if (f === 1 && (gestor || podeOS('abrir_os'))) btns.push('<button class="btn btn-ok btn-block btn-lg" id="os-fase-2">➡ Enviar para a Gestão (Fase 2)</button>');
+          if (f === 2 && gestor) btns.push('<button class="btn btn-primary btn-block btn-lg" id="os-fase-3">➡ Enviar para Execução (Fase 3)</button>');
+          if (f === 3 && (souExecutor || gestor)) btns.push('<button class="btn btn-primary btn-block btn-lg" id="os-fase-4">✅ ' + (souExecutor && !gestor ? 'Concluí minha parte — enviar ao gestor' : 'Enviar para Finalização (Fase 4)') + '</button>');
+          if (f === 4 && gestor && os.status !== 'concluida') btns.push('<button class="btn btn-ok btn-block btn-lg" id="os-fase-fim">✅ Concluir OS</button>');
+          return `<div class="os-fluxo"><p class="muted" style="margin:0 0 6px">Fluxo: <b>${esc(osFaseLabel(os))}</b></p>${btns.join('')}${f === 1 ? '<p class="muted" style="margin:4px 0 10px;font-size:.8rem">A abertura fica editável até ser enviada (você ou outro usuário pode continuar depois).</p>' : ''}</div>`;
+        })()}
 
         ${souExecutor && !emAbertura && os.status !== 'concluida' ? `<button class="btn btn-primary btn-block btn-lg" id="os-iniciar-exec">▶ Iniciar / registrar visita (GPS)</button>` : ''}
 
@@ -3969,28 +4981,7 @@ const App = (() => {
 
         <h2 class="section-title">Itens (${(os.itens || []).length})</h2>
         ${(os.itens || []).map(itemCard).join('') || '<p class="muted center">Sem itens.</p>'}
-
-        ${(() => {
-          const ass = os.assinaturas || {};
-          const podeAssinar = gestor || souExecutor;
-          const bloco = (k, rot) => {
-            const a = ass[k] || {};
-            return `<div class="ass-os">
-              <span class="field-label">${rot}</span>
-              ${podeAssinar ? `<input class="modal-input" id="ass-${k}-nome" value="${esc(a.nome || '')}" placeholder="Nome de quem assina">
-              <div class="sign-wrap"><canvas id="cv-ass-${k}" class="sign-canvas"></canvas></div>
-              <button type="button" class="btn btn-ghost btn-sm" data-ass-limpar="${k}">Limpar</button>` : ''}
-              ${a.img ? `<div class="sign-prev"><span class="muted">${esc(a.nome || '')}${a.em ? ' · ' + fmtDataHoraCurta(a.em) : ''}</span><img src="${a.img}"></div>` : (!podeAssinar ? '<p class="muted">Sem assinatura.</p>' : '')}
-            </div>`;
-          };
-          if (!podeAssinar && !ass.executor && !ass.cliente) return '';
-          return `<h2 class="section-title">Assinaturas de conclusão</h2>
-            <section class="bloco">
-              ${bloco('executor', 'Executor')}
-              ${bloco('cliente', 'Cliente / ocupante')}
-              ${podeAssinar ? '<button class="btn btn-ok btn-block" id="os-ass-salvar">Salvar assinaturas</button>' : ''}
-            </section>`;
-        })()}
+        ${podeEditarAbertura ? '<button class="btn btn-ghost btn-block" id="os-add-item">+ Adicionar item</button>' : ''}
 
         ${(os.historico || []).length ? `<h2 class="section-title">Histórico</h2>
           <div class="os-timeline">
@@ -3999,8 +4990,9 @@ const App = (() => {
 
         <div class="hub-actions" style="margin-top:12px">
           <button class="btn btn-primary" id="os-pdf">📄 Gerar PDF</button>
+          ${(gestor || souAbridor) ? `<button class="btn btn-ok" id="os-publicar">🌐 ${os.pdfClienteUrl ? 'Atualizar no portal do cliente' : 'Publicar p/ cliente (CNPJ)'}</button>` : ''}
           <button class="btn btn-ghost" id="os-sync">Sincronizar</button>
-          ${gestor || emAbertura ? '<button class="btn btn-danger-ghost" id="os-del">Excluir (local)</button>' : ''}
+          ${gestor || emAbertura ? '<button class="btn btn-danger-ghost" id="os-inativar">🗂️ Inativar OS</button>' : ''}
         </div>
       </main>`;
     bindBack();
@@ -4008,54 +5000,148 @@ const App = (() => {
 
     const pf = document.getElementById('os-pdf');
     if (pf) pf.onclick = () => gerarPDFOrdemServico(os);
+    const pub = document.getElementById('os-publicar');
+    if (pub) pub.onclick = async () => {
+      let cnpj = String(os.cnpjCliente || '').replace(/\D/g, '');
+      if (cnpj.length < 11) {
+        const v = await pedirTexto('Informe o CNPJ (ou CPF) do cliente que vai acessar pelo portal:', { titulo: 'Publicar p/ cliente', placeholder: '00.000.000/0000-00', valor: os.cnpjCliente || '' });
+        if (!v) return;
+        cnpj = String(v).replace(/\D/g, '');
+        if (cnpj.length < 11) return toast('Documento inválido (informe o CNPJ ou CPF completo).');
+      }
+      if (!navigator.onLine) return toast('Precisa de internet para publicar no portal.');
+      pub.disabled = true;
+      try {
+        toast('Gerando PDF e publicando...');
+        const blob = await gerarPDFOrdemServico(os, { saida: 'blob' });
+        if (!blob) { pub.disabled = false; return; }
+        const key = 'os-cliente/' + (os.empresaId || 'x') + '/' + os.id + '.pdf';
+        const pdfUrl = await subirStorage(FOTOS_BUCKET, key, blob, 'application/pdf');
+        await OSData.atualizarCabecalho(os, { cnpjCliente: cnpj, pdfClienteUrl: pdfUrl });
+        toast('Publicada! O cliente encontra pelo CNPJ no portal.');
+        telaOSDetalhe(id);
+      } catch (e) {
+        console.error(e);
+        toast('Erro ao publicar: ' + ((e && e.message) || 'tente de novo'));
+        pub.disabled = false;
+      }
+    };
     const sy = document.getElementById('os-sync');
     if (sy) sy.onclick = async () => { try { const r = await OSData.sincronizar(); toast(r.pendentes ? r.pendentes + ' pendente(s)' : 'Sincronizado'); telaOSDetalhe(id); } catch (e) { toast('Sem conexão'); } };
-    const dl = document.getElementById('os-del');
-    if (dl) dl.onclick = async () => { if (!(await confirmar('Excluir esta OS deste aparelho?', { titulo: 'Excluir OS', okLabel: 'Excluir', perigo: true }))) return; await OSData.excluirLocal(id); nav('/os'); };
+    const inat = document.getElementById('os-inativar');
+    if (inat) inat.onclick = async () => {
+      if (!(await confirmar('Inativar esta OS? Ela sai da grade e vai para "OS inativas". Só o administrador pode excluir de vez.', { titulo: 'Inativar OS', okLabel: 'Inativar', perigo: true }))) return;
+      await OSData.atualizarCabecalho(os, { ativo: false });
+      toast('OS inativada'); nav('/os');
+    };
 
-    // Assinaturas de conclusão (executor + cliente/ocupante).
-    if (gestor || souExecutor) {
-      const padsAss = {};
-      ['executor', 'cliente'].forEach((k) => {
-        const cv = document.getElementById('cv-ass-' + k);
-        if (cv) padsAss[k] = SignaturePad(cv);
+    // (A assinatura de conclusão foi removida da OS — o login/senha já identifica
+    //  quem fez cada fase; decisão da reunião 26/10/2026.)
+
+    // Editar dados da OS (quem abriu) com auto-save por campo.
+    if (podeEditarAbertura && document.getElementById('os-edit-abertura')) {
+      const ge = (x) => { const el = document.getElementById(x); return el ? el.value : undefined; };
+      const salvarAbertura = () => autoSalvar('os-abertura', async () => {
+        const campos = { imovel: ge('oe-imovel') || '', endereco: ge('oe-endereco') || '', areaLocada: ge('oe-area') || '', observacoes: ge('oe-obs') || '' };
+        const loc = ge('oe-locatario'); if (loc !== undefined) campos.locatario = loc;
+        const cnpj = ge('oe-cnpj'); if (cnpj !== undefined) campos.cnpjCliente = String(cnpj).replace(/\D/g, '') || null;
+        await OSData.atualizarCabecalho(os, campos);
       });
-      root().querySelectorAll('[data-ass-limpar]').forEach((b) => (b.onclick = () => { const p = padsAss[b.dataset.assLimpar]; if (p) p.limpar(); }));
-      const salvar = document.getElementById('os-ass-salvar');
-      if (salvar) salvar.onclick = async () => {
-        const ass = { ...(os.assinaturas || {}) };
-        const agora = new Date().toISOString();
-        ['executor', 'cliente'].forEach((k) => {
-          const nome = (document.getElementById('ass-' + k + '-nome') || {}).value || '';
-          const img = padsAss[k] ? padsAss[k].getDataURL() : '';
-          const prev = ass[k] || {};
-          // Mantém assinatura anterior se o campo não foi reassinado.
-          if (img || nome.trim() || prev.img) ass[k] = { nome: nome.trim() || prev.nome || '', img: img || prev.img || '', em: (img ? agora : prev.em) || agora };
-        });
-        await OSData.atualizarCabecalho(os, { assinaturas: ass });
-        toast('Assinaturas salvas'); telaOSDetalhe(id);
-      };
+      ['oe-imovel', 'oe-endereco', 'oe-area', 'oe-locatario', 'oe-cnpj', 'oe-obs'].forEach((fid) => { const el = document.getElementById(fid); if (el) el.addEventListener('input', salvarAbertura); });
+      ligarMascaraDoc(root()); // máscara CPF/CNPJ no campo do cliente
     }
 
-    // Gestor: salvar classificação.
-    if (gestor) {
+    // Gestor: classificação com AUTO-SAVE (cada campo salva sozinho — reunião 24/11).
+    if (gestor && !concluida) {
       let esp = (os.especialidades || []).slice();
-      root().querySelectorAll('#g-esp .chip').forEach((c) => {
-        c.onclick = () => { const n = c.dataset.esp; if (esp.includes(n)) esp = esp.filter((x) => x !== n); else esp.push(n); c.classList.toggle('sel'); };
-      });
-      document.getElementById('g-salvar').onclick = async () => {
-        const g = (x) => { const el = document.getElementById(x); return el ? el.value : ''; };
-        await OSData.atualizarCabecalho(os, {
+      let fer = ferSel.slice();
+      const g = (x) => { const el = document.getElementById(x); return el ? el.value : ''; };
+      // Monta os campos do cabeçalho a partir do que está na tela agora.
+      const coletarCampos = () => {
+        const campos = {
           tipo: g('g-tipo') || 'corretiva',
           responsabilidade: g('g-resp') || null, prioridade: g('g-prio') || null,
-          especialidades: esp, maoDeObra: g('g-mdo') || null,
-          executorId: g('g-exec') || null,
+          complexidade: g('g-comp') || null,
+          especialidades: esp, ferramentas: fer.join(', ') || null, insumos: g('g-ins') || null,
+          maoDeObra: g('g-mdo') || null,
+          cvCgRq: document.getElementById('g-cvcgrq') ? (g('g-cvcgrq') || null) : (os.cvCgRq || null),
+          executorId: document.getElementById('g-exec') ? (g('g-exec') || null) : (os.executorId || null),
           previsaoInicio: g('g-pini') || null, previsaoTermino: g('g-pfim') || null,
-          status: g('g-status'),
-        });
-        toast('Classificação salva'); telaOSDetalhe(id);
+          status: g('g-status') || os.status,
+        };
+        if (ehVSA && document.getElementById('g-dept')) {
+          const novoDept = g('g-dept') || null;
+          campos.departamentoId = novoDept;
+          if (novoDept !== (os.departamentoId || null)) {
+            if (novoDept) { campos.direcionamento = 'pendente'; campos.direcionadoPor = (Auth.atual() || {}).id; campos.direcionadoEm = new Date().toISOString(); campos.direcionamentoMotivo = null; campos.respondidoPor = null; campos.respondidoEm = null; }
+            else { campos.direcionamento = null; campos.direcionamentoMotivo = null; }
+          }
+        }
+        return campos;
       };
+      const salvarGestor = (reRender) => autoSalvar('os-gestor', async () => {
+        const deptAntes = os.departamentoId || null;
+        await OSData.atualizarCabecalho(os, coletarCampos());
+        // Mudança de departamento muda a estrutura da tela (executor/banner) → re-render.
+        if (reRender || (ehVSA && (os.departamentoId || null) !== deptAntes)) telaOSDetalhe(id);
+      }, reRender ? 0 : 500);
+      // Chips (áreas/ferramentas): alterna e salva.
+      root().querySelectorAll('#g-esp .chip').forEach((c) => {
+        c.onclick = () => { const n = c.dataset.esp; if (esp.includes(n)) esp = esp.filter((x) => x !== n); else esp.push(n); c.classList.toggle('sel'); salvarGestor(); };
+      });
+      root().querySelectorAll('#g-fer .chip').forEach((c) => {
+        c.onclick = () => { const n = c.dataset.fer; if (fer.includes(n)) fer = fer.filter((x) => x !== n); else fer.push(n); c.classList.toggle('sel'); salvarGestor(); };
+      });
+      // Campos: texto salva ao digitar (debounce); selects salvam na hora.
+      ['g-ins', 'g-cvcgrq'].forEach((fid) => { const el = document.getElementById(fid); if (el) el.addEventListener('input', () => salvarGestor()); });
+      ['g-tipo', 'g-resp', 'g-prio', 'g-comp', 'g-mdo', 'g-exec', 'g-pini', 'g-pfim', 'g-status'].forEach((fid) => { const el = document.getElementById(fid); if (el) el.addEventListener('change', () => salvarGestor()); });
+      const gd = document.getElementById('g-dept');
+      if (gd) gd.addEventListener('change', () => salvarGestor(true));
+      // Botão manual continua existindo (salva + atualiza a tela).
+      const gsBtn = document.getElementById('g-salvar');
+      if (gsBtn) gsBtn.onclick = () => salvarGestor(true);
     }
+
+    // Fluxo por fases (botão "enviar para próxima fase" — kanban 1→2→3→4).
+    const bf2 = document.getElementById('os-fase-2');
+    if (bf2) bf2.onclick = async () => {
+      if (!(await confirmar('Enviar para a Gestão (Fase 2)? A abertura será concluída.', { titulo: 'Enviar para Gestão', okLabel: 'Enviar' }))) return;
+      await OSData.atualizarCabecalho(os, { aberturaStatus: 'concluida', fase: 2 });
+      toast('Enviada para a Gestão'); telaOSDetalhe(id);
+    };
+    const bf3 = document.getElementById('os-fase-3');
+    if (bf3) bf3.onclick = async () => {
+      if (!os.executorId) return toast('Defina o executor antes de enviar para a execução');
+      if (!(await confirmar('Enviar para o executor (Fase 3)? Ele passará a ver esta OS em "Executar OS".', { titulo: 'Enviar para Execução', okLabel: 'Enviar' }))) return;
+      await OSData.atualizarCabecalho(os, { status: 'em_execucao', fase: 3 });
+      toast('Enviada para execução'); telaOSDetalhe(id);
+    };
+    const bf4 = document.getElementById('os-fase-4');
+    if (bf4) bf4.onclick = async () => {
+      if (!(await confirmar('Enviar para o gestor finalizar (Fase 4)?', { titulo: 'Enviar para Finalização', okLabel: 'Enviar' }))) return;
+      await OSData.atualizarCabecalho(os, { fase: 4 });
+      toast('Enviada para o gestor finalizar'); telaOSDetalhe(id);
+    };
+    const bff = document.getElementById('os-fase-fim');
+    if (bff) bff.onclick = async () => {
+      if (!(await confirmar('Concluir esta OS? Depois de concluída não dá para editar (abra uma nova se precisar refazer).', { titulo: 'Concluir OS', okLabel: 'Concluir' }))) return;
+      await OSData.atualizarCabecalho(os, { status: 'concluida', fase: 4 });
+      toast('OS concluída'); telaOSDetalhe(id);
+    };
+
+    // Direcionamento: o depto-alvo aceita ou recusa (com justificativa) no próprio detalhe.
+    const da = document.getElementById('dir-aceitar');
+    if (da) da.onclick = async () => {
+      await OSData.atualizarCabecalho(os, { direcionamento: 'aceita', respondidoPor: meu.id, respondidoEm: new Date().toISOString(), executorId: os.executorId || meu.id });
+      toast('OS aceita — foi para a grade'); telaOSDetalhe(id);
+    };
+    const dr = document.getElementById('dir-recusar');
+    if (dr) dr.onclick = async () => {
+      const motivo = await pedirTexto('Por que está recusando esta OS? O solicitante verá a justificativa.', { titulo: 'Recusar OS', placeholder: 'Motivo da recusa' });
+      if (!motivo) return;
+      await OSData.atualizarCabecalho(os, { direcionamento: 'recusada', direcionamentoMotivo: motivo, respondidoPor: meu.id, respondidoEm: new Date().toISOString() });
+      toast('OS recusada — o solicitante verá o motivo'); telaOSDetalhe(id);
+    };
 
     // Executor: iniciar visita (grava sessão com GPS).
     const ie = document.getElementById('os-iniciar-exec');
@@ -4070,6 +5156,67 @@ const App = (() => {
 
     // Executor: registrar execução de um item.
     root().querySelectorAll('[data-exec-item]').forEach((b) => { b.onclick = () => execItemOS(os, b.dataset.execItem, () => telaOSDetalhe(id)); });
+
+    // Fase 1: continuar/corrigir o rascunho — adicionar, editar e remover itens.
+    const addItem = document.getElementById('os-add-item');
+    if (addItem) addItem.onclick = () => itemAberturaOS(os, null, () => telaOSDetalhe(id));
+    root().querySelectorAll('[data-item-edit]').forEach((b) => { b.onclick = () => itemAberturaOS(os, (os.itens || []).find((x) => x.id === b.dataset.itemEdit), () => telaOSDetalhe(id)); });
+    root().querySelectorAll('[data-item-del]').forEach((b) => { b.onclick = async () => {
+      if (!(await confirmar('Remover este item da OS?', { titulo: 'Remover item', okLabel: 'Remover', perigo: true }))) return;
+      await OSData.excluirItem(os, b.dataset.itemDel); toast('Item removido'); telaOSDetalhe(id);
+    }; });
+  }
+
+  // Editor de item na FASE 1 (abertura) de uma OS já salva: ambiente, item,
+  // observação e fotos do "antes" com legenda. Persiste direto na OS.
+  function itemAberturaOS(os, base, voltar) {
+    const novo = !base;
+    const it = base ? JSON.parse(JSON.stringify(base)) : OSData.novoItem('', '');
+    const render = () => {
+      const fotos = (it.fotosAntes || []).map((f, i) =>
+        `<div class="foto-cap"><div class="foto-thumb"><img src="${f.url}"><button class="foto-del" data-fdel="${i}">✕</button></div>
+          <input class="foto-leg" data-leg="${i}" value="${esc(f.descricao || '')}" placeholder="Observação desta foto"></div>`).join('') || '<span class="muted">Sem foto.</span>';
+      root().innerHTML = `${barra('Item da OS', '/os/' + os.id)}
+      <main class="container form-item">
+        <section class="bloco"><h3>Ambiente</h3>
+          <input id="oi-amb" list="oi-amb-dl" value="${esc(it.ambiente)}" placeholder="Ex.: Cozinha, Telhado, Recepção">
+          <datalist id="oi-amb-dl">${['Cozinha', 'Sala', 'Quarto', 'Banheiro', 'Telhado', 'Recepção', 'Área externa', 'Garagem', 'Fachada'].map((x) => `<option value="${x}">`).join('')}</datalist>
+        </section>
+        <section class="bloco"><h3>Item / problema</h3>
+          <input id="oi-item" value="${esc(it.item)}" placeholder="Ex.: Vazamento no sifão"></section>
+        <section class="bloco"><h3>Observação</h3>
+          <textarea id="oi-obs" rows="2" placeholder="Detalhes que a foto não mostra">${esc(it.observacao || '')}</textarea></section>
+        <section class="bloco"><h3>Fotos</h3>
+          <div class="fotos-row">${fotos}</div>
+          <input type="file" id="oi-inp" accept="image/*" capture="environment" multiple hidden>
+          <button type="button" class="btn btn-foto btn-block btn-lg" id="oi-add">📷 Adicionar foto</button>
+        </section>
+        <div class="acoes-fixas"><button class="btn btn-ok btn-lg" id="oi-ok">${novo ? 'Adicionar à OS' : 'Salvar item'}</button></div>
+      </main>`;
+      bindBack();
+      const _bk = root().querySelector('[data-back]'); if (_bk) _bk.onclick = (ev) => { ev.preventDefault(); if (voltar) voltar(); else nav('/os/' + os.id); };
+      const cap = () => {
+        it.ambiente = document.getElementById('oi-amb').value.trim(); it.item = document.getElementById('oi-item').value.trim(); it.observacao = document.getElementById('oi-obs').value;
+        root().querySelectorAll('[data-leg]').forEach((inp) => { const f = it.fotosAntes[Number(inp.dataset.leg)]; if (f) f.descricao = inp.value; });
+      };
+      root().querySelectorAll('[data-fdel]').forEach((b) => { b.onclick = () => { cap(); it.fotosAntes.splice(Number(b.dataset.fdel), 1); render(); }; });
+      document.getElementById('oi-add').onclick = () => document.getElementById('oi-inp').click();
+      document.getElementById('oi-inp').onchange = async (e) => {
+        if (!e.target.files.length) return; cap(); toast('Processando foto...');
+        try { const urls = await ImageUtil.comprimirVarios(e.target.files); urls.forEach((u) => it.fotosAntes.push({ id: OSData.uuid(), url: u, descricao: '' })); render(); }
+        catch (err) { toast('Erro ao processar foto'); }
+        e.target.value = '';
+      };
+      document.getElementById('oi-ok').onclick = async () => {
+        cap();
+        if (!it.ambiente || !it.item) return toast('Informe ambiente e item');
+        if (novo) it.ordem = (os.itens || []).length + 1;
+        await OSData.atualizarItem(os, it);
+        toast(novo ? 'Item adicionado' : 'Item salvo');
+        if (voltar) voltar();
+      };
+    };
+    render();
   }
 
   // Editor de execução de um item da OS (fotos do depois, nota, status).
@@ -4078,11 +5225,14 @@ const App = (() => {
     if (!base) return;
     const it = JSON.parse(JSON.stringify(base));
     const render = () => {
-      const fotosA = (it.fotosAntes || []).map((f) => `<div class="foto-thumb"><img src="${f.url}"></div>`).join('') || '<span class="muted">Sem foto de abertura.</span>';
-      const fotosD = (it.fotosDepois || []).map((f, i) => `<div class="foto-thumb"><img src="${f.url}"><button class="foto-del" data-fdel="${i}">✕</button></div>`).join('') || '<span class="muted">Sem foto.</span>';
+      const fotosA = (it.fotosAntes || []).map((f) => `<div class="foto-cap"><div class="foto-thumb"><img src="${f.url}"></div>${f.descricao ? `<div class="foto-legtxt muted">${esc(f.descricao)}</div>` : ''}</div>`).join('') || '<span class="muted">Sem foto de abertura.</span>';
+      const fotosD = (it.fotosDepois || []).map((f, i) => `<div class="foto-cap"><div class="foto-thumb"><img src="${f.url}"><button class="foto-del" data-fdel="${i}">✕</button></div>
+        <input class="foto-leg" data-leg="${i}" value="${esc(f.descricao || '')}" placeholder="Observação desta foto">
+        <select class="foto-st" data-fst="${i}"><option value="">— status da foto —</option>${['em_execucao', 'concluido', 'nao_concluido'].map((s) => `<option value="${s}" ${f.statusFoto === s ? 'selected' : ''}>${osItemStatusLabel(s)}</option>`).join('')}</select></div>`).join('') || '<span class="muted">Sem foto.</span>';
       root().innerHTML = `${barra('Execução do item', '/os/' + os.id)}
       <main class="container form-item">
         <section class="bloco"><h3>${esc(it.ambiente)} · ${esc(it.item)}</h3>
+          <p class="muted" style="font-size:.8rem">🔒 Pedido de quem abriu a OS — somente leitura. Abaixo você <b>adiciona o que vai fazer</b>.</p>
           ${it.observacao ? `<p class="muted">${esc(it.observacao)}</p>` : ''}
           <div class="muted">Foto(s) da abertura:</div><div class="fotos-row">${fotosA}</div>
         </section>
@@ -4104,7 +5254,13 @@ const App = (() => {
         <div class="acoes-fixas"><button class="btn btn-ok btn-lg" id="ei-salvar">Salvar execução</button></div>
       </main>`;
       bindBack();
-      const cap = () => { const n = document.getElementById('ei-nota'); if (n) it.notaExecucao = n.value; };
+      // Voltar (‹): volta pro detalhe da OS mesmo sem troca de hash.
+      const _bk = root().querySelector('[data-back]'); if (_bk) _bk.onclick = (ev) => { ev.preventDefault(); if (voltar) voltar(); else nav('/os/' + os.id); };
+      const cap = () => {
+        const n = document.getElementById('ei-nota'); if (n) it.notaExecucao = n.value;
+        root().querySelectorAll('[data-leg]').forEach((inp) => { const f = it.fotosDepois[Number(inp.dataset.leg)]; if (f) f.descricao = inp.value; });
+        root().querySelectorAll('[data-fst]').forEach((sel) => { const f = it.fotosDepois[Number(sel.dataset.fst)]; if (f) f.statusFoto = sel.value || null; });
+      };
       root().querySelectorAll('#ei-status .chip').forEach((c) => { c.onclick = () => { cap(); it.statusItem = c.dataset.s; render(); }; });
       root().querySelectorAll('[data-fdel]').forEach((b) => { b.onclick = () => { cap(); it.fotosDepois.splice(Number(b.dataset.fdel), 1); render(); }; });
       // Checklist
@@ -4133,11 +5289,22 @@ const App = (() => {
   async function telaOSNova() {
     const meu = Auth.atual() || {};
     const sug = await sugestoesImovel();
-    // estado local da abertura
-    const cab = { imovel: '', endereco: '', areaLocada: '', locatario: '', observacoes: '' };
+    const ehVSA = !modoImovel();                      // VSA: direcionar a OS a um departamento
+    const depts = ehVSA ? deptsSelecionaveis(await osDepartamentos(true)) : [];
+    // estado local da abertura. No predial (VSA/Anhanguera) o endereço já vem
+    // preenchido com a sede do Centro Logístico — é sempre o mesmo, não precisa digitar.
+    const endPadraoVSA = ehVSA ? OS_ENDERECO_PADRAO_VSA : '';
+    const cab = { imovel: '', endereco: endPadraoVSA, areaLocada: '', locatario: '', observacoes: '', departamentoId: '', cnpjCliente: '' };
     let itens = [];
-    let geo = null;
-    capturarGeo().then((g) => { geo = g; const el = document.getElementById('os-geo'); if (el) el.textContent = g ? `GPS: ${g.latitude.toFixed(5)}, ${g.longitude.toFixed(5)}` : 'GPS indisponível'; });
+    // Rascunho automático da abertura: nunca perde o preenchido, mesmo saindo da
+    // tela (bug relatado na reunião 24/11). Guardado por empresa+usuário no aparelho.
+    const draftKey = 'vs_os_rascunho_' + (empresaAlvoId() || 'x') + '_' + (meu.id || 'x');
+    try { const d = JSON.parse(localStorage.getItem(draftKey) || 'null'); if (d) { Object.assign(cab, d.cab || {}); if (Array.isArray(d.itens)) itens = d.itens; } } catch (e) {}
+    const salvarRascunho = () => { try { localStorage.setItem(draftKey, JSON.stringify({ cab, itens })); flashSalvo(); } catch (e) {} };
+    const limparRascunho = () => { try { localStorage.removeItem(draftKey); } catch (e) {} };
+    let geo = null, geoFeito = false;
+    const geoTexto = () => geo ? `GPS: ${geo.latitude.toFixed(5)}, ${geo.longitude.toFixed(5)}` : (geoFeito ? 'GPS indisponível' : 'Obtendo GPS...');
+    capturarGeo().then((g) => { geo = g; geoFeito = true; const el = document.getElementById('os-geo'); if (el) el.textContent = geoTexto(); });
 
     const dl = (id, arr) => `<datalist id="${id}">${arr.map((o) => `<option value="${esc(o)}">`).join('')}</datalist>`;
 
@@ -4147,19 +5314,22 @@ const App = (() => {
         const g = (id) => { const el = document.getElementById(id); return el ? el.value.trim() : ''; };
         cab.imovel = g('os-imovel'); cab.endereco = g('os-endereco');
         cab.areaLocada = g('os-area'); cab.locatario = g('os-locatario'); cab.observacoes = g('os-obs');
+        cab.cnpjCliente = (g('os-cnpj') || '').replace(/\D/g, '');
+        const d = document.getElementById('os-dept'); if (d) cab.departamentoId = d.value;
       };
 
       const linhasItens = itens.map((it, i) => `
         <div class="card user-row">
           <div class="ur-info"><b>${esc(it.ambiente)} · ${esc(it.item)}</b>
             <div class="muted">${(it.fotosAntes || []).length} foto(s)${it.observacao ? ' · ' + esc(it.observacao.slice(0, 40)) : ''}</div></div>
+          <button type="button" class="btn btn-ghost btn-sm" data-item-edit="${i}">✎ Editar</button>
           <button type="button" class="btn btn-danger-ghost btn-sm" data-item-del="${i}">✕</button>
         </div>`).join('');
 
       root().innerHTML = `${barra('Abrir OS', '/os')}
       <main class="container form-item">
         <section class="bloco"><h3>Identificação</h3>
-          <p class="muted" id="os-geo">Obtendo GPS...</p>
+          <p class="muted" id="os-geo">${geoTexto()}</p>
           <label class="field"><span>${rot.imovel}</span>
             <input id="os-imovel" list="os-dl-imovel" value="${esc(cab.imovel)}" placeholder="${rot.imPh}"></label>
           ${dl('os-dl-imovel', sug.imoveis)}
@@ -4171,6 +5341,15 @@ const App = (() => {
             <input id="os-locatario" list="os-dl-loc" value="${esc(cab.locatario)}" placeholder="${rot.locPh}"></label>
           ${dl('os-dl-loc', sug.locs)}
           ${campoArea('os-obs', 'Observações', cab.observacoes, 2, 'Anotações gerais desta OS')}
+          <label class="field"><span>CNPJ do cliente (portal)</span>
+            <input id="os-cnpj" data-doc inputmode="numeric" value="${esc(cab.cnpjCliente)}" placeholder="00.000.000/0000-00"></label>
+          <p class="muted" style="font-size:.8rem">Com o CNPJ, o cliente acha esta OS no portal público pelo documento.</p>
+          ${ehVSA ? `<label class="field"><span>Direcionar ao departamento</span>
+            <select id="os-dept">
+              <option value="">— selecione a área —</option>
+              ${depts.map((d) => `<option value="${d.id}" ${cab.departamentoId === d.id ? 'selected' : ''}>${esc(d.nome)}</option>`).join('')}
+            </select></label>
+            ${depts.length ? '<p class="muted" style="font-size:.8rem">A OS cai na grade do gestor dessa área, que atribui o executor.</p>' : '<p class="muted" style="font-size:.8rem">Nenhum departamento cadastrado — crie em OS → Departamentos.</p>'}` : ''}
         </section>
 
         <section class="bloco"><h3>Itens (${itens.length})</h3>
@@ -4180,34 +5359,56 @@ const App = (() => {
         </section>
 
         <div class="acoes-fixas">
-          <button class="btn btn-ok btn-lg" id="os-salvar">Salvar OS</button>
+          <button class="btn btn-ok btn-lg" id="os-concluir">Concluir abertura</button>
+          <button class="btn btn-ghost btn-block" id="os-salvar">Salvar e continuar depois</button>
         </div>
       </main>`;
       bindBack();
 
-      root().querySelectorAll('[data-item-del]').forEach((b) => {
-        b.onclick = () => { capturarCab(); itens.splice(Number(b.dataset.itemDel), 1); render(); };
+      ligarMascaraDoc(root()); // máscara CPF/CNPJ no campo do cliente
+      // Auto-save do rascunho: a cada digitação grava no aparelho e pisca "✓ salvo".
+      ['os-imovel', 'os-endereco', 'os-area', 'os-locatario', 'os-obs', 'os-cnpj', 'os-dept'].forEach((fid) => {
+        const el = document.getElementById(fid);
+        if (el) el.addEventListener('input', () => { capturarCab(); autoSalvar('os-nova', salvarRascunho); });
+        if (el) el.addEventListener('change', () => { capturarCab(); autoSalvar('os-nova', salvarRascunho, 0); });
       });
-      document.getElementById('os-add-item').onclick = () => { capturarCab(); telaOSItem(null); };
-      document.getElementById('os-salvar').onclick = async () => {
+
+      root().querySelectorAll('[data-item-del]').forEach((b) => {
+        b.onclick = () => { capturarCab(); itens.splice(Number(b.dataset.itemDel), 1); salvarRascunho(); render(); };
+      });
+      root().querySelectorAll('[data-item-edit]').forEach((b) => {
+        b.onclick = () => { capturarCab(); salvarRascunho(); telaOSItem(itens[Number(b.dataset.itemEdit)]); };
+      });
+      document.getElementById('os-add-item').onclick = () => { capturarCab(); salvarRascunho(); telaOSItem(null); };
+      const salvarOS = async (concluir) => {
         capturarCab();
         if (!cab.imovel && !cab.endereco) return toast('Informe o imóvel ou o endereço');
         if (!itens.length) return toast('Adicione ao menos um item');
         const os = OSData.novaOS({
           empresaId: empresaAlvoId(), origem: 'manual',
+          aberturaStatus: concluir ? 'concluida' : 'em_andamento',
+          departamentoId: ehVSA ? (cab.departamentoId || null) : null,
           imovel: cab.imovel, endereco: cab.endereco || sug.endPorImovel[cab.imovel] || '',
           areaLocada: cab.areaLocada, locatario: cab.locatario, observacoes: cab.observacoes,
+          cnpjCliente: cab.cnpjCliente || null,
           itens: itens.map((it, i) => ({ ...it, ordem: i + 1 })),
         });
+        os.fase = concluir ? 2 : 1; // enviada para a Gestão ao concluir a abertura
+        // Direcionou a um departamento → fica PENDENTE de aceite do depto.
+        if (os.departamentoId) { os.direcionamento = 'pendente'; os.direcionadoPor = meu.id; os.direcionadoEm = new Date().toISOString(); }
         os.sessoes = [{ id: OSData.uuid(), fase: 'abertura', usuarioId: meu.id,
           inicio: os.abertaEm, fim: new Date().toISOString(),
           latitude: geo && geo.latitude, longitude: geo && geo.longitude, precisaoM: geo && geo.precisaoM }];
         try {
           await OSData.salvar(os);
-          toast(navigator.onLine ? 'OS aberta e enviando...' : 'OS salva no aparelho (envia ao ter rede)');
+          limparRascunho();
+          toast(concluir ? (navigator.onLine ? 'Abertura concluída e enviando...' : 'Abertura concluída (envia ao ter rede)')
+                         : 'OS salva — abertura em andamento');
           nav('/os/' + os.id);
         } catch (e) { toast('Erro ao salvar OS'); }
       };
+      document.getElementById('os-concluir').onclick = () => salvarOS(true);
+      document.getElementById('os-salvar').onclick = () => salvarOS(false);
     };
 
     // Sub-editor de item (ambiente, item, observação, fotos). Volta para a lista.
@@ -4215,7 +5416,8 @@ const App = (() => {
       const it = edit || OSData.novoItem('', '');
       const render2 = () => {
         const fotos = (it.fotosAntes || []).map((f, i) =>
-          `<div class="foto-thumb"><img src="${f.url}"><button class="foto-del" data-fdel="${i}">✕</button></div>`).join('') || '<span class="muted">Sem foto.</span>';
+          `<div class="foto-cap"><div class="foto-thumb"><img src="${f.url}"><button class="foto-del" data-fdel="${i}">✕</button></div>
+            <input class="foto-leg" data-leg="${i}" value="${esc(f.descricao || '')}" placeholder="Observação desta foto"></div>`).join('') || '<span class="muted">Sem foto.</span>';
         root().innerHTML = `${barra('Item da OS', '/os/nova')}
         <main class="container form-item">
           <section class="bloco"><h3>Ambiente</h3>
@@ -4231,16 +5433,23 @@ const App = (() => {
             <input type="file" id="oi-inp" accept="image/*" capture="environment" multiple hidden>
             <button type="button" class="btn btn-foto btn-block btn-lg" id="oi-add">📷 Adicionar foto</button>
           </section>
-          <div class="acoes-fixas"><button class="btn btn-ok btn-lg" id="oi-ok">Adicionar à OS</button></div>
+          <div class="acoes-fixas"><button class="btn btn-ok btn-lg" id="oi-ok">${edit ? 'Salvar item' : 'Adicionar à OS'}</button></div>
         </main>`;
         bindBack();
-        const cap = () => { it.ambiente = document.getElementById('oi-amb').value.trim(); it.item = document.getElementById('oi-item').value.trim(); it.observacao = document.getElementById('oi-obs').value; };
-        root().querySelectorAll('[data-fdel]').forEach((b) => { b.onclick = () => { cap(); it.fotosAntes.splice(Number(b.dataset.fdel), 1); render2(); }; });
+        const cap = () => {
+          it.ambiente = document.getElementById('oi-amb').value.trim(); it.item = document.getElementById('oi-item').value.trim(); it.observacao = document.getElementById('oi-obs').value;
+          root().querySelectorAll('[data-leg]').forEach((inp) => { const f = it.fotosAntes[Number(inp.dataset.leg)]; if (f) f.descricao = inp.value; });
+        };
+        // Voltar (‹) NÃO recarrega /os/nova (perdia tudo — bug da reunião 24/11):
+        // volta para a lista preservando o rascunho em memória.
+        const bk = root().querySelector('[data-back]');
+        if (bk) bk.onclick = (ev) => { ev.preventDefault(); cap(); if (edit) salvarRascunho(); render(); };
+        root().querySelectorAll('[data-fdel]').forEach((b) => { b.onclick = () => { cap(); it.fotosAntes.splice(Number(b.dataset.fdel), 1); if (edit) salvarRascunho(); render2(); }; });
         document.getElementById('oi-add').onclick = () => document.getElementById('oi-inp').click();
         document.getElementById('oi-inp').onchange = async (e) => {
           if (!e.target.files.length) return;
           cap(); toast('Processando foto...');
-          try { const urls = await ImageUtil.comprimirVarios(e.target.files); urls.forEach((u) => it.fotosAntes.push({ id: OSData.uuid(), url: u, descricao: '' })); render2(); }
+          try { const urls = await ImageUtil.comprimirVarios(e.target.files); urls.forEach((u) => it.fotosAntes.push({ id: OSData.uuid(), url: u, descricao: '' })); if (edit) salvarRascunho(); render2(); }
           catch (err) { toast('Erro ao processar foto'); }
           e.target.value = '';
         };
@@ -4248,6 +5457,7 @@ const App = (() => {
           cap();
           if (!it.ambiente || !it.item) return toast('Informe ambiente e item');
           if (!edit) itens.push(it);
+          salvarRascunho();
           render();
         };
       };
@@ -4310,9 +5520,9 @@ const App = (() => {
       const cardGer = (d) => `
         <div class="card user-row">
           <div class="ur-info"><b>${esc(d.empreendimento || d.cliente || 'Demanda')}</b>
-            <div class="muted">👤 ${esc(nomePerfil(d.atribuido_a) || '—')} · ${esc(d.cliente || '')}${d.prazo ? ' · prazo ' + fmtData(d.prazo) : ''}</div>
+            <div class="muted">👤 ${esc(nomePerfil(d.atribuido_a) || '—')} · ${esc(d.cliente || '')}${d.localizacao ? ' · ' + esc(d.localizacao) : ''}${d.prazo ? ' · prazo ' + fmtData(d.prazo) : ''}</div>
           </div>
-          <div class="ur-acoes">${stBadge(d.status)}<button class="btn btn-danger-ghost btn-sm" data-del="${d.id}">Excluir</button></div>
+          <div class="ur-acoes">${stBadge(d.status)}${d.vistoria_id ? `<button class="btn btn-ghost btn-sm" data-abrir-v="${esc(d.vistoria_id)}">Abrir vistoria</button>` : ''}<button class="btn btn-danger-ghost btn-sm" data-del="${d.id}">Excluir</button></div>
         </div>`;
       html += `
         <section class="card novo-user" style="margin-top:16px">
@@ -5298,7 +6508,7 @@ const App = (() => {
     // ---- OS (nuvem + local) ----
     const emp = empresaAlvoId();
     const oPorId = {};
-    try { await OSData.sincronizar(); } catch (e) {}
+    OSData.sincronizar().catch(() => {}); // não trava a tela (sincroniza em 2º plano)
     try { (await OSData.listar()).forEach((o) => { if (!emp || o.empresaId === emp) oPorId[o.id] = o; }); } catch (e) {}
     try {
       if (navigator.onLine) (await OSData.baixarNuvem(emp)).forEach((r) => { const o = OSData.daLinha(r); oPorId[o.id] = { ...oPorId[o.id], ...o }; });
@@ -5463,10 +6673,10 @@ const App = (() => {
         const linhas = grupos[cli]
           .map(
             (v) => `
-          <label class="todas-row" data-filtro="${(v.status || 'em_andamento')}" data-busca="${esc([v.empreendimento, cli, v.vistoriador_nome, v.mes_ano_ref, rotuloTipoVist(v.tipo_vistoria)].filter(Boolean).join(' ').toLowerCase())}">
+          <label class="todas-row" data-filtro="${(v.status || 'em_andamento')}" data-busca="${esc([v.codigo, v.empreendimento, cli, v.vistoriador_nome, v.mes_ano_ref, rotuloTipoVist(v.tipo_vistoria)].filter(Boolean).join(' ').toLowerCase())}">
             <input type="checkbox" class="chk-vist" value="${v.id}" data-cli="${esc(cli)}">
             <div class="tr-info">
-              <div><b>${esc(v.empreendimento || '—')}</b> · ${esc(rotuloTipoVist(v.tipo_vistoria))}</div>
+              <div>${v.codigo ? '<span class="vist-id">ID: ' + esc(v.codigo) + '</span> ' : ''}<b>${esc(v.empreendimento || '—')}</b> · ${esc(rotuloTipoVist(v.tipo_vistoria))}</div>
               <div class="muted">${esc(v.vistoriador_nome || '—')} · ${esc(v.mes_ano_ref || '')} · ${
               (STATUS_VIS[v.status || 'em_andamento'] || STATUS_VIS.em_andamento)[0]
             }</div>
@@ -5587,9 +6797,12 @@ const App = (() => {
   }
 
   // Exclui a conta de vez (via Edge Function admin-usuarios; só dev).
-  async function telaUsuarios() {
+  async function telaUsuarios(opts) {
+    const osCtx = !!(opts && opts.osCtx);
     const emp = Auth.ehPlataforma() ? empresaAtiva : null;
-    root().innerHTML = `${barra(emp ? 'Usuários · ' + emp.nome : 'Usuários', emp ? '/todas' : '/vistorias')}<main class="container"><p class="muted center">Carregando...</p></main>`;
+    const voltarUsuarios = osCtx ? '/os' : (emp ? '/todas' : '/vistorias');
+    const tituloUsuarios = (osCtx ? 'Usuários (OS)' : 'Usuários') + (emp ? ' · ' + emp.nome : '');
+    root().innerHTML = `${barra(tituloUsuarios, voltarUsuarios)}<main class="container"><p class="muted center">Carregando...</p></main>`;
     bindBack();
     let perfis = [];
     try {
@@ -5651,6 +6864,9 @@ const App = (() => {
         const btnPerm = podeGerenciar
           ? `<button class="btn btn-outline btn-sm" data-perm="${p.id}">⚙ Permissões</button>`
           : '';
+        const btnSenha = podeGerenciar
+          ? `<button class="btn btn-outline btn-sm" data-senha="${p.id}">🔑 Senha</button>`
+          : '';
         return `
       <div class="card user-row ${inativo ? 'inativo' : ''}">
         <div class="ur-info">
@@ -5660,6 +6876,7 @@ const App = (() => {
         <div class="ur-acoes">
           ${selectPapel}
           ${btnPerm}
+          ${btnSenha}
           ${btnAtivo}
         </div>
       </div>`;
@@ -5679,13 +6896,28 @@ const App = (() => {
         <label class="field"><span>Departamento</span>
           <select id="nu-dept">${optsDept('')}</select>
         </label>
+        <label class="field"><span>Acesso</span>
+          <select id="nu-acesso">
+            ${osCtx ? `
+              <option value="os_exec">Somente OS — Executor</option>
+              <option value="os_abrir">Somente OS — Pode abrir OS</option>
+              <option value="os_gestor">Somente OS — Gestor de OS</option>
+              <option value="completo">Completo (Vistorias + OS)</option>
+            ` : `
+              <option value="completo">Completo (conforme o papel)</option>
+              <option value="os_exec">Somente OS — Executor</option>
+              <option value="os_abrir">Somente OS — Pode abrir OS</option>
+              <option value="os_gestor">Somente OS — Gestor de OS</option>
+            `}
+          </select>
+        </label>
         <button class="btn btn-primary btn-block" id="nu-criar">Criar usuário</button>
-        <p class="muted" style="margin-top:6px">As permissões nascem conforme o papel; ajuste depois em <b>⚙ Permissões</b>.</p>
+        <p class="muted" style="margin-top:6px">${osCtx ? '“Somente OS” cria a pessoa sem acesso às vistorias — ela só vê o sistema de OS.' : 'As permissões nascem conforme o papel/acesso; ajuste depois em <b>⚙ Permissões</b>.'}</p>
         <p class="login-erro" id="nu-erro"></p>
       </section>
 
       <div class="admin-grid" style="margin-bottom:6px">
-        <button class="card hub-tile" data-go="/departamentos">🏢<span>Departamentos</span></button>
+        <button class="card hub-tile" data-go="${osCtx ? '/os/departamentos' : '/departamentos'}">🏢<span>Departamentos</span></button>
       </div>
       <h3 class="section-title">Usuários (${perfis.length})</h3>
       ${linhas || '<p class="muted center">Nenhum usuário.</p>'}`;
@@ -5705,9 +6937,21 @@ const App = (() => {
       btn.textContent = 'Criando...';
       try {
         const deptId = document.getElementById('nu-dept').value || null;
-        await criarUsuario(nome, email, senha, papel, escopoEmpresaId(), deptId);
+        const acesso = (document.getElementById('nu-acesso') || {}).value || 'completo';
+        const novo = await criarUsuario(nome, email, senha, papel, escopoEmpresaId(), deptId);
+        // "Somente OS": grava permissões explícitas (sem acesso às vistorias).
+        const baseOff = { criar_vistorias: false, ver_departamento: false, ver_todos: false, gestor_departamento: false, gerenciar_usuarios: false, gerenciar_locais: false, finalizar_exportar: false, aprovar: false };
+        const mapa = {
+          os_exec: { ...baseOff, abrir_os: false, executar_os: true, gerir_os: false },
+          os_abrir: { ...baseOff, abrir_os: true, executar_os: true, gerir_os: false },
+          os_gestor: { ...baseOff, abrir_os: true, executar_os: true, gerir_os: true },
+        };
+        if (mapa[acesso] && novo && novo.id) {
+          try { await Auth.client().from('perfis').update({ permissoes: mapa[acesso] }).eq('id', novo.id); }
+          catch (e2) { toast('Usuário criado, mas falhou ao aplicar acesso — ajuste em ⚙ Permissões'); }
+        }
         toast('Usuário criado');
-        telaUsuarios();
+        telaUsuarios(opts);
       } catch (e) {
         const m = (e && e.message) || '';
         erro.textContent = /registered|already|exists/i.test(m)
@@ -5755,7 +6999,7 @@ const App = (() => {
               .eq('id', b.dataset.toggleAtivo);
             if (error) throw error;
             toast('Usuário ' + (estavaAtivo ? 'desativado' : 'ativado'));
-            telaUsuarios();
+            telaUsuarios(opts);
           } catch (e) {
             toast('Erro ao atualizar');
           }
@@ -5767,13 +7011,34 @@ const App = (() => {
       .forEach((b) => {
         b.onclick = () => {
           const p = perfis.find((x) => x.id === b.dataset.perm);
-          if (p) editarPermissoes(p, departamentos, optsDept);
+          if (p) editarPermissoes(p, departamentos, optsDept, osCtx);
         };
       });
+
+    // Trocar a senha de um usuário (admin/gestor) — via Edge Function admin-usuarios.
+    root().querySelectorAll('[data-senha]').forEach((b) => {
+      b.onclick = async () => {
+        const p = perfis.find((x) => x.id === b.dataset.senha);
+        if (!p) return;
+        const nova = await pedirTexto('Defina a nova senha para ' + (p.nome || p.email) + ' (mín. 6 caracteres):', { titulo: '🔑 Trocar senha', placeholder: 'Nova senha' });
+        if (!nova) return;
+        if (nova.length < 6) return toast('A senha deve ter ao menos 6 caracteres');
+        const t0 = b.textContent; b.disabled = true; b.textContent = '...';
+        try {
+          const { data, error } = await Auth.client().functions.invoke('admin-usuarios', { body: { acao: 'senha', id: p.id, senha: nova } });
+          let msg = null;
+          if (error) { msg = error.message; try { const ctx = await error.context.json(); if (ctx && ctx.error) msg = ctx.error; } catch (e) {} }
+          if (data && data.error) msg = data.error;
+          if (msg) throw new Error(msg);
+          toast('Senha alterada ✓');
+        } catch (e) { toast('Erro: ' + ((e && e.message) || 'falha ao trocar senha')); }
+        b.disabled = false; b.textContent = t0;
+      };
+    });
   }
 
   // Editor de permissões + departamento de um usuário.
-  function editarPermissoes(p, departamentos, optsDept) {
+  function editarPermissoes(p, departamentos, optsDept, osCtx) {
     const rotulos = {
       criar_vistorias: 'Criar / editar vistorias',
       ver_departamento: 'Ver vistorias do departamento',
@@ -5786,6 +7051,7 @@ const App = (() => {
       executar_os: 'Executar as OS atribuídas a mim',
       gerir_os: 'Gerir OS (painel, classificar, atribuir, fechar e reabrir)',
       aprovar: 'Aprovar vistorias (documento oficial)',
+      demandar_corretiva: 'Demandar corretiva (direcionar a um departamento)',
     };
     // As permissões de OS só existem nas empresas de imóvel (VRI).
     const acoesVisiveis = Auth.ACOES.filter((a) => !a.endsWith('_os') || modoImovel());
@@ -5829,7 +7095,7 @@ const App = (() => {
         if (error) throw error;
         _fecharModal(back);
         toast('Permissões salvas');
-        telaUsuarios();
+        telaUsuarios(osCtx ? { osCtx: true } : undefined);
       } catch (e) {
         btn.disabled = false;
         back.querySelector('#pm-erro').textContent = 'Erro ao salvar (sem permissão?).';
@@ -5838,10 +7104,11 @@ const App = (() => {
   }
 
   /* --------------------- ADMIN: DEPARTAMENTOS ------------------------- */
-  async function telaDepartamentos() {
+  async function telaDepartamentos(opts) {
+    const osCtx = !!(opts && opts.osCtx);
     const emp = Auth.ehPlataforma() ? empresaAtiva : null;
     const empId = escopoEmpresaId() || (Auth.atual() && Auth.atual().empresaId) || null;
-    root().innerHTML = `${barra(emp ? 'Departamentos · ' + emp.nome : 'Departamentos', '/usuarios')}<main class="container"><p class="muted center">Carregando...</p></main>`;
+    root().innerHTML = `${barra(emp ? 'Departamentos · ' + emp.nome : 'Departamentos', osCtx ? '/os/usuarios' : '/usuarios')}<main class="container"><p class="muted center">Carregando...</p></main>`;
     bindBack();
     let deptos = [];
     let perfis = [];
@@ -6612,6 +7879,8 @@ const App = (() => {
       router();
     });
     ensureLocais();
+    registrarAutoSalvar();
+    registrarFotoAmpliar();
     router();
     // Reenvia vistorias pendentes (feitas offline) quando houver conexão.
     if (Auth.atual()) {

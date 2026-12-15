@@ -21,12 +21,25 @@ const v = JSON.parse(fs.readFileSync(path.resolve(jsonArg.replace(/^~/, os.homed
 
 const c = new Client({ connectionString: url, ssl: { rejectUnauthorized: false } });
 await c.connect();
-const who = await c.query('select vistoriador_id, empresa_id from vistorias where vistoriador_nome ilike $1 order by atualizado_em desc limit 1', ['%' + nomeArg + '%']);
-if (!who.rows.length) { console.error('Vistoriador nao encontrado: ' + nomeArg); process.exit(1); }
-const { vistoriador_id, empresa_id } = who.rows[0];
+// Descobre vistoriador_id/empresa_id/nome. Preferência: id explícito no JSON
+// (v.vistoriadorId) → cadastro (perfis); senão, por nome no cadastro; senão, por
+// nome numa vistoria existente (compatibilidade). Assim dá p/ importar para um
+// usuário que ainda NÃO tem nenhuma vistoria.
+let vistoriador_id, empresa_id, nomePerfil;
+if (v.vistoriadorId) {
+  const p = await c.query('select id, empresa_id, nome from perfis where id = $1', [v.vistoriadorId]);
+  if (!p.rows.length) { console.error('vistoriadorId nao encontrado em perfis: ' + v.vistoriadorId); process.exit(1); }
+  ({ id: vistoriador_id, empresa_id, nome: nomePerfil } = p.rows[0]);
+} else {
+  let who = await c.query('select id as vistoriador_id, empresa_id, nome from perfis where nome ilike $1 limit 2', ['%' + nomeArg + '%']);
+  if (who.rows.length > 1) { console.error('Mais de um usuario com esse nome em perfis: ' + nomeArg + ' (seja mais especifico)'); process.exit(1); }
+  if (!who.rows.length) who = await c.query('select vistoriador_id, empresa_id, vistoriador_nome as nome from vistorias where vistoriador_nome ilike $1 order by atualizado_em desc limit 1', ['%' + nomeArg + '%']);
+  if (!who.rows.length) { console.error('Vistoriador nao encontrado: ' + nomeArg); process.exit(1); }
+  ({ vistoriador_id, empresa_id, nome: nomePerfil } = who.rows[0]);
+}
 
 const row = {
-  id: v.id, vistoriador_id, empresa_id: v.empresaId || empresa_id, vistoriador_nome: v.vistoriador || nomeArg,
+  id: v.id, vistoriador_id, empresa_id: v.empresaId || empresa_id, vistoriador_nome: v.vistoriador || nomePerfil || nomeArg,
   cliente: v.cliente || null, empreendimento: v.empreendimento || null, tipo_vistoria: v.tipoVistoria || null,
   tipo_imovel: v.tipoImovel || null, localizacao: v.localizacao || null, periodo_inicio: v.periodoInicio || null,
   periodo_fim: v.periodoFim || null, mes_ano_ref: v.mesAnoRef || null, status: v.status || 'em_andamento',

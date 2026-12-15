@@ -72,7 +72,7 @@ const Auth = (() => {
 
   // Permissões padrão por papel (usadas quando o usuário não tem 'permissoes' definidas).
   const ACOES = ['criar_vistorias', 'ver_departamento', 'ver_todos', 'gestor_departamento', 'gerenciar_usuarios', 'gerenciar_locais', 'finalizar_exportar',
-    'abrir_os', 'executar_os', 'gerir_os', 'aprovar'];
+    'abrir_os', 'executar_os', 'gerir_os', 'aprovar', 'demandar_corretiva'];
   function permsPadrao(u) {
     const gestor = !!(u && (u.plataforma || u.papel === 'dev' || u.papel === 'admin'));
     return {

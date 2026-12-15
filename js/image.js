@@ -45,5 +45,26 @@ const ImageUtil = (() => {
     return Promise.all(Array.from(fileList).map((f) => comprimir(f)));
   }
 
-  return { comprimir, comprimirVarios };
+  // Miniatura leve (base64) a partir de um dataURL já existente. Usada para a
+  // lista/galeria carregar rápido e funcionar offline, enquanto a foto cheia
+  // vive no Storage. ~10-20 KB.
+  function thumb(dataUrl, maxDim = 380, qualidade = 0.5) {
+    return new Promise((resolve, reject) => {
+      if (!dataUrl || !/^data:image\//.test(dataUrl)) return reject(new Error('thumb: dataURL inválido'));
+      const img = new Image();
+      img.onload = () => {
+        let { width, height } = img;
+        const maior = Math.max(width, height);
+        if (maior > maxDim) { const r = maxDim / maior; width = Math.round(width * r); height = Math.round(height * r); }
+        const canvas = document.createElement('canvas');
+        canvas.width = width; canvas.height = height;
+        canvas.getContext('2d').drawImage(img, 0, 0, width, height);
+        resolve(canvas.toDataURL('image/jpeg', qualidade));
+      };
+      img.onerror = () => reject(new Error('thumb: falha ao carregar'));
+      img.src = dataUrl;
+    });
+  }
+
+  return { comprimir, comprimirVarios, thumb };
 })();
