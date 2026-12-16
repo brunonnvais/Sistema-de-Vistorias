@@ -4,7 +4,7 @@
  * ========================================================================= */
 
 const App = (() => {
-  const APP_VERSION = 'v148'; // marcador de versão (aparece no rodapé da home)
+  const APP_VERSION = 'v149'; // marcador de versão (aparece no rodapé da home)
   const root = () => document.getElementById('app');
   let atual = null; // vistoria carregada em memória
   const _ultCloudCheck = {}; // último check da nuvem por vistoria (desempenho)
@@ -6550,6 +6550,11 @@ const App = (() => {
         </div>
       </div>
       <div class="painel-secao">
+        <h3 class="section-title">Acompanhamento de vistorias (${vist.length})</h3>
+        <p class="muted" style="font-size:.78rem;margin:-4px 0 6px">↔ Arraste a tabela para o lado. Filtre ou ordene por qualquer coluna; toque numa linha para abrir.</p>
+        ${vist.length ? '<div class="os-grid-full"><div id="painel-vist-grid"></div></div>' : '<p class="muted center">Nenhuma vistoria ainda.</p>'}
+      </div>
+      <div class="painel-secao">
         <h3 class="section-title">Ordens de Serviço</h3>
         <div class="painel-kpis">
           ${kpi('', osAbertas.length, 'Abertas', '/os')}
@@ -6581,6 +6586,31 @@ const App = (() => {
         <button class="btn btn-ghost" data-go="/os">🧰 Ordens de Serviço</button>
       </div>`;
     bindGo();
+    // Grade de acompanhamento das vistorias (mesmo padrão GridFiltravel das demais
+    // telas de gestão). Getters robustos aos 2 formatos: local (camelCase) e nuvem
+    // (snake_case). A grade completa p/ consolidar fica em "Todas as vistorias".
+    const gradeVist = document.getElementById('painel-vist-grid');
+    if (gradeVist && vist.length) {
+      const refMes = (v) => v.mes_ano_ref || v.mesAnoRef || String(dataDe(v)).slice(0, 7) || '—';
+      const tipoDe = (v) => (typeof rotuloTipoVist === 'function'
+        ? rotuloTipoVist(v.tipo_vistoria || v.tipoVistoria) : (v.tipo_vistoria || v.tipoVistoria || '—')) || '—';
+      GridFiltravel.montar(gradeVist, {
+        id: 'painel-vist-' + (empresaAlvoId() || 'x'),
+        pagina: 8,
+        rows: vist,
+        onRow: (v) => nav('/v/' + v.id),
+        vazio: 'Nenhuma vistoria com esses filtros.',
+        cols: [
+          { key: 'codigo', label: 'ID', tipo: 'texto', get: (v) => v.codigo || v.codigoImovel || '—' },
+          { key: 'empreendimento', label: 'Empreendimento', tipo: 'texto', get: (v) => v.empreendimento || v.codigoImovel || '—' },
+          { key: 'cliente', label: 'Cliente', tipo: 'selecao', get: (v) => v.cliente || v.locataria || '(sem cliente)' },
+          { key: 'tipo', label: 'Tipo', tipo: 'selecao', get: tipoDe },
+          { key: 'vistoriador', label: 'Vistoriador', tipo: 'selecao', get: (v) => v.vistoriador_nome || v.vistoriador || '—' },
+          { key: 'ref', label: 'Mês/ref', tipo: 'selecao', get: refMes },
+          { key: 'status', label: 'Status', tipo: 'selecao', get: (v) => (v.status === 'finalizada' ? 'Finalizada' : 'Em andamento') },
+        ],
+      });
+    }
     document.getElementById('exp-vist').onclick = () => exportarVistoriasCSV(vist);
     document.getElementById('exp-os').onclick = async () => { await osPerfis(); exportarOSCSV(os); };
   }
