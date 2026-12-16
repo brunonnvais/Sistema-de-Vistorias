@@ -4,7 +4,7 @@
  * ========================================================================= */
 
 const App = (() => {
-  const APP_VERSION = 'v147'; // marcador de versão (aparece no rodapé da home)
+  const APP_VERSION = 'v148'; // marcador de versão (aparece no rodapé da home)
   const root = () => document.getElementById('app');
   let atual = null; // vistoria carregada em memória
   const _ultCloudCheck = {}; // último check da nuvem por vistoria (desempenho)
@@ -6662,34 +6662,11 @@ const App = (() => {
         '<p class="muted center">Não foi possível carregar (verifique a conexão).</p>';
       return;
     }
-    const grupos = {};
-    lista.forEach((v) => {
-      const k = v.cliente || '(sem cliente)';
-      (grupos[k] = grupos[k] || []).push(v);
-    });
-    const blocos = Object.keys(grupos)
-      .sort()
-      .map((cli) => {
-        const linhas = grupos[cli]
-          .map(
-            (v) => `
-          <label class="todas-row" data-filtro="${(v.status || 'em_andamento')}" data-busca="${esc([v.codigo, v.empreendimento, cli, v.vistoriador_nome, v.mes_ano_ref, rotuloTipoVist(v.tipo_vistoria)].filter(Boolean).join(' ').toLowerCase())}">
-            <input type="checkbox" class="chk-vist" value="${v.id}" data-cli="${esc(cli)}">
-            <div class="tr-info">
-              <div>${v.codigo ? '<span class="vist-id">ID: ' + esc(v.codigo) + '</span> ' : ''}<b>${esc(v.empreendimento || '—')}</b> · ${esc(rotuloTipoVist(v.tipo_vistoria))}</div>
-              <div class="muted">${esc(v.vistoriador_nome || '—')} · ${esc(v.mes_ano_ref || '')} · ${
-              (STATUS_VIS[v.status || 'em_andamento'] || STATUS_VIS.em_andamento)[0]
-            }</div>
-            </div>
-          </label>`
-          )
-          .join('');
-        return `<div class="cli-bloco">
-          <h3 class="section-title">${esc(cli)} <span class="muted">(${grupos[cli].length})</span></h3>
-          ${linhas}
-        </div>`;
-      })
-      .join('');
+    // Seleção para consolidar (ids), tratada por delegação no container da grade.
+    const selec = new Set();
+    const cliPorId = {};
+    lista.forEach((v) => { cliPorId[v.id] = v.cliente || '(sem cliente)'; });
+    const statusLabelV = (v) => (STATUS_VIS[v.status || 'em_andamento'] || STATUS_VIS.em_andamento)[0];
     const banner = emp
       ? `<div class="emp-banner">
            ${emp.logo ? `<img src="${esc(emp.logo)}" alt="">` : ''}
@@ -6703,21 +6680,41 @@ const App = (() => {
     root().querySelector('main').innerHTML = `
       ${banner}
       ${btnUsuarios}
-      <p class="muted">Selecione as vistorias de um mesmo cliente (feitas por departamentos diferentes) e gere um relatório único.</p>
-      ${lista.length > 4 ? barraBusca('busca-todas', 'Buscar por empreendimento, cliente, vistoriador...', [{ label: 'Em andamento', valor: 'em_andamento' }, { label: 'Finalizado', valor: 'finalizada' }, { label: 'Assinado', valor: 'assinada' }, { label: 'Aprovado', valor: 'aprovada' }]) : ''}
-      ${lista.length ? blocos : '<p class="muted center">Nenhuma vistoria na nuvem ainda.</p>'}
+      <p class="muted">Filtre por qualquer coluna e marque as vistorias na coluna <b>Consolidar</b> para gerar um relatório único.</p>
+      ${lista.length ? '<div class="os-grid-full"><div id="todas-grid"></div></div>' : '<p class="muted center">Nenhuma vistoria na nuvem ainda.</p>'}
       <div class="acoes-fixas">
         <button class="btn btn-primary btn-lg" id="btn-consolidar">📄 Gerar relatório consolidado</button>
       </div>`;
     bindGo();
-    wireBusca('busca-todas', '.todas-row', '.cli-bloco');
     const btnSairEmp = document.getElementById('btn-sair-emp');
     if (btnSairEmp) btnSairEmp.onclick = () => { sairEmpresa(); nav('/empresas'); };
+    if (lista.length) {
+      GridFiltravel.montar(document.getElementById('todas-grid'), {
+        id: 'todas' + (emp ? '-' + (emp.id || '') : ''),
+        rows: lista,
+        vazio: 'Nenhuma vistoria com esses filtros.',
+        cols: [
+          { key: 'codigo', label: 'ID', tipo: 'texto', get: (v) => v.codigo || '—' },
+          { key: 'empreendimento', label: 'Empreendimento', tipo: 'texto', get: (v) => v.empreendimento || '—' },
+          { key: 'cliente', label: 'Cliente', tipo: 'selecao', get: (v) => v.cliente || '(sem cliente)' },
+          { key: 'tipo', label: 'Tipo', tipo: 'selecao', get: (v) => rotuloTipoVist(v.tipo_vistoria) },
+          { key: 'vistoriador', label: 'Vistoriador', tipo: 'selecao', get: (v) => v.vistoriador_nome || '—' },
+          { key: 'ref', label: 'Mês/ref', tipo: 'selecao', get: (v) => v.mes_ano_ref || '—' },
+          { key: 'status', label: 'Status', tipo: 'selecao', get: (v) => statusLabelV(v) },
+          { key: 'sel', label: 'Consolidar', tipo: 'texto', align: 'center',
+            render: (v) => `<input type="checkbox" class="chk-vist" value="${v.id}" ${selec.has(v.id) ? 'checked' : ''}>` },
+        ],
+      });
+      const gradeT = document.getElementById('todas-grid');
+      gradeT.addEventListener('change', (e) => {
+        const c = e.target.closest('.chk-vist'); if (!c) return;
+        if (c.checked) selec.add(c.value); else selec.delete(c.value);
+      });
+    }
     document.getElementById('btn-consolidar').onclick = async () => {
-      const marcadas = [...document.querySelectorAll('.chk-vist:checked')];
-      const ids = marcadas.map((c) => c.value);
-      if (!ids.length) return toast('Selecione ao menos uma vistoria');
-      const clientes = new Set(marcadas.map((c) => c.dataset.cli));
+      const ids = [...selec];
+      if (!ids.length) return toast('Marque ao menos uma vistoria na coluna Consolidar');
+      const clientes = new Set(ids.map((id) => cliPorId[id]));
       if (
         clientes.size > 1 &&
         !(await confirmar('Você selecionou vistorias de clientes diferentes. Gerar mesmo assim?', {
@@ -6840,48 +6837,9 @@ const App = (() => {
     const souDev = meu.papel === 'dev';
     // papéis que EU posso atribuir (dev: todos; senão só abaixo do meu nível)
     const assignaveis = papeis.filter(([v]) => souDev || NIVEL[v] < meuNivel);
-    const linhas = perfis
-      .map((p) => {
-        const inativo = p.ativo === false;
-        const eu = p.id === meu.id;
-        const nivelP = NIVEL[p.papel] || 1;
-        // só posso gerenciar quem está estritamente ABAIXO do meu nível
-        const podeGerenciar = !eu && meuNivel > nivelP;
-        const selectPapel = podeGerenciar
-          ? `<select class="sel-papel" data-id="${p.id}">
-               ${assignaveis
-                 .map(([v, l]) => `<option value="${v}" ${p.papel === v ? 'selected' : ''}>${l}</option>`)
-                 .join('')}
-             </select>`
-          : `<select disabled title="Sem permissão hierárquica"><option>${esc(labelPapel(p.papel))}</option></select>`;
-        const btnAtivo = podeGerenciar
-          ? `<button class="btn btn-ghost btn-sm" data-toggle-ativo="${p.id}" data-ativo="${inativo ? 0 : 1}">${
-              inativo ? 'Ativar' : 'Desativar'
-            }</button>`
-          : '';
-        // Usuário nunca é excluído em definitivo — apenas Ativar/Desativar (preserva histórico e vínculos).
-        const dNome = deptNome(p.departamento_id);
-        const btnPerm = podeGerenciar
-          ? `<button class="btn btn-outline btn-sm" data-perm="${p.id}">⚙ Permissões</button>`
-          : '';
-        const btnSenha = podeGerenciar
-          ? `<button class="btn btn-outline btn-sm" data-senha="${p.id}">🔑 Senha</button>`
-          : '';
-        return `
-      <div class="card user-row ${inativo ? 'inativo' : ''}">
-        <div class="ur-info">
-          <b>${esc(p.nome || p.email || '')}</b>${inativo ? ' <span class="badge badge-danger">Desativado</span>' : ''}
-          <div class="muted">${esc(p.email || '')} · ${esc(labelPapel(p.papel))}${dNome ? ' · 🏢 ' + esc(dNome) : ''}</div>
-        </div>
-        <div class="ur-acoes">
-          ${selectPapel}
-          ${btnPerm}
-          ${btnSenha}
-          ${btnAtivo}
-        </div>
-      </div>`;
-      })
-      .join('');
+    // A lista de usuários vira grade filtrável (padrão da empresa) — montada abaixo.
+    // só posso gerenciar quem está estritamente ABAIXO do meu nível (e não eu mesmo)
+    const podeGer = (p) => p.id !== meu.id && meuNivel > (NIVEL[p.papel] || 1);
     root().querySelector('main').innerHTML = `
       <section class="card novo-user">
         <h3>Novo usuário</h3>
@@ -6920,7 +6878,7 @@ const App = (() => {
         <button class="card hub-tile" data-go="${osCtx ? '/os/departamentos' : '/departamentos'}">🏢<span>Departamentos</span></button>
       </div>
       <h3 class="section-title">Usuários (${perfis.length})</h3>
-      ${linhas || '<p class="muted center">Nenhum usuário.</p>'}`;
+      <div class="os-grid-full"><div id="user-grid"></div></div>`;
     bindGo();
 
     document.getElementById('nu-criar').onclick = async () => {
@@ -6962,62 +6920,44 @@ const App = (() => {
       }
     };
 
-    root()
-      .querySelectorAll('.sel-papel')
-      .forEach((s) => {
-        s.onchange = async () => {
-          try {
-            const { error } = await Auth.client()
-              .from('perfis')
-              .update({ papel: s.value })
-              .eq('id', s.dataset.id);
-            if (error) throw error;
-            toast('Papel atualizado');
-          } catch (e) {
-            toast('Erro ao atualizar (sem permissão?)');
-          }
-        };
-      });
+    // Grade filtrável de usuários (padrão da empresa). Os controles por linha
+    // (papel, permissões, senha, ativar) são tratados por DELEGAÇÃO no container,
+    // para sobreviverem aos re-renders internos da grade (filtro/ordenação).
+    GridFiltravel.montar(document.getElementById('user-grid'), {
+      id: 'usuarios' + (emp ? '-' + (emp.id || '') : ''),
+      rows: perfis,
+      vazio: 'Nenhum usuário com esses filtros.',
+      cols: [
+        { key: 'nome', label: 'Nome', tipo: 'texto', get: (p) => p.nome || p.email || '',
+          render: (p) => `<b>${esc(p.nome || p.email || '')}</b>${p.ativo === false ? ' <span class="badge badge-danger">Desativado</span>' : ''}` },
+        { key: 'email', label: 'E-mail', tipo: 'texto', get: (p) => p.email || '' },
+        { key: 'papel', label: 'Papel', tipo: 'selecao', get: (p) => labelPapel(p.papel),
+          render: (p) => podeGer(p)
+            ? `<select class="sel-papel" data-id="${p.id}">${assignaveis.map(([v, l]) => `<option value="${v}" ${p.papel === v ? 'selected' : ''}>${l}</option>`).join('')}</select>`
+            : esc(labelPapel(p.papel)) },
+        { key: 'dept', label: 'Departamento', tipo: 'selecao', get: (p) => deptNome(p.departamento_id) || '—' },
+        { key: 'status', label: 'Status', tipo: 'selecao', align: 'center', get: (p) => (p.ativo === false ? 'Desativado' : 'Ativo') },
+        { key: 'acoes', label: 'Ações', tipo: 'texto', align: 'center', render: (p) => podeGer(p)
+            ? `<button class="btn btn-outline btn-sm" data-perm="${p.id}" title="Permissões">⚙</button> <button class="btn btn-outline btn-sm" data-senha="${p.id}" title="Trocar senha">🔑</button> <button class="btn btn-ghost btn-sm" data-toggle-ativo="${p.id}" data-ativo="${p.ativo === false ? 0 : 1}">${p.ativo === false ? 'Ativar' : 'Desativar'}</button>`
+            : '<span class="muted">—</span>' },
+      ],
+    });
 
-    root()
-      .querySelectorAll('[data-toggle-ativo]')
-      .forEach((b) => {
-        b.onclick = async () => {
-          const estavaAtivo = b.dataset.ativo === '1';
-          if (
-            !(await confirmar((estavaAtivo ? 'Desativar' : 'Ativar') + ' este usuário?', {
-              titulo: estavaAtivo ? 'Desativar usuário' : 'Ativar usuário',
-              okLabel: estavaAtivo ? 'Desativar' : 'Ativar',
-              perigo: estavaAtivo,
-            }))
-          )
-            return;
-          try {
-            const { error } = await Auth.client()
-              .from('perfis')
-              .update({ ativo: !estavaAtivo })
-              .eq('id', b.dataset.toggleAtivo);
-            if (error) throw error;
-            toast('Usuário ' + (estavaAtivo ? 'desativado' : 'ativado'));
-            telaUsuarios(opts);
-          } catch (e) {
-            toast('Erro ao atualizar');
-          }
-        };
-      });
-
-    root()
-      .querySelectorAll('[data-perm]')
-      .forEach((b) => {
-        b.onclick = () => {
-          const p = perfis.find((x) => x.id === b.dataset.perm);
-          if (p) editarPermissoes(p, departamentos, optsDept, osCtx);
-        };
-      });
-
-    // Trocar a senha de um usuário (admin/gestor) — via Edge Function admin-usuarios.
-    root().querySelectorAll('[data-senha]').forEach((b) => {
-      b.onclick = async () => {
+    const gradeU = document.getElementById('user-grid');
+    gradeU.addEventListener('change', async (e) => {
+      const s = e.target.closest('.sel-papel'); if (!s) return;
+      try {
+        const { error } = await Auth.client().from('perfis').update({ papel: s.value }).eq('id', s.dataset.id);
+        if (error) throw error;
+        toast('Papel atualizado');
+      } catch (e2) { toast('Erro ao atualizar (sem permissão?)'); }
+    });
+    gradeU.addEventListener('click', async (e) => {
+      const b = e.target.closest('button'); if (!b) return;
+      if (b.dataset.perm) {
+        const p = perfis.find((x) => x.id === b.dataset.perm);
+        if (p) editarPermissoes(p, departamentos, optsDept, osCtx);
+      } else if (b.dataset.senha) {
         const p = perfis.find((x) => x.id === b.dataset.senha);
         if (!p) return;
         const nova = await pedirTexto('Defina a nova senha para ' + (p.nome || p.email) + ' (mín. 6 caracteres):', { titulo: '🔑 Trocar senha', placeholder: 'Nova senha' });
@@ -7027,13 +6967,22 @@ const App = (() => {
         try {
           const { data, error } = await Auth.client().functions.invoke('admin-usuarios', { body: { acao: 'senha', id: p.id, senha: nova } });
           let msg = null;
-          if (error) { msg = error.message; try { const ctx = await error.context.json(); if (ctx && ctx.error) msg = ctx.error; } catch (e) {} }
+          if (error) { msg = error.message; try { const ctx = await error.context.json(); if (ctx && ctx.error) msg = ctx.error; } catch (e3) {} }
           if (data && data.error) msg = data.error;
           if (msg) throw new Error(msg);
           toast('Senha alterada ✓');
-        } catch (e) { toast('Erro: ' + ((e && e.message) || 'falha ao trocar senha')); }
+        } catch (e4) { toast('Erro: ' + ((e4 && e4.message) || 'falha ao trocar senha')); }
         b.disabled = false; b.textContent = t0;
-      };
+      } else if (b.dataset.toggleAtivo) {
+        const estavaAtivo = b.dataset.ativo === '1';
+        if (!(await confirmar((estavaAtivo ? 'Desativar' : 'Ativar') + ' este usuário?', { titulo: estavaAtivo ? 'Desativar usuário' : 'Ativar usuário', okLabel: estavaAtivo ? 'Desativar' : 'Ativar', perigo: estavaAtivo }))) return;
+        try {
+          const { error } = await Auth.client().from('perfis').update({ ativo: !estavaAtivo }).eq('id', b.dataset.toggleAtivo);
+          if (error) throw error;
+          toast('Usuário ' + (estavaAtivo ? 'desativado' : 'ativado'));
+          telaUsuarios(opts);
+        } catch (e5) { toast('Erro ao atualizar'); }
+      }
     });
   }
 

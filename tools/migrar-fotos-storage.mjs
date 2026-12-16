@@ -13,16 +13,24 @@ import Jimp from 'jimp';
 const APPLY = process.argv.includes('--apply');
 const ONLY = (process.argv.find(a => a.startsWith('--only=')) || '').replace('--only=', '');
 const BUCKET = 'vistoria-fotos';
-const SUPA_URL = 'https://cvyzjyopuptncgkosjvb.supabase.co';
 const BK_DIR = path.resolve('scratchpad-backups-fotos-storage');
 
+// Alvo configurável por ambiente (padrão: ONLINE de produção). Para rodar contra
+// o stack local ou o servidor próprio sem editar o arquivo, exporte antes:
+//   MIGRA_SUPA_URL   = base da API (ex.: http://localhost:8000)
+//   MIGRA_DB_URL     = string de conexão do Postgres do alvo
+//   MIGRA_SERVICE_KEY= service_role key do alvo
+// Segue lendo o ~/.segredos como padrão (produção), nada muda sem as variáveis.
 const envTxt = fs.readFileSync(path.join(os.homedir(), '.segredos', 'vistorias-supabase.env'), 'utf8');
-const dbUrl = envTxt.match(/^\s*(?:export\s+)?SUPABASE_DB_URL\s*=\s*(.+)\s*$/m)[1].trim().replace(/^["']|["']$/g, '');
-const SRK = (envTxt.match(/^\s*(?:export\s+)?SUPABASE_SERVICE_ROLE_KEY\s*=\s*(.+)\s*$/m) || [])[1];
-if (!SRK) { console.error('Falta SUPABASE_SERVICE_ROLE_KEY no ~/.segredos'); process.exit(1); }
+const SUPA_URL = (process.env.MIGRA_SUPA_URL || 'https://cvyzjyopuptncgkosjvb.supabase.co').replace(/\/+$/, '');
+const dbUrl = (process.env.MIGRA_DB_URL || envTxt.match(/^\s*(?:export\s+)?SUPABASE_DB_URL\s*=\s*(.+)\s*$/m)[1]).trim().replace(/^["']|["']$/g, '');
+const SRK = process.env.MIGRA_SERVICE_KEY || (envTxt.match(/^\s*(?:export\s+)?SUPABASE_SERVICE_ROLE_KEY\s*=\s*(.+)\s*$/m) || [])[1];
+if (!SRK) { console.error('Falta SUPABASE_SERVICE_ROLE_KEY (no ~/.segredos ou MIGRA_SERVICE_KEY)'); process.exit(1); }
 const SERVICE = SRK.trim().replace(/^["']|["']$/g, '');
+// SSL só para alvo remoto (https). Local/http dispensa.
+const usaSsl = /^https:/i.test(SUPA_URL) && !/localhost|127\.0\.0\.1/.test(dbUrl);
 
-const c = new Client({ connectionString: dbUrl, ssl: { rejectUnauthorized: false } });
+const c = new Client({ connectionString: dbUrl, ssl: usaSsl ? { rejectUnauthorized: false } : false });
 let totOrig = 0, totNovo = 0, nFotos = 0, nUp = 0, nErro = 0;
 const b64bytes = (d) => { const i = d.indexOf(','); return Math.floor((d.length - i - 1) * 3 / 4); };
 
