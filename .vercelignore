@@ -1,0 +1,21 @@
+# Nunca publicar no site (dados reais, segredos locais, material interno).
+# O app (PWA estático) só precisa de: index/galeria/cliente.html, js/, css/,
+# vendor/, sw.js, manifest e ícones. O resto abaixo não é servido.
+
+# Backups com DADOS REAIS de fotos (base64) — JAMAIS no site público
+scratchpad-backups-fotos/
+scratchpad-backups-fotos-storage/
+scratchpad-*/
+
+# Logs e temporários
+*.log
+dep*.log
+
+# Config que aponta para o Supabase LOCAL (só vale em localhost)
+js/supabase-config.local.js
+
+# Servidor estático de desenvolvimento
+tools/servidor-local.mjs
+
+# Configuração interna do Claude Code
+.claude/
